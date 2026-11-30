@@ -1,0 +1,154 @@
+# clang-format 配置文件
+
+# 基础配置
+# BasedOnStyle: LLVM
+Language: Cpp
+ColumnLimit: 100
+IndentWidth: 2
+TabWidth: 2
+DisableFormat: false
+Standard: Latest
+InsertNewlineAtEOF: true
+
+# 访问说明符和命名空间
+NamespaceIndentation: None
+CompactNamespaces: true
+FixNamespaceComments: true
+WrapNamespaceBodyWithEmptyLines: Always
+
+# 对齐相关配置
+AlignAfterOpenBracket: BlockIndent # [Align, DontAlign, AlwaysBreak, BlockIndent]
+AlignArrayOfStructures: None # [None, Left, Right]
+AlignOperands: DontAlign # [DontAlign, Align, AlignAfterOperator]
+AlignConsecutiveAssignments: false
+AlignConsecutiveDeclarations: false
+AlignConsecutiveMacros:
+  Enabled: false
+  AcrossEmptyLines: true
+  AcrossComments: false
+AlignConsecutiveBitFields:
+  Enabled: true
+AlignConsecutiveShortCaseStatements:
+  Enabled: true
+  AlignCaseColons: true
+  AcrossEmptyLines: true
+AlignEscapedNewlines: LeftWithLastLine
+AlignTrailingComments:
+  Kind: Always
+  OverEmptyLines: 1
+
+# 短语句格式配置
+AllowShortBlocksOnASingleLine: Always
+AllowShortCaseLabelsOnASingleLine: true
+AllowShortEnumsOnASingleLine: false
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: AllIfsAndElse
+AllowShortLoopsOnASingleLine: true
+AllowShortLambdasOnASingleLine: All
+
+# 换行相关配置
+AllowAllArgumentsOnNextLine: false # 禁止将所有参数放在下一行
+AllowAllParametersOfDeclarationOnNextLine: false # 禁止将所有参数放在下一行
+AllowBreakBeforeNoexceptSpecifier: OnlyWithParen
+BreakBeforeBraces: Custom # Custom, Attach
+BreakBeforeBinaryOperators: NonAssignment # [None,NonAssignment,All]
+BreakBeforeInlineASMColon: Always
+BreakBeforeConceptDeclarations: Always
+BreakBeforeTemplateCloser: true
+BreakAfterAttributes: Leave
+BreakAfterReturnType: ExceptShortType
+BreakBeforeTernaryOperators: true
+BreakConstructorInitializers: BeforeColon
+BreakInheritanceList: AfterComma
+BreakTemplateDeclarations: Leave
+BreakBinaryOperations: RespectPrecedence
+# BreakFunctionDefinitionParameters: true
+BreakBeforeCloseBracketIf: true # clang-format >22
+BreakBeforeCloseBracketLoop: true # clang-format >22
+BreakAfterOpenBracketLoop: true
+
+# 空格相关配置
+SpaceAfterCStyleCast: false
+SpaceAfterLogicalNot: false
+SpaceAfterTemplateKeyword: false
+SpaceBeforeAssignmentOperators: true
+SpaceBeforeRangeBasedForLoopColon: false
+SpaceBeforeSquareBrackets: false
+SpaceBeforeCtorInitializerColon: false
+SpaceBeforeInheritanceColon: false
+SpaceBeforeCaseColon: false
+SpaceInEmptyParentheses: false
+SpacesBeforeTrailingComments: 2
+SpacesInAngles: false
+SpaceInEmptyBlock: true
+SpacesInContainerLiterals: false
+SpacesInCStyleCastParentheses: false
+SpacesInParentheses: false
+SpacesInSquareBrackets: false
+SpacesInParens: Custom
+SpaceBeforeParens: Custom
+SpacesInLineCommentPrefix:
+  Minimum: 1
+  Maximum: 1
+
+SpaceBeforeParensOptions:
+  AfterRequiresInClause: true
+  AfterControlStatements: true
+
+SpacesInParensOptions:
+  InConditionalStatements: false
+
+# 缩进配置
+ContinuationIndentWidth: 2
+ConstructorInitializerIndentWidth: 2
+IndentCaseLabels: true
+IndentPPDirectives: BeforeHash
+IndentRequiresClause: true
+PPIndentWidth: 2
+AccessModifierOffset: -2
+IndentWrappedFunctionNames: false
+LambdaBodyIndentation: Signature # [Signature, OuterScope]
+RequiresExpressionIndentation: OuterScope
+RequiresClausePosition: OwnLineWithBrace
+IndentAccessModifiers: false
+
+# 其他格式化配置
+AttributeMacros: ["NO_UNIQUE_ADDRESS"]
+BinPackArguments: false # 允许将参数打包到同一行
+BinPackParameters: false # 允许将参数打包到同一行
+BinPackLongBracedList: true
+Cpp11BracedListStyle: FunctionCall
+DerivePointerAlignment: false
+MacroBlockEnd: ""
+MacroBlockBegin: ""
+MaxEmptyLinesToKeep: 1
+PackConstructorInitializers: NextLine
+PointerAlignment: Left
+QualifierAlignment: Custom
+QualifierOrder: [inline, static, constexpr, type, const]
+ReflowComments: Never
+RemoveEmptyLinesInUnwrappedLines: true
+SortIncludes: false
+SortUsingDeclarations: LexicographicNumeric
+SeparateDefinitionBlocks: Leave # Always, Leave, Never
+
+# 惩罚值配置
+# PenaltyExcessCharacter: 100
+# PenaltyBreakAssignment: 200
+PenaltyBreakBeforeFirstCallParameter: 100 # 降低在第一个参数之后换行的惩罚值
+PenaltyBreakOpenParenthesis: 20 # 提高在左括号后直接换行的惩罚值
+PenaltyBreakScopeResolution: 8000
+# PenaltyReturnTypeOnItsOwnLine: 20000000
+PenaltyBreakBeforeMemberAccess: 500
+
+# Include分类配置
+IncludeBlocks: Regroup
+IncludeCategories:
+  - Regex: '^".*"$' # 本地项目依赖
+    Priority: 1
+  - Regex: '^<(assert|ctype|errno|float|limits|locale|math|setjmp|signal|stdarg|stddef|stdio|stdlib|string|time|wchar|wctype|complex|fenv|inttypes|iso646|stdalign|stdatomic|stdbool|stdint|stdnoreturn|tgmath|threads|uchar)\.h>$' # C标准库
+    Priority: 2
+  - Regex: "^<[[:alnum:]_]+>$" # C++标准库(无后缀)
+    Priority: 3
+  - Regex: "^<.+>$" # 第三方依赖
+    Priority: 4
