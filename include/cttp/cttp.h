@@ -65,6 +65,11 @@ enum cttp_method : unsigned char {
 
 [[nodiscard]] bool cttp_token_list_has(struct cttp_str list, struct cttp_str token);
 
+/* Split a comma separated list: *cursor starts at 0, OWS is trimmed off every
+   item, empty items are returned as empty views, and a trailing comma yields
+   one final empty item so "1," is not silently accepted. */
+[[nodiscard]] bool cttp_next_list_item(struct cttp_str list, size_t* cursor, struct cttp_str* item);
+
 enum cttp_body_kind : unsigned char {
   CTTP_BODY_NONE = 0,
   CTTP_BODY_LENGTH,
@@ -167,7 +172,8 @@ enum cttp_chunk_state : unsigned char {
 
 struct cttp_body_decoder {
   enum cttp_body_kind kind;
-  enum cttp_chunk_state state;
+  /* chunked only; the other kinds dispatch on kind and ignore it */
+  enum cttp_chunk_state chunk_state;
   uint64_t remaining;
   size_t trailer_bytes;
   bool at_line_start;
@@ -193,7 +199,8 @@ struct cttp_writer {
   char* data;
   size_t cap;
   size_t len;
-  /* Sticky, so a message that did not fit is detectable afterwards. */
+  /* Set when a write did not fit. A false return with this unset means the
+     argument was invalid, not that the buffer was too small. */
   bool failed;
 };
 
@@ -211,6 +218,14 @@ void cttp_writer_reset(struct cttp_writer* w);
 [[nodiscard]] bool cttp_write_request_line(
   struct cttp_writer* w,
   enum cttp_method method,
+  struct cttp_str target,
+  unsigned minor
+);
+
+/* Same, for a method this library has no enum value for (CTTP_M_OTHER). */
+[[nodiscard]] bool cttp_write_request_line_tok(
+  struct cttp_writer* w,
+  struct cttp_str method,
   struct cttp_str target,
   unsigned minor
 );
@@ -238,12 +253,27 @@ cttp_write_field_lit(struct cttp_writer* w, char const* name, struct cttp_str va
   bool keep_alive
 );
 
+/* Response to a HEAD request: declares content_length, sends no body. */
+[[nodiscard]] bool cttp_write_head_only(
+  struct cttp_writer* w,
+  unsigned status,
+  struct cttp_str content_type,
+  uint64_t content_length,
+  bool keep_alive
+);
+
 [[nodiscard]] struct cttp_str cttp_status_reason(unsigned status);
 
 /* Writes CTTP_HTTP_DATE_LEN bytes, uses integer math only: no clock, no locale. */
 [[nodiscard]] size_t cttp_format_http_date(int64_t unix_seconds, char out[CTTP_HTTP_DATE_LEN]);
 
 [[nodiscard]] unsigned char cttp_ascii_lower(unsigned char c);
-[[nodiscard]] bool cttp_is_field_vchar(unsigned char c);
+
+/* True when every byte is legal in a field value or reason phrase
+   (HTAB, VCHAR, obs-text); the parser and the writer share this one rule. */
+[[nodiscard]] bool cttp_str_is_field_content(struct cttp_str s);
+
+/* True when every byte is legal in a request-target (printable, no SP/HTAB, no DEL). */
+[[nodiscard]] bool cttp_str_is_target(struct cttp_str s);
 
 #endif

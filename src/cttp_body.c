@@ -10,14 +10,12 @@ static int hex_value(unsigned char c) {
 void cttp_body_decoder_init(struct cttp_body_decoder* dec, const struct cttp_body_info* info) {
   *dec = (struct cttp_body_decoder){
     .kind = info->kind,
-    .state = CTTP_CH_SIZE_FIRST,
-    .remaining = info->length,
+    .chunk_state = CTTP_CH_SIZE_FIRST,
+    .remaining = info->kind == CTTP_BODY_LENGTH ? info->length : 0,
   };
   if (info->kind == CTTP_BODY_NONE) {
-    dec->state = CTTP_CH_DONE;
     dec->done = true;
   } else if (info->kind == CTTP_BODY_EOF) {
-    dec->state = CTTP_CH_DATA;
     dec->remaining = UINT64_MAX;
   }
 }
@@ -37,7 +35,7 @@ static enum cttp_result chunked_next(
   size_t i = 0;
 
   for (;;) {
-    switch (dec->state) {
+    switch (dec->chunk_state) {
       case CTTP_CH_SIZE_FIRST:
       case CTTP_CH_SIZE_HEX  : {
         if (i >= len) return need_more(consumed, i);
@@ -45,12 +43,12 @@ static enum cttp_result chunked_next(
         if (digit >= 0) {
           if (dec->remaining > (UINT64_MAX >> 4)) return CTTP_EOVERFLOW;
           dec->remaining = dec->remaining * 16 + (unsigned)digit;
-          dec->state = CTTP_CH_SIZE_HEX;
+          dec->chunk_state = CTTP_CH_SIZE_HEX;
           i++;
           continue;
         }
-        if (dec->state == CTTP_CH_SIZE_FIRST) return CTTP_EPROTO;
-        dec->state = CTTP_CH_SIZE_OWS;
+        if (dec->chunk_state == CTTP_CH_SIZE_FIRST) return CTTP_EPROTO;
+        dec->chunk_state = CTTP_CH_SIZE_OWS;
         continue;
       }
 
@@ -62,12 +60,12 @@ static enum cttp_result chunked_next(
           continue;
         }
         if (c == ';') {
-          dec->state = CTTP_CH_SIZE_EXT;
+          dec->chunk_state = CTTP_CH_SIZE_EXT;
           i++;
           continue;
         }
         if (c != '\r') return CTTP_EPROTO;
-        dec->state = CTTP_CH_SIZE_LF;
+        dec->chunk_state = CTTP_CH_SIZE_LF;
         i++;
         continue;
       }
@@ -76,7 +74,7 @@ static enum cttp_result chunked_next(
         if (i >= len) return need_more(consumed, i);
         unsigned char c = (unsigned char)data[i];
         if (c == '\r') {
-          dec->state = CTTP_CH_SIZE_LF;
+          dec->chunk_state = CTTP_CH_SIZE_LF;
           i++;
           continue;
         }
@@ -90,17 +88,17 @@ static enum cttp_result chunked_next(
         if (data[i] != '\n') return CTTP_EPROTO;
         i++;
         if (dec->remaining == 0) {
-          dec->state = CTTP_CH_TRAILER;
+          dec->chunk_state = CTTP_CH_TRAILER;
           dec->at_line_start = true;
         } else {
-          dec->state = CTTP_CH_DATA;
+          dec->chunk_state = CTTP_CH_DATA;
         }
         continue;
       }
 
       case CTTP_CH_DATA: {
         if (dec->remaining == 0) {
-          dec->state = CTTP_CH_DATA_CR;
+          dec->chunk_state = CTTP_CH_DATA_CR;
           continue;
         }
         if (i >= len) return need_more(consumed, i);
@@ -116,7 +114,7 @@ static enum cttp_result chunked_next(
         if (i >= len) return need_more(consumed, i);
         if (data[i] != '\r') return CTTP_EPROTO;
         i++;
-        dec->state = CTTP_CH_DATA_LF;
+        dec->chunk_state = CTTP_CH_DATA_LF;
         continue;
       }
 
@@ -124,7 +122,7 @@ static enum cttp_result chunked_next(
         if (i >= len) return need_more(consumed, i);
         if (data[i] != '\n') return CTTP_EPROTO;
         i++;
-        dec->state = CTTP_CH_SIZE_FIRST;
+        dec->chunk_state = CTTP_CH_SIZE_FIRST;
         dec->remaining = 0;
         continue;
       }
@@ -135,7 +133,7 @@ static enum cttp_result chunked_next(
             if (data[i] == '\r') {
               if (i + 1 >= len) return need_more(consumed, i);
               if (data[i + 1] != '\n') return CTTP_EPROTO;
-              dec->state = CTTP_CH_DONE;
+              dec->chunk_state = CTTP_CH_DONE;
               dec->done = true;
               *consumed = i + 2;
               return CTTP_EDONE;

@@ -69,10 +69,11 @@ if (cttp_write_response(&w, 200, CTTP_SLIT("text/plain"), CTTP_SLIT("ok\n"), req
 
 ```
 include/cttp/cttp.h   public API
-src/cttp_str.c        views, tokens, numbers, method/status tables, HTTP-date
 src/cttp_parse.c      head scan, request/response parsing, framing decisions
 src/cttp_body.c       incremental body decoder (length, chunked, close-delimited)
 src/cttp_write.c      serializer
+src/cttp_str.c        views, tokens, numbers, method table, HTTP-date
+src/cttp_status.c     status code semantics: reason phrases, body presence
 tests/test_cttp.c     unit, incremental and fuzz tests
 examples/echo_server.c  sockets, on the caller's side
 ```

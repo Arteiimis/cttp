@@ -602,6 +602,172 @@ static void test_fuzz(void) {
   }
 }
 
+static void test_protocol_fixes(void) {
+  g_case = "protocol_fixes";
+  struct cttp_header fields[8];
+  struct cttp_response res;
+  char const* raw;
+
+  raw = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\n";
+  CHECK_RESULT(cttp_response_parse(raw, strlen(raw), &res, fields, 8), CTTP_OK);
+  CHECK(res.status == 101);
+  CHECK(!res.is_informational);
+
+  raw = "HTTP/1.1 200 OK\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n";
+  CHECK_RESULT(cttp_response_parse(raw, strlen(raw), &res, fields, 8), CTTP_EPROTO);
+
+  raw = "HTTP/1.1 204 No Content\r\nTransfer-Encoding: gzip, chunked\r\n\r\n";
+  CHECK_RESULT(cttp_response_parse(raw, strlen(raw), &res, fields, 8), CTTP_OK);
+  CHECK(res.body.kind == CTTP_BODY_NONE);
+  CHECK(!res.body.has_other_coding);
+
+  raw = "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n";
+  CHECK_RESULT(cttp_response_parse(raw, strlen(raw), &res, fields, 8), CTTP_OK);
+  CHECK(res.body.has_other_coding);
+  cttp_response_skip_body(&res);
+  CHECK(!res.body.has_other_coding);
+}
+
+static void test_body_decoder_init(void) {
+  g_case = "body_decoder_init";
+  struct cttp_body_info info = {.kind = CTTP_BODY_CHUNKED, .length = 3};
+  struct cttp_body_decoder dec;
+  struct cttp_str slice;
+  size_t used = 0;
+
+  cttp_body_decoder_init(&dec, &info);
+  CHECK_RESULT(cttp_body_next(&dec, "2\r\nhi\r\n0\r\n\r\n", 12, &used, &slice), CTTP_OK);
+  CHECK(slice.len == 2);
+  CHECK(memcmp(slice.data, "hi", 2) == 0);
+
+  struct cttp_body_info len_info = {.kind = CTTP_BODY_LENGTH, .length = 2};
+  cttp_body_decoder_init(&dec, &len_info);
+  CHECK_RESULT(cttp_body_next(&dec, "hi", 2, &used, &slice), CTTP_OK);
+  CHECK_RESULT(cttp_body_next(&dec, "hi", 0, &used, &slice), CTTP_EDONE);
+}
+
+static void test_list_items(void) {
+  g_case = "list_items";
+  struct cttp_str item;
+  size_t cursor = 0;
+
+  struct cttp_str list = CTTP_SLIT("close, upgrade");
+  CHECK(cttp_next_list_item(list, &cursor, &item));
+  CHECK_STR(item, "close");
+  CHECK(cttp_next_list_item(list, &cursor, &item));
+  CHECK_STR(item, "upgrade");
+  CHECK(!cttp_next_list_item(list, &cursor, &item));
+
+  cursor = 0;
+  struct cttp_str list2 = CTTP_SLIT(" close ,  upgrade ");
+  CHECK(cttp_next_list_item(list2, &cursor, &item));
+  CHECK_STR(item, "close");
+  CHECK(cttp_next_list_item(list2, &cursor, &item));
+  CHECK_STR(item, "upgrade");
+  CHECK(!cttp_next_list_item(list2, &cursor, &item));
+
+  /* a trailing comma leaves an empty item, so "3," cannot pass as one value */
+  cursor = 0;
+  struct cttp_str trailing = CTTP_SLIT("3,");
+  CHECK(cttp_next_list_item(trailing, &cursor, &item));
+  CHECK_STR(item, "3");
+  CHECK(cttp_next_list_item(trailing, &cursor, &item));
+  CHECK(item.len == 0);
+  CHECK(!cttp_next_list_item(trailing, &cursor, &item));
+
+  CHECK(cttp_token_list_has(CTTP_SLIT("a, b"), CTTP_SLIT("B")));
+  CHECK(!cttp_token_list_has(CTTP_SLIT("a, b"), CTTP_SLIT("c")));
+}
+
+static void test_byte_rules(void) {
+  g_case = "byte_rules";
+  CHECK(cttp_str_is_field_content(CTTP_SLIT("plain text")));
+  CHECK(cttp_str_is_field_content(CTTP_SLIT("tab\there")));
+  CHECK(!cttp_str_is_field_content(CTTP_SLIT("cr\rhere")));
+  CHECK(!cttp_str_is_field_content(CTTP_SLIT("del\177here")));
+
+  CHECK(cttp_str_is_target(CTTP_SLIT("/a?b=c%20d#f")));
+  CHECK(!cttp_str_is_target(CTTP_SLIT("/a b")));
+  CHECK(!cttp_str_is_target(CTTP_SLIT("/a\tb")));
+  CHECK(!cttp_str_is_target(CTTP_SLIT("/a\177")));
+}
+
+static void test_writer_validation(void) {
+  g_case = "writer_validation";
+  char buf[128];
+  struct cttp_writer w;
+  cttp_writer_init(&w, buf, sizeof buf);
+
+  CHECK(!cttp_write_field(&w, CTTP_SLIT("Bad Name"), CTTP_SLIT("x")));
+  CHECK(!cttp_writer_failed(&w));
+  CHECK(!cttp_write_field(&w, CTTP_SLIT("X"), CTTP_SLIT("a\r\nInjected: 1")));
+  CHECK(!cttp_writer_failed(&w));
+  CHECK(cttp_writer_len(&w) == 0);
+
+  CHECK(!cttp_write_status_line_ex(&w, 200, CTTP_SLIT("OK\r\nInjected: 1")));
+  CHECK(cttp_writer_len(&w) == 0);
+
+  CHECK(!cttp_write_request_line(&w, CTTP_M_OTHER, CTTP_SLIT("/x"), 1));
+  CHECK(!cttp_write_request_line_tok(&w, CTTP_SLIT("BAD METHOD"), CTTP_SLIT("/x"), 1));
+  CHECK(!cttp_write_request_line_tok(&w, CTTP_SLIT("GET"), CTTP_SLIT("/a b"), 1));
+  CHECK(cttp_writer_len(&w) == 0);
+
+  CHECK(cttp_write_request_line_tok(&w, CTTP_SLIT("PURGE"), CTTP_SLIT("/x"), 1));
+  buf[cttp_writer_len(&w)] = '\0';
+  CHECK(strcmp(buf, "PURGE /x HTTP/1.1\r\n") == 0);
+}
+
+static void test_custom_method_roundtrip(void) {
+  g_case = "custom_method_roundtrip";
+  char const* raw = "PURGE /cache HTTP/1.1\r\nHost: h\r\n\r\n";
+  struct cttp_header fields[8];
+  struct cttp_request req;
+  CHECK_RESULT(cttp_request_parse(raw, strlen(raw), &req, fields, 8), CTTP_OK);
+  CHECK(req.method == CTTP_M_OTHER);
+  CHECK_STR(req.method_token, "PURGE");
+
+  char out[128];
+  struct cttp_writer w;
+  cttp_writer_init(&w, out, sizeof out);
+  CHECK(cttp_write_request_line_tok(&w, req.method_token, req.target, req.minor));
+  CHECK(cttp_write_end_of_head(&w));
+  out[cttp_writer_len(&w)] = '\0';
+
+  struct cttp_request again;
+  CHECK_RESULT(cttp_request_parse(out, cttp_writer_len(&w), &again, fields, 8), CTTP_OK);
+  CHECK_STR(again.method_token, "PURGE");
+  CHECK_STR(again.target, "/cache");
+}
+
+static void test_head_only(void) {
+  g_case = "head_only";
+  char buf[256];
+  struct cttp_writer w;
+  cttp_writer_init(&w, buf, sizeof buf);
+  CHECK(cttp_write_head_only(&w, 200, CTTP_SLIT("text/plain"), 1234, true));
+
+  struct cttp_header fields[8];
+  struct cttp_response res;
+  CHECK_RESULT(cttp_response_parse(buf, cttp_writer_len(&w), &res, fields, 8), CTTP_OK);
+  CHECK(res.body.kind == CTTP_BODY_LENGTH);
+  CHECK(res.body.length == 1234);
+  cttp_response_skip_body(&res);
+  CHECK(res.body.kind == CTTP_BODY_NONE);
+}
+
+static void test_method_queries(void) {
+  g_case = "method_queries";
+  CHECK(cttp_method_is_idempotent(CTTP_M_GET));
+  CHECK(cttp_method_is_idempotent(CTTP_M_DELETE));
+  CHECK(!cttp_method_is_idempotent(CTTP_M_POST));
+  CHECK(cttp_method_allows_body(CTTP_M_PATCH));
+  CHECK(!cttp_method_allows_body(CTTP_M_GET));
+  CHECK_STR(cttp_method_name(CTTP_M_CONNECT), "CONNECT");
+  CHECK(cttp_method_from_str(CTTP_SLIT("delete")) == CTTP_M_OTHER);
+  CHECK(cttp_method_from_str(CTTP_SLIT("DELETE")) == CTTP_M_DELETE);
+  CHECK_STR(cttp_result_name(CTTP_EPROTO), "CTTP_EPROTO");
+}
+
 int main(void) {
   test_head_scan();
   test_simple_request();
@@ -619,6 +785,14 @@ int main(void) {
   test_date();
   test_truncation();
   test_fuzz();
+  test_protocol_fixes();
+  test_body_decoder_init();
+  test_list_items();
+  test_byte_rules();
+  test_writer_validation();
+  test_custom_method_roundtrip();
+  test_head_only();
+  test_method_queries();
 
   if (g_failures == 0) printf("ok: %d checks\n", g_checks);
   else printf("FAILED: %d of %d checks\n", g_failures, g_checks);

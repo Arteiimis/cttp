@@ -80,10 +80,7 @@ static enum cttp_result parse_request_line(struct cttp_request* req, struct cttp
   if (!sp2 || sp2 == tstart) return CTTP_EPROTO;
 
   struct cttp_str target = {.data = tstart, .len = (size_t)(sp2 - tstart)};
-  for (size_t i = 0; i < target.len; i++) {
-    unsigned char c = (unsigned char)target.data[i];
-    if (c <= 0x20 || c == 0x7F) return CTTP_EPROTO;
-  }
+  if (!cttp_str_is_target(target)) return CTTP_EPROTO;
 
   size_t vlen = line.len - (size_t)(sp2 + 1 - line.data);
   enum cttp_result r = parse_version((struct cttp_str){.data = sp2 + 1, .len = vlen}, &req->minor);
@@ -114,10 +111,7 @@ static enum cttp_result parse_status_line(struct cttp_response* res, struct cttp
   if (line.len > 12) {
     if (line.data[12] != ' ') return CTTP_EPROTO;
     struct cttp_str reason = {.data = line.data + 13, .len = line.len - 13};
-    for (size_t i = 0; i < reason.len; i++) {
-      unsigned char c = (unsigned char)reason.data[i];
-      if ((c < 0x20 && c != '\t') || c == 0x7F) return CTTP_EPROTO;
-    }
+    if (!cttp_str_is_field_content(reason)) return CTTP_EPROTO;
     res->reason = reason;
   }
   return CTTP_OK;
@@ -143,10 +137,7 @@ static enum cttp_result parse_fields(struct parser* ps) {
 
     struct cttp_str value =
       cttp_str_trim((struct cttp_str){.data = colon + 1, .len = line.len - name.len - 1});
-    for (size_t i = 0; i < value.len; i++) {
-      unsigned char c = (unsigned char)value.data[i];
-      if ((c < 0x20 && c != '\t') || c == 0x7F) return CTTP_EPROTO;
-    }
+    if (!cttp_str_is_field_content(value)) return CTTP_EPROTO;
 
     ps->fields[ps->count++] = (struct cttp_header){.name = name, .value = value};
   }
@@ -162,32 +153,24 @@ scan_framing(const struct cttp_header* fields, size_t count, struct framing* out
 
     if (cttp_str_eq_ci(name, CTTP_SLIT("transfer-encoding"))) {
       out->has_te = true;
-      size_t begin = 0;
-      for (size_t k = 0; k <= value.len; k++) {
-        if (k == value.len || value.data[k] == ',') {
-          struct cttp_str item =
-            cttp_str_trim((struct cttp_str){.data = value.data + begin, .len = k - begin});
-          if (item.len > 0) {
-            out->last_coding = item;
-            out->coding_count++;
-          }
-          begin = k + 1;
+      size_t cursor = 0;
+      struct cttp_str item;
+      while (cttp_next_list_item(value, &cursor, &item)) {
+        if (item.len > 0) {
+          out->last_coding = item;
+          out->coding_count++;
         }
       }
     } else if (cttp_str_eq_ci(name, CTTP_SLIT("content-length"))) {
-      size_t begin = 0;
-      for (size_t k = 0; k <= value.len; k++) {
-        if (k == value.len || value.data[k] == ',') {
-          struct cttp_str item =
-            cttp_str_trim((struct cttp_str){.data = value.data + begin, .len = k - begin});
-          uint64_t v = 0;
-          enum cttp_result r = cttp_str_to_u64(item, &v);
-          if (r != CTTP_OK) return r == CTTP_EOVERFLOW ? CTTP_EOVERFLOW : CTTP_EPROTO;
-          if (out->has_cl && v != out->cl) return CTTP_EPROTO;
-          out->cl = v;
-          out->has_cl = true;
-          begin = k + 1;
-        }
+      size_t cursor = 0;
+      struct cttp_str item;
+      while (cttp_next_list_item(value, &cursor, &item)) {
+        uint64_t v = 0;
+        enum cttp_result r = cttp_str_to_u64(item, &v);
+        if (r != CTTP_OK) return r == CTTP_EOVERFLOW ? CTTP_EOVERFLOW : CTTP_EPROTO;
+        if (out->has_cl && v != out->cl) return CTTP_EPROTO;
+        out->cl = v;
+        out->has_cl = true;
       }
     } else if (cttp_str_eq_ci(name, CTTP_SLIT("connection"))) {
       out->conn_close |= cttp_token_list_has(value, CTTP_SLIT("close"));
@@ -251,6 +234,30 @@ static void split_target(struct cttp_str target, struct cttp_str* path, struct c
   if (path->len == 0) *path = CTTP_SLIT("/");
 }
 
+/* Shared head prologue: validate, find the head, fill the cursor and hand back
+   the start line. Both entry points differ only after this point. */
+static enum cttp_result head_begin(
+  char const* buf,
+  size_t len,
+  struct cttp_header* fields,
+  size_t field_cap,
+  struct parser* ps,
+  struct cttp_str* start_line
+) {
+  if (!buf || (!fields && field_cap > 0)) return CTTP_EINVAL;
+
+  size_t head_len = 0;
+  enum cttp_result r = cttp_head_scan(buf, len, &head_len);
+  if (r != CTTP_OK) return r;
+
+  *ps = (struct parser){.p = buf, .end = buf + head_len, .fields = fields, .cap = field_cap};
+
+  char const* next = line_end(ps->p, ps->end, start_line, &r);
+  if (!next) return r;
+  ps->p = next;
+  return CTTP_OK;
+}
+
 enum cttp_result cttp_request_parse(
   char const* buf,
   size_t len,
@@ -258,19 +265,13 @@ enum cttp_result cttp_request_parse(
   struct cttp_header* fields,
   size_t field_cap
 ) {
-  if (!buf || !out || (!fields && field_cap > 0)) return CTTP_EINVAL;
-
-  size_t head_len = 0;
-  enum cttp_result r = cttp_head_scan(buf, len, &head_len);
-  if (r != CTTP_OK) return r;
-
+  if (!out) return CTTP_EINVAL;
   *out = (struct cttp_request){};
-  struct parser ps = {.p = buf, .end = buf + head_len, .fields = fields, .cap = field_cap};
 
+  struct parser ps;
   struct cttp_str line;
-  char const* next = line_end(ps.p, ps.end, &line, &r);
-  if (!next) return r;
-  ps.p = next;
+  enum cttp_result r = head_begin(buf, len, fields, field_cap, &ps, &line);
+  if (r != CTTP_OK) return r;
 
   r = parse_request_line(out, line);
   if (r != CTTP_OK) return r;
@@ -286,20 +287,16 @@ enum cttp_result cttp_request_parse(
   out->keep_alive = decide_keep_alive(&f, out->minor);
   out->wants_upgrade = f.conn_upgrade;
   out->expect_continue = f.expect_continue;
-  out->head_len = head_len;
+  out->head_len = (size_t)(ps.end - buf);
   out->header_count = ps.count;
   split_target(out->target, &out->path, &out->query);
   return CTTP_OK;
 }
 
-bool cttp_status_has_body(unsigned status) {
-  if (status < 200) return false;
-  return status != 204 && status != 304;
-}
-
 void cttp_response_skip_body(struct cttp_response* res) {
   res->body.kind = CTTP_BODY_NONE;
   res->body.length = 0;
+  res->body.has_other_coding = false;
 }
 
 enum cttp_result cttp_response_parse(
@@ -309,19 +306,13 @@ enum cttp_result cttp_response_parse(
   struct cttp_header* fields,
   size_t field_cap
 ) {
-  if (!buf || !out || (!fields && field_cap > 0)) return CTTP_EINVAL;
-
-  size_t head_len = 0;
-  enum cttp_result r = cttp_head_scan(buf, len, &head_len);
-  if (r != CTTP_OK) return r;
-
+  if (!out) return CTTP_EINVAL;
   *out = (struct cttp_response){};
-  struct parser ps = {.p = buf, .end = buf + head_len, .fields = fields, .cap = field_cap};
 
+  struct parser ps;
   struct cttp_str line;
-  char const* next = line_end(ps.p, ps.end, &line, &r);
-  if (!next) return r;
-  ps.p = next;
+  enum cttp_result r = head_begin(buf, len, fields, field_cap, &ps, &line);
+  if (r != CTTP_OK) return r;
 
   r = parse_status_line(out, line);
   if (r != CTTP_OK) return r;
@@ -335,13 +326,14 @@ enum cttp_result cttp_response_parse(
   if (r != CTTP_OK) return r;
 
   out->keep_alive = decide_keep_alive(&f, out->minor);
-  out->is_informational = out->status < 200;
-  out->head_len = head_len;
+  out->is_informational = out->status < 200 && out->status != 101;
+  out->head_len = (size_t)(ps.end - buf);
   out->header_count = ps.count;
 
   if (!cttp_status_has_body(out->status)) {
     out->body.kind = CTTP_BODY_NONE;
     out->body.length = 0;
+    out->body.has_other_coding = false;
   } else if (out->body.kind == CTTP_BODY_EOF) {
     out->keep_alive = false;
   }

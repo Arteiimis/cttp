@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #if defined(_WIN32)
@@ -74,6 +75,15 @@ static void send_status(intptr_t fd, unsigned status) {
   send_response(fd, status, cttp_status_reason(status), false);
 }
 
+static void send_continue(intptr_t fd) {
+  char out[64];
+  struct cttp_writer w;
+  cttp_writer_init(&w, out, sizeof out);
+  if (cttp_write_status_line(&w, 100) && cttp_write_end_of_head(&w)) {
+    send_all(fd, out, cttp_writer_len(&w));
+  }
+}
+
 static bool read_more(intptr_t fd, char* buf, size_t* have, size_t cap) {
   if (*have == cap) return false;
   int n = CT_READ(fd, buf + *have, cap - *have);
@@ -105,6 +115,8 @@ static void serve(intptr_t fd) {
       send_status(fd, 400);
       return;
     }
+
+    if (req.expect_continue) send_continue(fd);
 
     struct cttp_body_decoder dec;
     cttp_body_decoder_init(&dec, &req.body);
@@ -146,7 +158,10 @@ static void serve(intptr_t fd) {
       req.path.data,
       (unsigned long long)body_bytes
     );
-    if (n < 0) return;
+    if (n < 0 || (size_t)n >= sizeof info) {
+      send_status(fd, 414);
+      return;
+    }
 
     struct cttp_str body = {.data = info, .len = (size_t)n};
     if (!send_response(fd, 200, body, req.keep_alive)) return;
