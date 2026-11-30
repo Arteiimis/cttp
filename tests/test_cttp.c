@@ -24,6 +24,55 @@ static bool str_is(struct cttp_str s, char const* lit) {
   return s.len == n && (n == 0 || memcmp(s.data, lit, n) == 0);
 }
 
+static bool view_inside(struct cttp_str s, char const* base, size_t len) {
+  if (s.len == 0) return true;
+  uintptr_t b = (uintptr_t)base;
+  uintptr_t p = (uintptr_t)s.data;
+  return p >= b && p + s.len <= b + len;
+}
+
+static void test_views_alias_source(void) {
+  g_case = "views_alias_source";
+  char raw[] = "POST /p?q=1 HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\nX-A: b\r\n\r\nhello";
+  size_t len = strlen(raw);
+
+  struct cttp_header fields[8];
+  struct cttp_request req;
+  CHECK_RESULT(cttp_request_parse(raw, len, &req, fields, 8), CTTP_OK);
+
+  CHECK(req.method_token.data == raw);
+  CHECK(req.target.data == raw + strlen("POST "));
+  CHECK(req.path.data == req.target.data);
+  CHECK(fields[0].name.data == strstr(raw, "Host"));
+  CHECK(fields[0].value.data == strstr(raw, "Host") + strlen("Host: "));
+
+  CHECK(view_inside(req.method_token, raw, len));
+  CHECK(view_inside(req.target, raw, len));
+  CHECK(view_inside(req.path, raw, len));
+  CHECK(view_inside(req.query, raw, len));
+  for (size_t i = 0; i < req.header_count; i++) {
+    CHECK(view_inside(fields[i].name, raw, len));
+    CHECK(view_inside(fields[i].value, raw, len));
+  }
+
+  struct cttp_body_decoder dec;
+  cttp_body_decoder_init(&dec, &req.body);
+  struct cttp_str slice;
+  size_t used = 0;
+  CHECK_RESULT(
+    cttp_body_next(&dec, raw + req.head_len, len - req.head_len, &used, &slice),
+    CTTP_OK
+  );
+  CHECK(slice.data == raw + req.head_len);
+  CHECK(view_inside(slice, raw, len));
+
+  /* editing the source changes what the views read: they borrow, they were not copied */
+  raw[0] = 'X';
+  raw[req.head_len] = 'H';
+  CHECK(req.method_token.data[0] == 'X');
+  CHECK(slice.data[0] == 'H');
+}
+
 static void test_head_scan(void) {
   g_case = "head_scan";
   size_t n = 0;
@@ -205,8 +254,17 @@ static void test_chunked(void) {
   CHECK(decode_all(&dec, body, strlen(body), out, sizeof out, &used) == 0);
   CHECK(strcmp(out, "Wikipedia") == 0);
   CHECK(used == strlen(body));
-
   CHECK(body[0] == '4');
+
+  struct cttp_body_decoder again;
+  cttp_body_decoder_init(&again, &res.body);
+  struct cttp_str slice;
+  size_t consumed = 0;
+  CHECK_RESULT(cttp_body_next(&again, body, strlen(body), &consumed, &slice), CTTP_OK);
+  CHECK(slice.data == body + strlen("4;ext=1\r\n"));
+  CHECK(slice.len == 4);
+  CHECK(memcmp(slice.data, "Wiki", 4) == 0);
+  CHECK(slice.data[4] == '\r');
 }
 
 static void test_chunked_trailer(void) {
@@ -551,6 +609,7 @@ int main(void) {
   test_duplicate_headers();
   test_body_length();
   test_chunked();
+  test_views_alias_source();
   test_chunked_trailer();
   test_chunked_pipelined();
   test_response_rules();
