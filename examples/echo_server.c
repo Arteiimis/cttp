@@ -62,13 +62,16 @@ static bool send_all(intptr_t fd, char const* data, size_t len) {
   return true;
 }
 
-static void send_status(intptr_t fd, unsigned status) {
-  char out[256];
+static bool send_response(intptr_t fd, unsigned status, struct cttp_str body, bool keep_alive) {
+  char out[512];
   struct cttp_writer w;
   cttp_writer_init(&w, out, sizeof out);
-  if (!cttp_write_response(&w, status, CTTP_SLIT("text/plain"), cttp_status_reason(status), false))
-    return;
-  send_all(fd, out, cttp_writer_len(&w));
+  if (!cttp_write_response(&w, status, CTTP_SLIT("text/plain"), body, keep_alive)) return false;
+  return send_all(fd, out, cttp_writer_len(&w));
+}
+
+static void send_status(intptr_t fd, unsigned status) {
+  send_response(fd, status, cttp_status_reason(status), false);
 }
 
 static bool read_more(intptr_t fd, char* buf, size_t* have, size_t cap) {
@@ -143,19 +146,10 @@ static void serve(intptr_t fd) {
       req.path.data,
       (unsigned long long)body_bytes
     );
+    if (n < 0) return;
 
-    char out[512];
-    struct cttp_writer w;
-    cttp_writer_init(&w, out, sizeof out);
-    if (!cttp_write_response(
-          &w,
-          200,
-          CTTP_SLIT("text/plain"),
-          (struct cttp_str){.data = info, .len = (size_t)n},
-          req.keep_alive
-        ))
-      return;
-    if (!send_all(fd, out, cttp_writer_len(&w))) return;
+    struct cttp_str body = {.data = info, .len = (size_t)n};
+    if (!send_response(fd, 200, body, req.keep_alive)) return;
 
     memmove(in, in + pos, have - pos);
     have -= pos;
