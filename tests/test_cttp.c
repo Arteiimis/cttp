@@ -24,10 +24,6 @@ static bool str_is(struct cttp_str s, char const* lit) {
   return s.len == n && (n == 0 || memcmp(s.data, lit, n) == 0);
 }
 
-static size_t literal_len(char const* s) {
-  return strlen(s);
-}
-
 static void test_head_scan(void) {
   g_case = "head_scan";
   size_t n = 0;

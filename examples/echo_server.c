@@ -8,6 +8,8 @@
 #if defined(_WIN32)
   #include <winsock2.h>
   #include <ws2tcpip.h>
+  #define CT_FD(fd) ((SOCKET)(fd))
+  #define CT_SOCKLEN(n) ((int)(n))
   #define CT_READ(fd, buf, n) ((int)recv((SOCKET)(fd), (buf), (int)(n), 0))
   #define CT_WRITE(fd, buf, n) ((int)send((SOCKET)(fd), (buf), (int)(n), 0))
   #define CT_CLOSE(fd) closesocket((SOCKET)(fd))
@@ -17,6 +19,8 @@
   #include <netinet/in.h>
   #include <sys/socket.h>
   #include <unistd.h>
+  #define CT_FD(fd) ((int)(fd))
+  #define CT_SOCKLEN(n) ((socklen_t)(n))
   #define CT_READ(fd, buf, n) ((int)read((int)(fd), (buf), (n)))
   #define CT_WRITE(fd, buf, n) ((int)send((int)(fd), (buf), (n), 0))
   #define CT_CLOSE(fd) close((int)(fd))
@@ -34,7 +38,7 @@ static intptr_t listen_on(unsigned short port) {
   if (fd == CT_INVALID) return CT_INVALID;
 
   int one = 1;
-  setsockopt((int)fd, SOL_SOCKET, SO_REUSEADDR, (char const*)&one, (int)sizeof one);
+  setsockopt(CT_FD(fd), SOL_SOCKET, SO_REUSEADDR, (char const*)&one, CT_SOCKLEN(sizeof one));
 
   struct sockaddr_in addr;
   memset(&addr, 0, sizeof addr);
@@ -42,8 +46,9 @@ static intptr_t listen_on(unsigned short port) {
   addr.sin_port = htons(port);
   addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 
-  if (bind((int)fd, (const struct sockaddr*)&addr, sizeof addr) != 0) return CT_INVALID;
-  if (listen((int)fd, 16) != 0) return CT_INVALID;
+  if (bind(CT_FD(fd), (const struct sockaddr*)&addr, CT_SOCKLEN(sizeof addr)) != 0)
+    return CT_INVALID;
+  if (listen(CT_FD(fd), 16) != 0) return CT_INVALID;
   return fd;
 }
 
