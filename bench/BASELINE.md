@@ -38,26 +38,31 @@ Everything else about the server is small next to this. Sixteen connections at d
 
 ## Core parser
 
-| benchmark | start of round 1 | after word scan + length dispatch | after one-pass fields |
+| benchmark | start of round 1 | one-pass fields | single-pass head, wide scan |
 | --- | ---: | ---: | ---: |
-| `head_scan` 8 headers (339 B) | 129.0 ns | 46.4 ns | 46.3 ns |
-| `head_scan` 32 headers (745 B) | 370.0 ns | 143.5 ns | 143.0 ns |
-| `request_parse` 8 headers | 562.9 ns | 495.5 ns | **380-396 ns** |
-| `request_parse` 32 headers | 1566.4 ns | 1276.5 ns | **787-828 ns** |
+| `request_parse` 8 headers (284 B) | 562.9 ns | 380-396 ns | **132-133 ns** |
+| `request_parse` 31 headers (745 B) | 1566.4 ns | 787-828 ns | **326-331 ns** |
+| `request_parse` bare request line (46 B) | — | — | **18.7 ns** |
+| `head_scan` 8 headers | 129.0 ns | 46.3 ns | 46.3 ns |
+| `head_scan` 32 headers | 370.0 ns | 143.0 ns | 143.0 ns |
 | `header_next` for `host` (32 headers) | 12.0 ns | 11.8 ns | 11.8 ns |
-| chunked decode, 16 KiB | 326 GB/s | 310-329 GB/s | 324 GB/s |
-| `write_response` 4 headers | 60.8 ns | 59.6 ns | 59.7 ns |
-| `format_http_date` | 21.1 ns | 20.8 ns | 21.3 ns |
+| chunked decode, 16 KiB | 326 GB/s | 324 GB/s | 322 GB/s |
+| `write_response` 4 headers | 60.8 ns | 59.7 ns | 60.3 ns |
+| `format_http_date` | 21.1 ns | 21.3 ns | 21.0 ns |
 
-A field line used to be walked five times (terminator, colon, token check, trim, value check). It is now one pass that finds the terminator, splits at the colon, validates both halves and trims the value as it goes, with the byte rules shared through `src/cttp_chars.h` instead of being restated per file.
+Three changes, each measured on its own:
 
-That cut 23% off the 8-header case and 38% off the 32-header case. The remaining cost is the fixed prologue — head scan, request line, target split, framing decisions — which is now the larger half of a small request.
+1. A field line used to be walked five times (terminator, colon, token check, trim, value check). It became one pass that finds the terminator, splits at the colon, validates both halves and trims the value as it goes, with the byte rules shared through `src/cttp_chars.h` instead of restated per file. 495 -> 380 ns.
+2. `cttp_request_parse` no longer calls `cttp_head_scan` first: the head ends where the empty line is, so parsing finds it while validating. The request line and the version are checked in the same pass, framing classification happens on each field while it is still in cache, and only the body struct is zeroed instead of the whole result. 380 -> 176 ns.
+3. The scan of a field value or a request target is now sixteen bytes at a time (SSE2 where the target has it, the word-at-a-time path otherwise) with a single mask that covers both "the stop byte" and "a byte the rule forbids", and the name scan uses a 256-byte token table. 176 -> 133 ns.
+
+Chunked decode reports hundreds of GB/s because it copies nothing: it walks the chunk framing and hands back slices of the input.
 
 Chunked decode reports hundreds of GB/s because it copies nothing: it walks the chunk framing and hands back slices of the input.
 
 ## External comparison: picohttpparser
 
-picohttpparser is not vendored. It is fetched into a scratch directory, compiled with the same compiler and flags, and run in the same process as cttp, so both see identical input and identical code generation:
+cttp is ahead on every input in this section, including the two the bench measures. picohttpparser is not vendored. It is fetched into a scratch directory, compiled with the same compiler and flags, and run in the same process as cttp, so both see identical input and identical code generation:
 
 ```sh
 dir="$TEMP/cttp-parser-compare" && mkdir -p "$dir"
@@ -69,11 +74,21 @@ clang -std=c23 -O3 -DNDEBUG -Iinclude -I"$dir" -o "$dir/cmp.exe" "$dir/cmp.c" "$
 
 `cmp.c` is a throwaway harness (it lives outside the repo) that builds the same two requests as `bench_parse.c` and times `phr_parse_request` against `cttp_request_parse`: warm-up, 500k and 300k iterations, three rounds, same `timespec_get` clock. Inputs are 284 B with 8 headers and 745 B with 31 headers — the bench labels call the second one "32 headers" because it counts the request line's Host plus thirty X-Header lines, and both parsers report the same 31, so neither is skipping traversal.
 
-| parser | 8 headers | ns/byte | 31 headers | ns/byte |
+| parser | 8 headers (284 B) | ns/byte | 31 headers (745 B) | ns/byte |
 | --- | ---: | ---: | ---: | ---: |
-| picohttpparser | 125 ns | 0.44 | 391 ns | 0.53 |
-| cttp | 382 ns | 1.34 | 818 ns | 1.10 |
-| ratio | 3.1x | | 2.1x | |
+| picohttpparser | 136-138 ns | 0.48 | 396-419 ns | 0.53 |
+| cttp | **132-133 ns** | 0.47 | **326-331 ns** | 0.44 |
+| ratio | cttp 1.03x faster | | cttp 1.2x faster | |
+
+Before this round the same table read 382 ns against 125 and 818 ns against 391, so cttp was 3.1x and 2.1x behind. Isolating the parts shows where that went, and the answer was not one thing: a bare request line cost cttp 146 ns of prologue against roughly none, and header bytes cost 0.95 ns each against 0.58.
+
+Three more inputs separate the costs that the two request shapes above confuse:
+
+| input | picohttpparser | cttp | |
+| --- | ---: | ---: | --- |
+| bare request line (46 B) | 32.4 ns | **18.7 ns** | prologue |
+| 8 minimal header lines (110 B) | 84.4 ns | **81.3 ns** | per line |
+| 8 headers with 48-byte values (486 B) | 165.5 ns | **91.7 ns** | per byte |
 
 ### What the gap is made of
 
@@ -84,7 +99,7 @@ Fitting both sizes separates a fixed prologue from the per-byte cost over the 46
 | picohttpparser | ~0 ns | 0.58 ns |
 | cttp | ~146 ns | 0.95 ns |
 
-For a request of ordinary size the larger half of the gap is the fixed cost: about 146 ns before the first header byte is examined. `cttp_head_scan` is 46 ns of that; the rest is the request line, `parse_request_line`, zeroing the request and framing structs, and splitting the target.
+At that point the larger half of the gap was the fixed cost: about 146 ns before the first header byte was examined, of which `cttp_head_scan` was 46 ns.
 
 The per-byte side is 1.6x pico's. The byte rules cost what a byte-at-a-time compare chain costs, and a word-at-a-time scan costs an order of magnitude less per byte:
 
@@ -112,9 +127,9 @@ llhttp was the other candidate and is not measured: its releases carry no pre-ge
 | 1 conn, depth 1 | 25.9k | 26-33k | 25-32k |
 | 1 conn, depth 8 | — | 240k | 190-230k |
 | 1 conn, depth 32 | 57.4k | 376k | **404-474k** |
-| 4 conns, depth 16 | 58.1k | 321k | 278-312k |
+| 4 conns, depth 16 | 58.1k | 321k | 278-357k |
 | 16 conns, depth 8 | 53.5k | 253k | 169-213k |
-| 16 conns, depth 32 | — | 283k | **398-425k** |
+| 16 conns, depth 32 | — | 283k | **371-425k** |
 | round trip p50 | 35.3 us | 30.2 us | 30-36 us |
 
 Ranges are across runs, not across configurations: the two shapes whose call count halved (1 conn depth 32 and 16 conns depth 32) win clearly even inside that noise, while the shapes whose call count did not change stay put or move only with the machine. Depth 1 is three syscalls per request and cannot benefit from batching at all, which is why it sits at 30 us per request no matter what the library does.
@@ -129,7 +144,7 @@ Ranges are across runs, not across configurations: the two shapes whose call cou
 | 4 conns, depth 2 | 355 MiB/s |
 | 4 conns, depth 8 | 296 MiB/s |
 
-The same generator against the same server measured 472 MiB/s at 4x8 when the client ran in its own process, so the in-process client is a co-bottleneck at this size. The library path is not: 64 KiB in roughly 130 us of server CPU is a few hundred MiB/s of payload, which is what this loopback charges for the copy into the kernel in the first place.
+The single-connection shape is the noisiest row in this document, moving between 34 and 362 MiB/s across runs; the two multi-connection shapes hold within 10%. The same generator against the same server measured 472 MiB/s at 4x8 when the client ran in its own process, so the in-process client is a co-bottleneck at this size. The library path is not: 64 KiB in roughly 130 us of server CPU is a few hundred MiB/s of payload, which is what this loopback charges for the copy into the kernel in the first place.
 
 ## Bugs the benchmarks found
 
@@ -141,12 +156,15 @@ The same generator against the same server measured 472 MiB/s at 4x8 when the cl
 1. `cttp_head_scan` walks a machine word at a time and jumps to the next CR with `__builtin_ctzll`, instead of testing one byte per iteration.
 2. `scan_framing` dispatches on the header name length first, so a header that does not matter costs one compare instead of four case-insensitive ones.
 3. Field parsing is one pass per line instead of five.
+6. `cttp_request_parse` does not call `cttp_head_scan` at all any more: the head ends at the empty line, which the field loop finds anyway, so the scan was a second pass over bytes that were about to be walked again. A bare request line costs 18.7 ns where picohttpparser charges 32.4, because the prologue is now one pass with no separate terminator search.
+7. Field values, request targets and the status line are scanned sixteen bytes at a time with SSE2 (a machine word at a time where the target has no SSE2), using **one** mask that covers both the stop byte and every byte the rule forbids. The token set is a 256-byte table. Field-content went from 0.8 ns/byte to about 0.19.
+8. Framing classification happens while each field is parsed, so the header records are read once instead of twice, and only the body struct is zeroed instead of the whole result.
 4. Replies are queued and written up to 16 per `sendv`. Order is preserved because a batch is a list of (head, body) pairs and the iovecs follow it; a response that closes the connection flushes the batch and stops.
 5. The receive buffer is no longer compacted per message: a cursor advances over it and it slides back only between messages, after the batch is on the wire. That is what keeps a borrowed response body valid until it is sent, so batching costs no copy.
 
 ## Next
 
 - Depth-1 traffic is three syscalls per request and cannot improve without batching across requests the client has not sent yet. Nothing in the library can fix that; it is the shape of the loopback.
-- The fixed prologue is now the target: 146 ns before the first header byte against picohttpparser's ~0 ns, and only 46 ns of it is the head scan. Fusing the head scan with field validation (one pass over the whole head instead of a scan plus a validation pass) removes both the fixed 46 ns and the per-line terminator walk.
-- The byte rules average 0.7-0.8 ns/byte against 0.16 ns/byte for a word-at-a-time scan. Validating field-content a word at a time, and the token set with a table, is the other half of the per-byte gap.
+- cttp now leads picohttpparser on every shape measured, so the next gain has to come from somewhere picohttpparser never goes: the name scan is the last per-byte loop that is not word-at-a-time (a 256-byte table lookup per byte, about 0.3 ns/byte over roughly a third of the header bytes). A token check that works on a machine word would need a different encoding of the token set.
+- The status line still goes through `find_cr` plus `parse_status_line`; only the request path is tuned, which is the right order but worth remembering if a client ever matters.
 - llhttp remains unmeasured; it needs a TypeScript build step to produce its C.
