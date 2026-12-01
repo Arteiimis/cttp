@@ -8,7 +8,7 @@ Zero-copy HTTP/1.1 in C23, in three layers: a parser that touches nothing, a pla
 - **platform** (`cttp_net.h`) is the only part that calls the OS: non-blocking sockets, poll, a monotonic clock and the wall clock behind the `Date` header. One file for Winsock, one for POSIX.
 - **server** (`cttp_server.h`) is HTTP/1.1 as a peer sees it: persistent connections, pipelining, chunked request bodies, `Expect: 100-continue`, `Host` enforcement, `Date`, read and idle timeouts, and 400/413/431/501/505 answers.
 
-TLS, DNS, compression, URL decoding, HTTP/2+ and delivering trailers to the application are out of scope.
+TLS, DNS, compression, URL decoding, HTTP/2+ and delivering trailers to the application are out of scope. So are an HTTP client, routing or middleware, cookies and multipart: the parser is symmetric (`cttp_response_parse`), so a client is a thin layer on top of `cttp_net`, not a change to the library.
 
 ## Build
 
@@ -18,6 +18,7 @@ xmake run test_cttp       # parser: unit, incremental, fuzz
 xmake run test_server     # server: real loopback sockets
 xmake nodeps              # the core library references no platform symbol
 xmake run http_server 8099
+xmake f -m release && xmake run bench_parse && xmake run bench_server  # numbers: bench/BASELINE.md
 ```
 
 `xmake nodeps` checks the core archive only, which is what keeps "no platform API" honest now that the tree has a platform layer.
@@ -112,7 +113,8 @@ Answer a request exactly once: from `on_request` when it has no body, from `on_e
 - `max_body` bounds both the accepted body and the receive buffer, so memory per connection is a head budget plus `max_body` plus `out_cap`.
 - `max_conns` is capped at 511 by the size of one `cttp_net_poll` batch.
 - Responses on one connection are serialized: a slow reader delays its own pipeline and nobody else's.
-- A response body is borrowed until it is flushed, so hand over static, arena or mapped memory, not a stack temporary; `cttp_conn_writer` is the copying path for those.
+- Replies are queued and written in batches of up to 16 per `sendv`, which is what makes pipelined traffic cheap (see `bench/BASELINE.md`). A borrowed body therefore has to stay valid until the enclosing `cttp_server_poll` returns, so hand over static, arena or mapped memory, not a stack temporary; `cttp_conn_writer` is the copying path for those.
+- The server is single-threaded on purpose: one poll loop, one core. Throughput is per-core, and scaling out means several processes in front of a shared port, which is a deployment decision rather than a library one.
 
 ## Layout
 
@@ -124,12 +126,16 @@ src/cttp_parse.c           head scan, request/response parsing, framing decision
 src/cttp_body.c            incremental body decoder (length, chunked, close-delimited)
 src/cttp_write.c           serializer
 src/cttp_str.c             views, tokens, numbers, method table, HTTP-date
+src/cttp_chars.h           byte classes shared by parser, writer and string helpers
 src/cttp_status.c          status code semantics: reason phrases, body presence
 src/net/cttp_net_winsock.c Winsock: WSAPoll, WSASend, QueryPerformanceCounter
 src/net/cttp_net_posix.c   POSIX: poll, sendmsg, clock_gettime
 src/server/cttp_server.c   connection state machine and event loop
 tests/test_cttp.c          parser: unit, incremental and fuzz tests
 tests/test_server.c        server: loopback tests through the core parser
+bench/bench_parse.c        parser and writer micro benchmarks
+bench/bench_server.c       loopback server benchmark with syscall counters
+bench/BASELINE.md          recorded numbers and what they imply
 examples/echo_server.c     the core with your own sockets
 examples/http_server.c     routes, an upload counter and an 8 KiB zero-copy body
 ```

@@ -16,7 +16,8 @@ static double now_ns(void) {
 }
 
 static char const BODY[] = "{\"ok\":true,\"items\":[],\"total\":0}";
-static size_t const BODY_LEN = sizeof BODY - 1;
+static char BIG_BODY[64 * 1024];
+// Per-run body length, so a client never counts the previous run's shape.
 
 static void on_request(void* user, struct cttp_conn* c) {
   (void)user;
@@ -24,7 +25,17 @@ static void on_request(void* user, struct cttp_conn* c) {
     c,
     200,
     CTTP_SLIT("application/json"),
-    (struct cttp_str){.data = BODY, .len = BODY_LEN}
+    (struct cttp_str){.data = BODY, .len = sizeof BODY - 1}
+  );
+}
+
+static void on_request_big(void* user, struct cttp_conn* c) {
+  (void)user;
+  (void)cttp_conn_respond(
+    c,
+    200,
+    CTTP_SLIT("application/octet-stream"),
+    (struct cttp_str){.data = BIG_BODY, .len = sizeof BIG_BODY}
   );
 }
 
@@ -50,7 +61,9 @@ static void build_request(void) {
 
 struct load {
   struct cttp_socket sock;
-  char in[32768];
+  char* in;
+  size_t in_cap;
+  size_t body_len;
   size_t in_len;
   size_t sent_bytes;
   size_t done;
@@ -62,7 +75,7 @@ static size_t count_responses(struct load* l) {
   for (;;) {
     size_t head_len = 0;
     if (cttp_head_scan(l->in + off, l->in_len - off, &head_len) != CTTP_OK) break;
-    size_t total = head_len + BODY_LEN;
+    size_t total = head_len + l->body_len;
     if (l->in_len - off < total) break;
     off += total;
     n++;
@@ -76,9 +89,9 @@ static size_t count_responses(struct load* l) {
 
 static void read_some(struct load* l) {
   for (;;) {
-    if (l->in_len == sizeof l->in) return;
+    if (l->in_len == l->in_cap) return;
     size_t got = 0;
-    enum cttp_result r = cttp_net_recv(l->sock, l->in + l->in_len, sizeof l->in - l->in_len, &got);
+    enum cttp_result r = cttp_net_recv(l->sock, l->in + l->in_len, l->in_cap - l->in_len, &got);
     if (r != CTTP_OK) return;
     l->in_len += got;
     l->done += count_responses(l);
@@ -100,7 +113,7 @@ static void fill_window(struct load* l, size_t depth) {
   }
 }
 
-static struct cttp_server* start_server(size_t max_conns) {
+static struct cttp_server* start_server(size_t max_conns, bool big) {
   struct cttp_server_config cfg = {
     .host = "127.0.0.1",
     .port = 0,
@@ -108,7 +121,7 @@ static struct cttp_server* start_server(size_t max_conns) {
     .idle_timeout_ms = 30000,
     .read_timeout_ms = 30000,
   };
-  struct cttp_server_handler handler = {.on_request = on_request};
+  struct cttp_server_handler handler = {.on_request = big ? on_request_big : on_request};
   return cttp_server_create(&cfg, &handler);
 }
 
@@ -123,8 +136,32 @@ static size_t open_loads(struct cttp_server* srv, struct load* loads, size_t nco
   return ok;
 }
 
-static void run_throughput(char const* name, size_t nconns, size_t depth, double seconds) {
-  struct cttp_server* srv = start_server(nconns + 2);
+static void print_counters(
+  struct cttp_server_counters const* before,
+  struct cttp_server_counters const* after,
+  size_t reqs
+) {
+  unsigned long long polls = after->polls - before->polls;
+  unsigned long long recvs = after->recvs - before->recvs;
+  unsigned long long sendvs = after->sendvs - before->sendvs;
+  unsigned long long replies = after->replies - before->replies;
+  unsigned long long compact = after->compact_bytes - before->compact_bytes;
+  double per = reqs > 0 ? (double)reqs : 1.0;
+  printf(
+    "  calls: poll %llu, recv %llu, sendv %llu -> %.3f per request; replies %.2f/req, "
+    "compact %.0f B/req\n",
+    polls,
+    recvs,
+    sendvs,
+    (double)(polls + recvs + sendvs) / per,
+    (double)replies / per,
+    (double)compact / per
+  );
+}
+
+static void
+run_throughput(char const* name, size_t nconns, size_t depth, double seconds, bool big) {
+  struct cttp_server* srv = start_server(nconns + 2, big);
   if (!srv) {
     printf("%s: cannot start the server\n", name);
     return;
@@ -133,6 +170,22 @@ static void run_throughput(char const* name, size_t nconns, size_t depth, double
   if (!loads) {
     cttp_server_destroy(srv);
     return;
+  }
+  /* Room for a whole response, head included: a short buffer would break
+     framing and look like a server stall. */
+  size_t cap = big ? 72 * 1024 : 32768;
+  size_t body_len = big ? sizeof BIG_BODY : sizeof BODY - 1;
+  for (size_t i = 0; i < nconns; i++) {
+    loads[i].sock.handle = -1;
+    loads[i].in = malloc(cap);
+    loads[i].in_cap = cap;
+    loads[i].body_len = body_len;
+    if (!loads[i].in) {
+      for (size_t k = 0; k < nconns; k++) free(loads[k].in);
+      free(loads);
+      cttp_server_destroy(srv);
+      return;
+    }
   }
   size_t live = open_loads(srv, loads, nconns);
 
@@ -147,6 +200,7 @@ static void run_throughput(char const* name, size_t nconns, size_t depth, double
 
   size_t base = 0;
   for (size_t i = 0; i < live; i++) base += loads[i].done;
+  struct cttp_server_counters before = cttp_server_counters(srv);
 
   double t0 = now_ns();
   double deadline = t0 + seconds * 1e9;
@@ -190,8 +244,16 @@ static void run_throughput(char const* name, size_t nconns, size_t depth, double
     live,
     depth
   );
+  struct cttp_server_counters after = cttp_server_counters(srv);
+  print_counters(&before, &after, total);
+  if (body_len >= 4096) {
+    printf("  %.0f MiB/s of response body\n", per_sec * (double)body_len / (1024.0 * 1024.0));
+  }
 
-  for (size_t i = 0; i < live; i++) cttp_net_close(loads[i].sock);
+  for (size_t i = 0; i < nconns; i++) {
+    if (live > i) cttp_net_close(loads[i].sock);
+    free(loads[i].in);
+  }
   free(loads);
   cttp_server_destroy(srv);
 }
@@ -203,11 +265,15 @@ static int cmp_double(void const* a, void const* b) {
 }
 
 static void run_latency(size_t samples) {
-  struct cttp_server* srv = start_server(2);
+  struct cttp_server* srv = start_server(2, false);
   if (!srv) return;
+  static char in[32768];
   struct load load;
   memset(&load, 0, sizeof load);
   load.sock.handle = -1;
+  load.in = in;
+  load.in_cap = sizeof in;
+  load.body_len = sizeof BODY - 1;
   if (open_loads(srv, &load, 1) != 1) {
     cttp_server_destroy(srv);
     return;
@@ -269,12 +335,18 @@ int main(void) {
   printf("build: DEBUG, unoptimized: run `xmake f -m release` first\n");
 #endif
   build_request();
-  printf("request: %zu B, response: %zu B body\n", REQ_LEN, BODY_LEN);
+  printf("request: %zu B, response: %zu B body\n", REQ_LEN, sizeof BODY - 1);
 
-  run_throughput("throughput 1 conn  depth 1", 1, 1, 1.0);
-  run_throughput("throughput 1 conn  depth 32", 1, 32, 1.0);
-  run_throughput("throughput 4 conns depth 16", 4, 16, 1.0);
-  run_throughput("throughput 16 conns depth 8", 16, 8, 1.0);
+  memset(BIG_BODY, 'z', sizeof BIG_BODY);
+  run_throughput("throughput 1 conn  depth 1", 1, 1, 1.0, false);
+  run_throughput("throughput 1 conn  depth 8", 1, 8, 1.0, false);
+  run_throughput("throughput 1 conn  depth 32", 1, 32, 1.0, false);
+  run_throughput("throughput 4 conns depth 16", 4, 16, 1.0, false);
+  run_throughput("throughput 16 conns depth 8", 16, 8, 1.0, false);
+  run_throughput("throughput 16 conns depth 32", 16, 32, 1.0, false);
+  run_throughput("64 KiB body 1 conn  depth 1", 1, 1, 2.0, true);
+  run_throughput("64 KiB body 4 conns depth 2", 4, 2, 2.0, true);
+  run_throughput("64 KiB body 4 conns depth 8", 4, 8, 2.0, true);
   run_latency(5000);
   return 0;
 }
