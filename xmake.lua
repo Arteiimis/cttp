@@ -38,3 +38,4 @@ target("cttp_net")
 
 includes("tests")
 includes("examples")
+includes("bench")

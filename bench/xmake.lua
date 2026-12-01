@@ -1,0 +1,11 @@
+target("bench_parse")
+  set_kind("binary")
+  add_files("bench_parse.c")
+  add_deps("cttp")
+  add_rules("cttp.warnings")
+
+target("bench_server")
+  set_kind("binary")
+  add_files("bench_server.c")
+  add_deps("cttp_net")
+  add_rules("cttp.warnings")

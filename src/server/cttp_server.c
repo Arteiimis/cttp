@@ -4,11 +4,17 @@
 #include "cttp/cttp_net.h"
 #include "cttp/cttp_server.h"
 
+/* Replies are queued and written in batches: one syscall per batch instead of
+   one per response, which is what a loopback or a busy NIC charges for. */
+enum {
+  CTTP_REPLY_BATCH = 8,  /* replies per send, and so per sendv iovec pair */
+  CTTP_OUT_RESERVE = 512 /* free head room kept before a handler runs */
+};
+
 enum conn_state {
   CTTP_CONN_IDLE = 0,
   CTTP_CONN_HEAD,
   CTTP_CONN_BODY,
-  CTTP_CONN_SEND,
 };
 
 /* What one step of the state machine wants next. */
@@ -24,25 +30,32 @@ enum flush_result {
   FLUSH_ERROR,
 };
 
+/* One queued response: a head slice inside `out` plus a borrowed body. */
+struct cttp_reply {
+  size_t head_off;
+  size_t head_len;
+  struct cttp_str body;
+};
+
 struct cttp_conn {
   struct cttp_socket sock;
   enum conn_state state;
-  /* Receive buffer: the head is parsed at buf[0] and the body accumulates
-     right after it, so no parsed view is ever invalidated by a move. */
+  /* Receive buffer: the head of the current message sits at buf[start] and its
+     body accumulates right behind it, so no parsed view is invalidated by a
+     move. Bytes already answered stay put until the batch is on the wire. */
   char* buf;
   size_t cap;
   size_t have;
-  /* Response: out holds the head, send_body borrows the payload. */
+  size_t start;
+  /* Response: heads are appended to out, bodies are borrowed. */
   char* out;
   size_t out_cap;
   size_t out_len;
-  size_t out_pos;
-  struct cttp_str send_body;
-  size_t send_body_pos;
-  /* An interim 1xx head, borrowed from a literal, queued before the body. */
-  struct cttp_slice interim;
-  size_t interim_pos;
   struct cttp_writer writer;
+  struct cttp_reply replies[CTTP_REPLY_BATCH];
+  size_t reply_count;
+  size_t reply_bytes;
+  size_t sent_total;
   struct cttp_header fields[CTTP_HEADERS_DEFAULT];
   struct cttp_request req;
   struct cttp_body_decoder dec;
@@ -52,6 +65,7 @@ struct cttp_conn {
   bool have_request;
   bool responded;
   bool keep_alive;
+  bool want_write;
   void* user;
   int timeout_ms;
   int64_t deadline_ms;
@@ -93,11 +107,18 @@ static bool write_head(
   return cttp_write_end_of_head(w);
 }
 
-static bool conn_queue_head(struct cttp_conn* c) {
-  c->out_len = cttp_writer_len(&c->writer);
-  c->out_pos = 0;
+/* Appends whatever the handler wrote as the next reply of the batch. */
+static bool conn_queue(struct cttp_conn* c, struct cttp_str body) {
+  if (c->reply_count >= CTTP_REPLY_BATCH) return false;
+  size_t len = cttp_writer_len(&c->writer);
+  struct cttp_reply* r = &c->replies[c->reply_count];
+  r->head_off = c->out_len;
+  r->head_len = len;
+  r->body = body;
+  c->reply_count++;
+  c->out_len += len;
+  c->reply_bytes += len + body.len;
   c->responded = true;
-  c->state = CTTP_CONN_SEND;
   /* A slow reader gets the same window as a slow writer. */
   c->deadline_ms = cttp_net_monotonic_ms() + c->timeout_ms;
   return true;
@@ -106,13 +127,14 @@ static bool conn_queue_head(struct cttp_conn* c) {
 /* Answers with a status line and the reason phrase as the body, then closes. */
 static bool conn_error(struct cttp_conn* c, unsigned status) {
   struct cttp_str reason = cttp_status_reason(status);
-  cttp_writer_init(&c->writer, c->out, c->out_cap);
+  if (c->reply_count >= CTTP_REPLY_BATCH) return false;
+  if (c->out_cap - c->out_len < 128) return false;
+
+  cttp_writer_init(&c->writer, c->out + c->out_len, c->out_cap - c->out_len);
   c->keep_alive = false;
-  c->send_body = CTTP_STR_EMPTY;
-  c->send_body_pos = 0;
   if (!write_head(&c->writer, status, CTTP_SLIT("text/plain"), reason.len + 1, false)) return false;
   if (!cttp_write_str(&c->writer, reason) || !cttp_write_lit(&c->writer, "\n")) return false;
-  return conn_queue_head(c);
+  return conn_queue(c, CTTP_STR_EMPTY);
 }
 
 static bool conn_body_complete(struct cttp_conn const* c) {
@@ -129,15 +151,19 @@ bool cttp_conn_respond(
   if (!c || c->state == CTTP_CONN_IDLE || !c->have_request || c->responded) return false;
 
   bool keep = c->req.keep_alive && conn_body_complete(c);
-  cttp_writer_init(&c->writer, c->out, c->out_cap);
+  struct cttp_str body =
+    cttp_status_has_body(status) && !cttp_conn_is_head(c) ? payload : CTTP_STR_EMPTY;
+  cttp_writer_init(&c->writer, c->out + c->out_len, c->out_cap - c->out_len);
   if (!write_head(&c->writer, status, content_type, payload.len, keep)) return false;
 
   c->keep_alive = keep;
-  c->send_body = cttp_status_has_body(status) && !cttp_conn_is_head(c) ? payload : CTTP_STR_EMPTY;
-  return conn_queue_head(c);
+  return conn_queue(c, body);
 }
 
+/* Re-anchored on every call: a batch may have been flushed since the head was
+   parsed, and the handler must always write into the space that is still free. */
 struct cttp_writer* cttp_conn_writer(struct cttp_conn* c) {
+  cttp_writer_init(&c->writer, c->out + c->out_len, c->out_cap - c->out_len);
   return &c->writer;
 }
 
@@ -147,38 +173,41 @@ bool cttp_conn_send(struct cttp_conn* c, bool keep_alive) {
   if (keep_alive && !conn_body_complete(c)) return false;
 
   c->keep_alive = keep_alive;
-  c->send_body = CTTP_STR_EMPTY;
-  c->send_body_pos = 0;
-  return conn_queue_head(c);
+  return conn_queue(c, CTTP_STR_EMPTY);
 }
 
 /* ------------------------------------------------------------------ sending */
 
-static bool conn_pending(struct cttp_conn const* c) {
-  return c->interim_pos < c->interim.len
-    || c->out_pos < c->out_len
-    || c->send_body_pos < c->send_body.len;
+static bool conn_should_flush(struct cttp_conn const* c) {
+  if (c->reply_count == 0) return false;
+  if (!c->keep_alive) return true;
+  if (c->reply_count >= CTTP_REPLY_BATCH) return true;
+  return c->out_cap - c->out_len < CTTP_OUT_RESERVE;
 }
 
 static enum flush_result conn_flush(struct cttp_conn* c) {
   for (;;) {
-    struct cttp_slice parts[3];
+    if (c->sent_total >= c->reply_bytes) return FLUSH_DONE;
+
+    struct cttp_slice parts[CTTP_REPLY_BATCH * 2];
     size_t count = 0;
-    if (c->interim_pos < c->interim.len) {
-      parts[count++] = (struct cttp_slice){
-        .data = c->interim.data + c->interim_pos,
-        .len = c->interim.len - c->interim_pos,
-      };
-    }
-    if (c->out_pos < c->out_len) {
-      parts[count++] =
-        (struct cttp_slice){.data = c->out + c->out_pos, .len = c->out_len - c->out_pos};
-    }
-    if (c->send_body_pos < c->send_body.len) {
-      parts[count++] = (struct cttp_slice){
-        .data = c->send_body.data + c->send_body_pos,
-        .len = c->send_body.len - c->send_body_pos,
-      };
+    size_t skip = c->sent_total;
+    for (size_t i = 0; i < c->reply_count && count + 2 <= CTTP_REPLY_BATCH * 2; i++) {
+      struct cttp_reply const* r = &c->replies[i];
+      if (skip < r->head_len) {
+        parts[count++] =
+          (struct cttp_slice){.data = c->out + r->head_off + skip, .len = r->head_len - skip};
+        skip = 0;
+      } else {
+        skip -= r->head_len;
+      }
+      if (skip < r->body.len) {
+        parts[count++] =
+          (struct cttp_slice){.data = r->body.data + skip, .len = r->body.len - skip};
+        skip = 0;
+      } else {
+        skip -= r->body.len;
+      }
     }
     if (count == 0) return FLUSH_DONE;
 
@@ -186,17 +215,33 @@ static enum flush_result conn_flush(struct cttp_conn* c) {
     enum cttp_result r = cttp_net_sendv(c->sock, parts, count, &sent);
     if (r == CTTP_NEED_MORE) return FLUSH_MORE;
     if (r != CTTP_OK) return FLUSH_ERROR;
-
-    size_t left = sent;
-    size_t take = left < c->interim.len - c->interim_pos ? left : c->interim.len - c->interim_pos;
-    c->interim_pos += take;
-    left -= take;
-    size_t head_left = c->out_len - c->out_pos;
-    take = left < head_left ? left : head_left;
-    c->out_pos += take;
-    left -= take;
-    c->send_body_pos += left;
+    c->sent_total += sent;
   }
+}
+
+static void conn_compact(struct cttp_conn* c) {
+  if (c->start == 0) return;
+  size_t left = c->have - c->start;
+  if (left > 0) memmove(c->buf, c->buf + c->start, left);
+  c->have = left;
+  c->start = 0;
+}
+
+/* The batch is on the wire: drop what was answered and reset the batch. */
+static bool conn_after_flush(struct cttp_server* srv, struct cttp_conn* c) {
+  if (!c->keep_alive) return false;
+
+  c->reply_count = 0;
+  c->reply_bytes = 0;
+  c->sent_total = 0;
+  c->out_len = 0;
+  /* Only between messages is it safe to slide the buffer: a message in flight
+     still has views pointing into it. */
+  if (c->state == CTTP_CONN_HEAD) conn_compact(c);
+  c->keep_alive = true;
+  int64_t now = cttp_net_monotonic_ms();
+  c->deadline_ms = now + (c->have > c->start ? srv->cfg.read_timeout_ms : srv->cfg.idle_timeout_ms);
+  return true;
 }
 
 /* ------------------------------------------------------------------ reading */
@@ -211,27 +256,13 @@ static bool host_ok(struct cttp_conn const* c) {
   return !cttp_header_next(c->fields, c->req.header_count, CTTP_SLIT("host"), &cursor, &host);
 }
 
-static void conn_reset(struct cttp_conn* c) {
-  c->head_len = 0;
-  c->body_used = 0;
-  c->body_total = 0;
-  c->out_len = 0;
-  c->out_pos = 0;
-  c->send_body = CTTP_STR_EMPTY;
-  c->send_body_pos = 0;
-  c->interim = (struct cttp_slice){};
-  c->interim_pos = 0;
-  c->have_request = false;
-  c->responded = false;
-  c->keep_alive = false;
-  c->writer = (struct cttp_writer){};
-}
-
 static enum conn_step conn_parse_head(struct cttp_server* srv, struct cttp_conn* c) {
+  char const* head = c->buf + c->start;
+  size_t avail = c->have - c->start;
   size_t head_len = 0;
-  enum cttp_result r = cttp_head_scan(c->buf, c->have, &head_len);
+  enum cttp_result r = cttp_head_scan(head, avail, &head_len);
   if (r == CTTP_NEED_MORE) {
-    if (c->have < c->cap) return CONN_WAIT;
+    if (avail < c->cap - c->start) return CONN_WAIT;
     return conn_error(c, 431) ? CONN_CONTINUE : CONN_CLOSE;
   }
   if (r != CTTP_OK) {
@@ -239,7 +270,7 @@ static enum conn_step conn_parse_head(struct cttp_server* srv, struct cttp_conn*
     return conn_error(c, status) ? CONN_CONTINUE : CONN_CLOSE;
   }
 
-  r = cttp_request_parse(c->buf, c->have, &c->req, c->fields, CTTP_HEADERS_DEFAULT);
+  r = cttp_request_parse(head, avail, &c->req, c->fields, CTTP_HEADERS_DEFAULT);
   if (r != CTTP_OK || !host_ok(c)) {
     unsigned status = 400u;
     if (r == CTTP_ELIMIT) status = 431u;
@@ -259,18 +290,26 @@ static enum conn_step conn_parse_head(struct cttp_server* srv, struct cttp_conn*
   c->have_request = true;
   c->responded = false;
   c->keep_alive = c->req.keep_alive;
-  c->writer = (struct cttp_writer){};
-  cttp_writer_init(&c->writer, c->out, c->out_cap);
+  cttp_writer_init(&c->writer, c->out + c->out_len, c->out_cap - c->out_len);
   cttp_body_decoder_init(&c->dec, &c->req.body);
   c->state = CTTP_CONN_BODY;
   c->deadline_ms = cttp_net_monotonic_ms() + srv->cfg.read_timeout_ms;
 
   if (srv->handler.on_request) srv->handler.on_request(srv->handler.user, c);
 
-  /* The client is waiting for permission before it sends the body. */
+  /* The client is waiting for permission before it sends the body. Queue the
+     interim head like any other reply so it keeps its place in the batch. */
   if (!c->responded && c->req.expect_continue && !conn_body_complete(c)) {
-    c->interim = (struct cttp_slice){.data = CONTINUE_HEAD, .len = sizeof CONTINUE_HEAD - 1};
-    c->interim_pos = 0;
+    size_t len = sizeof CONTINUE_HEAD - 1;
+    if (c->reply_count < CTTP_REPLY_BATCH && c->out_cap - c->out_len >= len) {
+      memcpy(c->out + c->out_len, CONTINUE_HEAD, len);
+      struct cttp_reply* reply = &c->replies[c->reply_count++];
+      reply->head_off = c->out_len;
+      reply->head_len = len;
+      reply->body = CTTP_STR_EMPTY;
+      c->out_len += len;
+      c->reply_bytes += len;
+    }
   }
   return CONN_CONTINUE;
 }
@@ -279,8 +318,9 @@ static enum conn_step conn_read_body(struct cttp_server* srv, struct cttp_conn* 
   for (;;) {
     size_t used = 0;
     struct cttp_str slice;
-    char const* data = c->buf + c->head_len + c->body_used;
-    size_t avail = c->have - c->head_len - c->body_used;
+    size_t body_at = c->start + c->head_len + c->body_used;
+    char const* data = c->buf + body_at;
+    size_t avail = c->have - body_at;
     enum cttp_result r = cttp_body_next(&c->dec, data, avail, &used, &slice);
 
     if (r == CTTP_OK) {
@@ -305,55 +345,55 @@ static enum conn_step conn_read_body(struct cttp_server* srv, struct cttp_conn* 
 
     if (!c->responded && srv->handler.on_end) srv->handler.on_end(srv->handler.user, c);
     if (!c->responded) return conn_error(c, 500) ? CONN_CONTINUE : CONN_CLOSE;
+
+    /* The message is answered; the next one starts right behind it. */
+    c->start += c->head_len + c->body_used;
+    c->head_len = 0;
+    c->body_used = 0;
+    c->state = CTTP_CONN_HEAD;
     return CONN_CONTINUE;
   }
-}
-
-/* Drops the message that was just answered and points at the next one. */
-static enum conn_step conn_after_send(struct cttp_server* srv, struct cttp_conn* c) {
-  if (!c->keep_alive) return CONN_CLOSE;
-
-  size_t consumed = c->head_len + c->body_used;
-  if (consumed > c->have) return CONN_CLOSE;
-  size_t left = c->have - consumed;
-  if (left > 0) memmove(c->buf, c->buf + consumed, left);
-
-  conn_reset(c);
-  c->have = left;
-  c->state = CTTP_CONN_HEAD;
-  int64_t now = cttp_net_monotonic_ms();
-  c->deadline_ms = now + (left > 0 ? srv->cfg.read_timeout_ms : srv->cfg.idle_timeout_ms);
-  return left > 0 ? CONN_CONTINUE : CONN_WAIT;
 }
 
 /* Runs the connection until it needs I/O; false means drop it. */
 static bool conn_advance(struct cttp_server* srv, struct cttp_conn* c) {
   for (;;) {
-    if (conn_pending(c)) {
+    if (conn_should_flush(c)) {
       enum flush_result fr = conn_flush(c);
-      if (fr == FLUSH_MORE) return true;
-      if (fr == FLUSH_ERROR) return false;
-      if (c->state == CTTP_CONN_SEND) {
-        enum conn_step step = conn_after_send(srv, c);
-        if (step == CONN_CLOSE) return false;
-        if (step == CONN_WAIT) return true;
+      if (fr == FLUSH_MORE) {
+        c->want_write = true;
+        return true;
       }
+      if (fr == FLUSH_ERROR) return false;
+      c->want_write = false;
+      if (!conn_after_flush(srv, c)) return false;
       continue;
     }
 
     enum conn_step step = CONN_CLOSE;
-    switch (c->state) {
-      case CTTP_CONN_HEAD: step = conn_parse_head(srv, c); break;
-      case CTTP_CONN_BODY: step = conn_read_body(srv, c); break;
-      case CTTP_CONN_SEND: step = conn_after_send(srv, c); break;
-      case CTTP_CONN_IDLE: return false;
+    if (c->state == CTTP_CONN_HEAD) {
+      step = conn_parse_head(srv, c);
+    } else if (c->state == CTTP_CONN_BODY) {
+      step = conn_read_body(srv, c);
+    } else {
+      return false;
     }
     if (step == CONN_CLOSE) return false;
-    if (step == CONN_WAIT) return true;
+    if (step == CONN_CONTINUE) continue;
+
+    /* Nothing more to parse: push what is queued before waiting for input. */
+    enum flush_result fr = conn_flush(c);
+    if (fr == FLUSH_MORE) {
+      c->want_write = true;
+      return true;
+    }
+    if (fr == FLUSH_ERROR) return false;
+    return conn_after_flush(srv, c);
   }
 }
 
 static bool conn_readable(struct cttp_server* srv, struct cttp_conn* c) {
+  if (c->have == c->cap) conn_compact(c);
   size_t space = c->cap - c->have;
   if (space > 0) {
     size_t got = 0;
@@ -375,7 +415,7 @@ static void conn_close(struct cttp_server* srv, struct cttp_conn* c) {
 
   /* Closing with unread input makes the stack answer with RST, which can throw
      away the response that was just written, so take what the peer already sent. */
-  if (c->responded && !c->keep_alive) {
+  if (!c->keep_alive) {
     char scratch[1024];
     for (int i = 0; i < 8; i++) {
       size_t got = 0;
@@ -410,6 +450,7 @@ static struct cttp_conn* conn_alloc(struct cttp_server* srv, struct cttp_socket 
       .cap = srv->conn_cap,
       .out = out,
       .out_cap = srv->cfg.out_cap,
+      .keep_alive = true,
       .timeout_ms = srv->cfg.read_timeout_ms,
       .deadline_ms = cttp_net_monotonic_ms() + srv->cfg.idle_timeout_ms,
     };
@@ -531,10 +572,9 @@ bool cttp_server_poll(struct cttp_server* srv, int timeout_ms) {
   for (size_t i = 0; i < srv->max_conns; i++) {
     struct cttp_conn* c = &srv->conns[i];
     if (c->state == CTTP_CONN_IDLE) continue;
-    bool writing = c->state == CTTP_CONN_SEND || conn_pending(c);
     srv->pfds[count] = (struct cttp_poll_fd){
       .sock = c->sock,
-      .events = writing ? CTTP_POLL_WRITE : CTTP_POLL_READ,
+      .events = c->want_write ? CTTP_POLL_WRITE : CTTP_POLL_READ,
     };
     srv->slots[count] = i;
     count++;
@@ -552,11 +592,9 @@ bool cttp_server_poll(struct cttp_server* srv, int timeout_ms) {
     }
     struct cttp_conn* c = &srv->conns[srv->slots[k]];
     if (c->state == CTTP_CONN_IDLE) continue;
-    if (srv->pfds[k].ready & CTTP_POLL_WRITE) {
-      if (!conn_advance(srv, c)) {
-        conn_close(srv, c);
-        continue;
-      }
+    if (c->want_write) {
+      if (!conn_advance(srv, c)) conn_close(srv, c);
+      continue;
     }
     if ((srv->pfds[k].ready & CTTP_POLL_READ) && !conn_readable(srv, c)) conn_close(srv, c);
   }
@@ -565,7 +603,7 @@ bool cttp_server_poll(struct cttp_server* srv, int timeout_ms) {
   for (size_t i = 0; i < srv->max_conns; i++) {
     struct cttp_conn* c = &srv->conns[i];
     if (c->state == CTTP_CONN_IDLE || now < c->deadline_ms) continue;
-    if (c->state == CTTP_CONN_SEND || !conn_error(c, 408)) {
+    if (c->reply_count > 0 || !conn_error(c, 408)) {
       conn_close(srv, c);
       continue;
     }

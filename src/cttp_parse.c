@@ -43,14 +43,53 @@ line_end(char const* p, char const* end, struct cttp_str* out, enum cttp_result*
   return nullptr;
 }
 
+#if defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+enum {
+  CT_LITTLE_ENDIAN = 1
+};
+#else
+enum {
+  CT_LITTLE_ENDIAN = 0
+};
+#endif
+
 enum cttp_result cttp_head_scan(char const* buf, size_t len, size_t* head_len) {
   if (!buf || !head_len) return CTTP_EINVAL;
   size_t limit = len < CTTP_HEAD_BYTES_DEFAULT ? len : CTTP_HEAD_BYTES_DEFAULT;
-  for (size_t i = 0; i + 3 < limit; i++) {
+  size_t i = 0;
+
+  while (i + 4 <= limit) {
+    /* Jump to the next CR one machine word at a time: header lines are almost
+       all CR-free, so most steps skip eight bytes instead of one. The zero-byte
+       trick can flag a byte next to a real zero, but never below it, so the
+       lowest flagged byte is always a genuine CR. */
+    while (i + 8 <= limit) {
+      uint64_t w;
+      memcpy(&w, buf + i, sizeof w);
+      uint64_t cr = w ^ 0x0D0D0D0D0D0D0D0DULL;
+      uint64_t hit = (cr - 0x0101010101010101ULL) & ~cr & 0x8080808080808080ULL;
+      if (hit == 0) {
+        i += 8;
+        continue;
+      }
+      if (CT_LITTLE_ENDIAN) {
+        i += (size_t)(__builtin_ctzll(hit) >> 3);
+      } else {
+        for (size_t k = 0; k < 8; k++) {
+          if (buf[i + k] == '\r') {
+            i += k;
+            break;
+          }
+        }
+      }
+      break;
+    }
+    if (i + 4 > limit) break;
     if (buf[i] == '\r' && buf[i + 1] == '\n' && buf[i + 2] == '\r' && buf[i + 3] == '\n') {
       *head_len = i + 4;
       return CTTP_OK;
     }
+    i++;
   }
   return len >= CTTP_HEAD_BYTES_DEFAULT ? CTTP_ELIMIT : CTTP_NEED_MORE;
 }
@@ -151,7 +190,10 @@ scan_framing(const struct cttp_header* fields, size_t count, struct framing* out
     struct cttp_str name = fields[i].name;
     struct cttp_str value = fields[i].value;
 
-    if (cttp_str_eq_ci(name, CTTP_SLIT("transfer-encoding"))) {
+    /* Length first: these four names differ in length, so a header that is not
+       one of them costs a single compare instead of four case-insensitive ones. */
+    if (name.len == 17) {
+      if (!cttp_str_eq_ci(name, CTTP_SLIT("transfer-encoding"))) continue;
       out->has_te = true;
       size_t cursor = 0;
       struct cttp_str item;
@@ -161,7 +203,10 @@ scan_framing(const struct cttp_header* fields, size_t count, struct framing* out
           out->coding_count++;
         }
       }
-    } else if (cttp_str_eq_ci(name, CTTP_SLIT("content-length"))) {
+      continue;
+    }
+    if (name.len == 14) {
+      if (!cttp_str_eq_ci(name, CTTP_SLIT("content-length"))) continue;
       size_t cursor = 0;
       struct cttp_str item;
       while (cttp_next_list_item(value, &cursor, &item)) {
@@ -172,11 +217,17 @@ scan_framing(const struct cttp_header* fields, size_t count, struct framing* out
         out->cl = v;
         out->has_cl = true;
       }
-    } else if (cttp_str_eq_ci(name, CTTP_SLIT("connection"))) {
+      continue;
+    }
+    if (name.len == 10) {
+      if (!cttp_str_eq_ci(name, CTTP_SLIT("connection"))) continue;
       out->conn_close |= cttp_token_list_has(value, CTTP_SLIT("close"));
       out->conn_keep_alive |= cttp_token_list_has(value, CTTP_SLIT("keep-alive"));
       out->conn_upgrade |= cttp_token_list_has(value, CTTP_SLIT("upgrade"));
-    } else if (cttp_str_eq_ci(name, CTTP_SLIT("expect"))) {
+      continue;
+    }
+    if (name.len == 6) {
+      if (!cttp_str_eq_ci(name, CTTP_SLIT("expect"))) continue;
       out->expect_continue |= cttp_token_list_has(value, CTTP_SLIT("100-continue"));
     }
   }
