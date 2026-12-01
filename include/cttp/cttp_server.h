@@ -65,8 +65,9 @@ void cttp_conn_set_user(struct cttp_conn* conn, void* user);
 /* Composes status line, Date, Connection, Content-Type, Content-Length and
    queues the response, sending payload straight from its own memory: keep it
    alive until the bytes are out, so static, arena or file-backed memory.
-   Small responses are flushed before the call returns. A HEAD request keeps
-   the Content-Length and sends no body. */
+   Responses are queued and written in batches, so the payload must stay valid
+   until the enclosing poll call returns. A HEAD request keeps the Content-Length
+   and sends no body. */
 [[nodiscard]] bool cttp_conn_respond(
   struct cttp_conn* conn,
   unsigned status,
@@ -81,5 +82,17 @@ void cttp_conn_set_user(struct cttp_conn* conn, void* user);
 
 /* keep_alive must be false while the request body is still incomplete. */
 [[nodiscard]] bool cttp_conn_send(struct cttp_conn* conn, bool keep_alive);
+
+/* Cheap monotonic counters over the events that cost syscalls, for tuning a
+   deployment: each is incremented next to the call it describes. */
+struct cttp_server_counters {
+  unsigned long long polls;
+  unsigned long long recvs;
+  unsigned long long sendvs;
+  unsigned long long replies;
+  unsigned long long compact_bytes;
+};
+
+[[nodiscard]] struct cttp_server_counters cttp_server_counters(struct cttp_server const* srv);
 
 #endif

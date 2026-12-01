@@ -2,38 +2,10 @@
 
 #include <string.h>
 
+#include "cttp_chars.h"
+
 unsigned char cttp_ascii_lower(unsigned char c) {
   return (c >= 'A' && c <= 'Z') ? (unsigned char)(c + ('a' - 'A')) : c;
-}
-
-static bool is_tchar(unsigned char c) {
-  if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) return true;
-  switch (c) {
-    case '!' :
-    case '#' :
-    case '$' :
-    case '%' :
-    case '&' :
-    case '\'':
-    case '*' :
-    case '+' :
-    case '-' :
-    case '.' :
-    case '^' :
-    case '_' :
-    case '`' :
-    case '|' :
-    case '~' : return true;
-    default  : return false;
-  }
-}
-
-static bool is_field_content_char(unsigned char c) {
-  return (c >= 0x20 || c == '\t') && c != 0x7F;
-}
-
-static bool is_target_char(unsigned char c) {
-  return c > 0x20 && c != 0x7F;
 }
 
 bool cttp_str_eq(struct cttp_str a, struct cttp_str b) {

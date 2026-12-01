@@ -7,7 +7,8 @@
 /* Replies are queued and written in batches: one syscall per batch instead of
    one per response, which is what a loopback or a busy NIC charges for. */
 enum {
-  CTTP_REPLY_BATCH = 8,  /* replies per send, and so per sendv iovec pair */
+  /* Two slices per reply, so this must stay within cttp_net_sendv's limit. */
+  CTTP_REPLY_BATCH = 16, /* replies per send, and so per sendv iovec pair */
   CTTP_OUT_RESERVE = 512 /* free head room kept before a handler runs */
 };
 
@@ -38,6 +39,7 @@ struct cttp_reply {
 };
 
 struct cttp_conn {
+  struct cttp_server* srv;
   struct cttp_socket sock;
   enum conn_state state;
   /* Receive buffer: the head of the current message sits at buf[start] and its
@@ -73,6 +75,7 @@ struct cttp_conn {
 
 struct cttp_server {
   struct cttp_server_config cfg;
+  struct cttp_server_counters counters;
   struct cttp_server_handler handler;
   struct cttp_socket listener;
   struct cttp_conn* conns;
@@ -119,6 +122,7 @@ static bool conn_queue(struct cttp_conn* c, struct cttp_str body) {
   c->out_len += len;
   c->reply_bytes += len + body.len;
   c->responded = true;
+  c->srv->counters.replies++;
   /* A slow reader gets the same window as a slow writer. */
   c->deadline_ms = cttp_net_monotonic_ms() + c->timeout_ms;
   return true;
@@ -212,6 +216,7 @@ static enum flush_result conn_flush(struct cttp_conn* c) {
     if (count == 0) return FLUSH_DONE;
 
     size_t sent = 0;
+    c->srv->counters.sendvs++;
     enum cttp_result r = cttp_net_sendv(c->sock, parts, count, &sent);
     if (r == CTTP_NEED_MORE) return FLUSH_MORE;
     if (r != CTTP_OK) return FLUSH_ERROR;
@@ -222,6 +227,7 @@ static enum flush_result conn_flush(struct cttp_conn* c) {
 static void conn_compact(struct cttp_conn* c) {
   if (c->start == 0) return;
   size_t left = c->have - c->start;
+  c->srv->counters.compact_bytes += left;
   if (left > 0) memmove(c->buf, c->buf + c->start, left);
   c->have = left;
   c->start = 0;
@@ -229,6 +235,10 @@ static void conn_compact(struct cttp_conn* c) {
 
 /* The batch is on the wire: drop what was answered and reset the batch. */
 static bool conn_after_flush(struct cttp_server* srv, struct cttp_conn* c) {
+  /* A completed flush means there is nothing left to wait for on the write
+     side. Leaving this set parks the connection on write interest forever,
+     because a batch that is not full is only flushed when input runs out. */
+  c->want_write = false;
   if (!c->keep_alive) return false;
 
   c->reply_count = 0;
@@ -397,6 +407,7 @@ static bool conn_readable(struct cttp_server* srv, struct cttp_conn* c) {
   size_t space = c->cap - c->have;
   if (space > 0) {
     size_t got = 0;
+    srv->counters.recvs++;
     enum cttp_result r = cttp_net_recv(c->sock, c->buf + c->have, space, &got);
     if (r == CTTP_OK) {
       c->have += got;
@@ -444,6 +455,7 @@ static struct cttp_conn* conn_alloc(struct cttp_server* srv, struct cttp_socket 
       return nullptr;
     }
     *c = (struct cttp_conn){
+      .srv = srv,
       .sock = sock,
       .state = CTTP_CONN_HEAD,
       .buf = buf,
@@ -544,6 +556,10 @@ size_t cttp_server_conn_count(struct cttp_server const* srv) {
   return srv ? srv->nconns : 0;
 }
 
+struct cttp_server_counters cttp_server_counters(struct cttp_server const* srv) {
+  return srv ? srv->counters : (struct cttp_server_counters){};
+}
+
 struct cttp_request const* cttp_conn_request(struct cttp_conn const* c) {
   return &c->req;
 }
@@ -564,6 +580,7 @@ bool cttp_conn_is_head(struct cttp_conn const* c) {
 
 bool cttp_server_poll(struct cttp_server* srv, int timeout_ms) {
   if (!srv) return false;
+  srv->counters.polls++;
 
   size_t count = 0;
   srv->pfds[count] = (struct cttp_poll_fd){.sock = srv->listener, .events = CTTP_POLL_READ};

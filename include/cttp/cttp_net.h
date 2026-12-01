@@ -20,6 +20,11 @@ struct cttp_slice {
   size_t len;
 };
 
+/* Upper bound on the slices one cttp_net_sendv call accepts. */
+enum {
+  CTTP_NET_SLICES = 32
+};
+
 enum cttp_poll_event {
   CTTP_POLL_READ = 1 << 0,
   CTTP_POLL_WRITE = 1 << 1,
@@ -58,7 +63,8 @@ cttp_net_accept(struct cttp_socket listener, struct cttp_socket* out);
 cttp_net_recv(struct cttp_socket sock, char* buf, size_t cap, size_t* got);
 
 /* Scatter/gather send: *sent counts bytes accepted across the slices, so a
-   response body can go straight from the caller's memory to the kernel. */
+   response body can go straight from the caller's memory to the kernel. More
+   than CTTP_NET_SLICES parts is CTTP_EINVAL. */
 [[nodiscard]] enum cttp_result
 cttp_net_sendv(struct cttp_socket sock, struct cttp_slice const* parts, size_t count, size_t* sent);
 

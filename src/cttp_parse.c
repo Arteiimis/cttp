@@ -2,6 +2,8 @@
 
 #include <string.h>
 
+#include "cttp_chars.h"
+
 struct parser {
   char const* p;
   char const* end;
@@ -156,29 +158,54 @@ static enum cttp_result parse_status_line(struct cttp_response* res, struct cttp
   return CTTP_OK;
 }
 
+/* One pass per line: find the terminator, split at the first colon, validate
+   both halves and trim the value while scanning. */
 static enum cttp_result parse_fields(struct parser* ps) {
   for (;;) {
-    struct cttp_str line;
-    enum cttp_result err;
-    char const* next = line_end(ps->p, ps->end, &line, &err);
-    if (!next) return err;
-    ps->p = next;
-    if (line.len == 0) return CTTP_OK;
+    char const* p = ps->p;
+    if (p == ps->end) return CTTP_NEED_MORE;
+
+    if (*p == '\r') {
+      if (p + 1 == ps->end) return CTTP_NEED_MORE;
+      if (p[1] != '\n') return CTTP_EPROTO;
+      ps->p = p + 2;
+      return CTTP_OK;
+    }
     if (ps->count >= ps->cap) return CTTP_ELIMIT;
-    /* obsolete line folding is not supported and must not be silently accepted */
-    if (line.data[0] == ' ' || line.data[0] == '\t') return CTTP_EPROTO;
 
-    char const* colon = memchr(line.data, ':', line.len);
-    if (!colon) return CTTP_EPROTO;
+    char const* q = p;
+    while (q < ps->end && *q != ':') {
+      /* SP and HTAB are not token bytes, so a folded continuation line is
+         rejected here like any other malformed field name. */
+      if (!is_tchar((unsigned char)*q)) return CTTP_EPROTO;
+      q++;
+    }
+    if (q == ps->end) return CTTP_NEED_MORE;
+    if (q == p) return CTTP_EPROTO;
 
-    struct cttp_str name = {.data = line.data, .len = (size_t)(colon - line.data)};
-    if (!cttp_str_is_token(name)) return CTTP_EPROTO;
+    struct cttp_str name = {.data = p, .len = (size_t)(q - p)};
+    q++;
+    while (q < ps->end && (*q == ' ' || *q == '\t')) q++;
 
-    struct cttp_str value =
-      cttp_str_trim((struct cttp_str){.data = colon + 1, .len = line.len - name.len - 1});
-    if (!cttp_str_is_field_content(value)) return CTTP_EPROTO;
+    char const* value = q;
+    char const* value_end = q;
+    while (q < ps->end) {
+      char c = *q;
+      if (c == '\r' || c == '\n') break;
+      if (!is_field_content_char((unsigned char)c)) return CTTP_EPROTO;
+      q++;
+      if (c != ' ' && c != '\t') value_end = q;
+    }
+    if (q == ps->end) return CTTP_NEED_MORE;
+    if (*q == '\n') return CTTP_EPROTO;
+    if (q + 1 == ps->end) return CTTP_NEED_MORE;
+    if (q[1] != '\n') return CTTP_EPROTO;
 
-    ps->fields[ps->count++] = (struct cttp_header){.name = name, .value = value};
+    ps->fields[ps->count++] = (struct cttp_header){
+      .name = name,
+      .value = {.data = value, .len = (size_t)(value_end - value)},
+    };
+    ps->p = q + 2;
   }
 }
 

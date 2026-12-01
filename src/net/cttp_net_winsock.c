@@ -147,10 +147,10 @@ enum cttp_result cttp_net_sendv(
   size_t count,
   size_t* sent
 ) {
-  if (!parts || !sent || count == 0 || count > 16) return CTTP_EINVAL;
+  if (!parts || !sent || count == 0 || count > CTTP_NET_SLICES) return CTTP_EINVAL;
   *sent = 0;
 
-  WSABUF bufs[16];
+  WSABUF bufs[CTTP_NET_SLICES];
   for (size_t i = 0; i < count; i++) {
     bufs[i].buf = mut(parts[i].data);
     bufs[i].len = (ULONG)parts[i].len;

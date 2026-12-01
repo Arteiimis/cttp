@@ -19,6 +19,24 @@ static char const* g_case = "";
 
 static char g_big[4096];
 
+enum {
+  HUGE_BODY = 1024 * 1024
+};
+
+static char g_huge[HUGE_BODY];
+
+/* Position dependent, so a shifted or duplicated chunk cannot pass unnoticed. */
+static unsigned char huge_byte(size_t i) {
+  return (unsigned char)((i * 2654435761ull) >> 24);
+}
+
+static bool huge_pattern_ok(size_t at, char const* data, size_t len) {
+  for (size_t i = 0; i < len; i++) {
+    if ((unsigned char)data[i] != huge_byte(at + i)) return false;
+  }
+  return true;
+}
+
 /* ------------------------------------------------------------- the handler */
 
 struct app {
@@ -55,6 +73,15 @@ static void app_request(void* user, struct cttp_conn* c) {
       200,
       CTTP_SLIT("text/plain"),
       (struct cttp_str){.data = g_big, .len = sizeof g_big}
+    );
+    return;
+  }
+  if (cttp_str_eq_cstr(req->path, "/huge")) {
+    (void)cttp_conn_respond(
+      c,
+      200,
+      CTTP_SLIT("application/octet-stream"),
+      (struct cttp_str){.data = g_huge, .len = sizeof g_huge}
     );
     return;
   }
@@ -588,6 +615,100 @@ static void test_unsupported_coding(void) {
   cttp_server_destroy(srv);
 }
 
+/* A reader that stalls mid-response must not make the server spin, duplicate
+   bytes or drop the tail. 256 KiB does not fit any socket buffer, so the send
+   goes partial and has to resume exactly where it stopped. */
+static void test_slow_reader(void) {
+  g_case = "slow_reader";
+  struct cttp_server_config cfg = test_cfg();
+  cfg.read_timeout_ms = 5000;
+  cfg.idle_timeout_ms = 5000;
+  struct cttp_server* srv = start_server(cfg);
+  CHECK(srv != nullptr);
+  if (!srv) return;
+
+  struct client cl;
+  CHECK(client_open(srv, &cl));
+  char const req[] = "GET /huge HTTP/1.1\r\nHost: h\r\n\r\n";
+  CHECK(client_write(srv, &cl, req, sizeof req - 1));
+
+  /* Stall: the server has to park on write interest and keep its place. */
+  int64_t stalled = cttp_net_monotonic_ms() + 300;
+  while (cttp_net_monotonic_ms() < stalled) (void)cttp_server_poll(srv, 5);
+
+  char head[1024];
+  size_t head_len = 0;
+  bool have_head = false;
+  size_t body_got = 0;
+  size_t content_length = 0;
+  unsigned status = 0;
+  bool pattern_ok = true;
+  char scratch[8192];
+  int64_t deadline = cttp_net_monotonic_ms() + 5000;
+
+  while ((!have_head || body_got < HUGE_BODY) && cttp_net_monotonic_ms() < deadline) {
+    size_t got = 0;
+    enum cttp_result r = cttp_net_recv(cl.sock, scratch, sizeof scratch, &got);
+    if (r == CTTP_NEED_MORE) {
+      (void)cttp_server_poll(srv, 2);
+      continue;
+    }
+    if (r != CTTP_OK) break;
+
+    char const* data = scratch;
+    size_t len = got;
+    if (!have_head) {
+      size_t room = sizeof head - head_len;
+      size_t take = len < room ? len : room;
+      memcpy(head + head_len, data, take);
+      head_len += take;
+      data += take;
+      len -= take;
+
+      size_t hl = 0;
+      if (cttp_head_scan(head, head_len, &hl) != CTTP_OK) continue;
+
+      struct cttp_header fields[16];
+      struct cttp_response res;
+      if (cttp_response_parse(head, head_len, &res, fields, 16) != CTTP_OK) break;
+      status = res.status;
+      content_length = res.body.kind == CTTP_BODY_LENGTH ? (size_t)res.body.length : 0;
+      have_head = true;
+
+      size_t already = head_len - hl;
+      if (!huge_pattern_ok(0, head + hl, already)) pattern_ok = false;
+      body_got += already;
+    }
+    size_t use = len;
+    if (use > HUGE_BODY - body_got) use = HUGE_BODY - body_got;
+    if (!huge_pattern_ok(body_got, data, use)) pattern_ok = false;
+    body_got += use;
+  }
+
+  CHECK(have_head);
+  CHECK(status == 200);
+  CHECK(content_length == HUGE_BODY);
+  CHECK(body_got == HUGE_BODY);
+  CHECK(pattern_ok);
+
+  /* Nothing queued past the last body byte: no duplicate and no second reply. */
+  size_t extra = 0;
+  enum cttp_result tail = cttp_net_recv(cl.sock, scratch, sizeof scratch, &extra);
+  CHECK(tail == CTTP_NEED_MORE && extra == 0);
+  /* A stalled reader must not turn into a syscall storm either. */
+  CHECK(cttp_server_counters(srv).sendvs < 200);
+
+  /* Still readable afterwards: a connection left parked on write interest
+     never answers again, which is exactly the failure this guards. */
+  struct reply r;
+  CHECK(SEND(srv, &cl, "GET /text HTTP/1.1\r\nHost: h\r\n\r\n"));
+  CHECK(client_next_ex(srv, &cl, &r, false));
+  CHECK(r.status == 200 && r.body_len == 5 && memcmp(r.body, "hello", 5) == 0);
+
+  cttp_net_close(cl.sock);
+  cttp_server_destroy(srv);
+}
+
 static void test_idle_timeout(void) {
   g_case = "idle_timeout";
   struct cttp_server* srv = start_server(test_cfg());
@@ -629,6 +750,7 @@ static void test_busy(void) {
 
 int main(void) {
   memset(g_big, 'x', sizeof g_big);
+  for (size_t i = 0; i < HUGE_BODY; i++) g_huge[i] = (char)huge_byte(i);
 
   test_get();
   test_keep_alive();
@@ -649,6 +771,7 @@ int main(void) {
   test_unsupported_coding();
   test_idle_timeout();
   test_busy();
+  test_slow_reader();
 
   if (g_failures == 0) {
     printf("ok: %d checks\n", g_checks);
