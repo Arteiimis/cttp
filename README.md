@@ -1,22 +1,26 @@
 # cttp
 
-Zero-copy HTTP/1.1 message handling in C23. No platform API, no allocation, no typedefs.
+Zero-copy HTTP/1.1 in C23, in three layers: a parser that touches nothing, a platform layer that owns the sockets, and a server that ties them together.
 
 ## Scope
 
-The library turns bytes into structure and structure back into bytes. It never opens a socket, a file, a thread or a clock, so the same code runs on a server, in a test harness, or on bare metal — the transport is your problem, by design.
+- **core** (`cttp.h`) turns bytes into structure and structure back into bytes. It opens no socket, file, thread or clock and never allocates, so the same code runs in a server, a test harness or on bare metal.
+- **platform** (`cttp_net.h`) is the only part that calls the OS: non-blocking sockets, poll, a monotonic clock and the wall clock behind the `Date` header. One file for Winsock, one for POSIX.
+- **server** (`cttp_server.h`) is HTTP/1.1 as a peer sees it: persistent connections, pipelining, chunked request bodies, `Expect: 100-continue`, `Host` enforcement, `Date`, read and idle timeouts, and 400/413/431/501/505 answers.
 
-It handles request and response heads, field parsing, body framing (`Content-Length`, chunked, connection-close), chunked decoding, and serialization of heads, chunks and HTTP-dates. TLS, DNS, compression, URL decoding and HTTP/2+ are out of scope.
+TLS, DNS, compression, URL decoding, HTTP/2+ and delivering trailers to the application are out of scope.
 
 ## Build
 
 ```sh
-xmake            # library + tests + example, clang, -std=c23
-xmake run test_cttp
-xmake nodeps     # prove the built library references no platform symbol
+xmake                     # libraries, tests and examples, clang, -std=c23
+xmake run test_cttp       # parser: unit, incremental, fuzz
+xmake run test_server     # server: real loopback sockets
+xmake nodeps              # the core library references no platform symbol
+xmake run http_server 8099
 ```
 
-MSVC needs a C23 switch that xmake maps automatically; only clang is wired up in `xmake.lua`.
+`xmake nodeps` checks the core archive only, which is what keeps "no platform API" honest now that the tree has a platform layer.
 
 ## Zero-copy contract
 
@@ -26,7 +30,16 @@ MSVC needs a C23 switch that xmake maps automatically; only clang is wired up in
 - the body decoder hands you slices of whatever buffer you feed it, never a copy;
 - `CTTP_NEED_MORE` tells you how many bytes it absorbed as framing, so you re-feed from `data + *consumed` instead of buffering a second time.
 
-## Example
+The server keeps that contract end to end:
+
+- a head is parsed in place at the front of the receive buffer and the body accumulates right behind it, so no view is invalidated by a move;
+- `on_body` receives spans of the receive buffer, and a test pins the exact offset between the request-target view and the first body span to prove they share one buffer;
+- a response head is built in a small per-connection buffer while the body is sent with scatter/gather (`WSASend`, `writev`) straight from the handler's memory, so `cttp_conn_respond` copies neither;
+- the only moves in the server are the kernel-to-buffer read and pipelined leftovers sliding to the front after a message is answered and its views are dead.
+
+Evidence, not assertion: at `-O2` `cttp_server.c.obj` references `memmove` and `memset` and no `memcpy` at all, and `llvm-objdump` finds no `rep movs`.
+
+## Example: the parser alone
 
 ```c
 char in[8192];
@@ -55,7 +68,33 @@ if (cttp_write_response(&w, 200, CTTP_SLIT("text/plain"), CTTP_SLIT("ok\n"), req
 }
 ```
 
-`examples/echo_server.c` is the full loop with real sockets on one side and cttp on the other.
+`examples/echo_server.c` is that loop with its own sockets, and `examples/http_server.c` is the same job done by the server layer.
+
+## Example: the server
+
+```c
+static void on_request(void* user, struct cttp_conn* c) {
+  struct cttp_request const* req = cttp_conn_request(c);
+  if (cttp_str_eq_cstr(req->path, "/hello")) {
+    (void)cttp_conn_respond(c, 200, CTTP_SLIT("text/plain"), CTTP_SLIT("hi\n"));
+    return;
+  }
+  (void)cttp_conn_respond(c, 404, CTTP_SLIT("text/plain"), CTTP_SLIT("not found\n"));
+}
+
+int main(void) {
+  struct cttp_server_handler handler = {.on_request = on_request};
+  struct cttp_server_config cfg = {.host = "127.0.0.1", .port = 8080};
+  struct cttp_server* srv = cttp_server_create(&cfg, &handler);
+  if (!srv) return 1;
+  for (;;) {
+    if (!cttp_server_poll(srv, 200)) break;
+  }
+  cttp_server_destroy(srv);
+}
+```
+
+Answer a request exactly once: from `on_request` when it has no body, from `on_end` once `on_body` has delivered the body. `cttp_conn_respond` composes the status line, `Date`, `Connection`, `Content-Type` and `Content-Length` and strips the body of a `HEAD` response while keeping its length. `cttp_conn_writer` plus `cttp_conn_send` is the escape hatch for chunked output, trailers or a head the helpers cannot express.
 
 ## Deliberate strictness
 
@@ -64,16 +103,33 @@ if (cttp_write_response(&w, 200, CTTP_SLIT("text/plain"), CTTP_SLIT("ok\n"), req
 - Bare LF line endings, obsolete line folding and whitespace before the colon are rejected.
 - Control bytes in field values, invalid chunk sizes and chunk-size overflow are rejected.
 - Head size, field count and trailer size are all bounded, so a hostile peer cannot grow the parse.
+- HTTP/1.1 requires exactly one `Host`; a missing, empty or duplicated one is a 400.
+- A `Content-Length` above `max_body` is a 413 before the body is read, and a transfer coding the server cannot decode is a 501.
+- A handler that answers nothing becomes a 500, so a connection never hangs on a silent application.
+
+## Limits worth knowing
+
+- `max_body` bounds both the accepted body and the receive buffer, so memory per connection is a head budget plus `max_body` plus `out_cap`.
+- `max_conns` is capped at 511 by the size of one `cttp_net_poll` batch.
+- Responses on one connection are serialized: a slow reader delays its own pipeline and nobody else's.
+- A response body is borrowed until it is flushed, so hand over static, arena or mapped memory, not a stack temporary; `cttp_conn_writer` is the copying path for those.
 
 ## Layout
 
 ```
-include/cttp/cttp.h   public API
-src/cttp_parse.c      head scan, request/response parsing, framing decisions
-src/cttp_body.c       incremental body decoder (length, chunked, close-delimited)
-src/cttp_write.c      serializer
-src/cttp_str.c        views, tokens, numbers, method table, HTTP-date
-src/cttp_status.c     status code semantics: reason phrases, body presence
-tests/test_cttp.c     unit, incremental and fuzz tests
-examples/echo_server.c  sockets, on the caller's side
+include/cttp/cttp.h        core API: views, parsing, framing, writing
+include/cttp/cttp_net.h    platform API: sockets, poll, clock
+include/cttp/cttp_server.h server API: config, handler, per-connection calls
+src/cttp_parse.c           head scan, request/response parsing, framing decisions
+src/cttp_body.c            incremental body decoder (length, chunked, close-delimited)
+src/cttp_write.c           serializer
+src/cttp_str.c             views, tokens, numbers, method table, HTTP-date
+src/cttp_status.c          status code semantics: reason phrases, body presence
+src/net/cttp_net_winsock.c Winsock: WSAPoll, WSASend, QueryPerformanceCounter
+src/net/cttp_net_posix.c   POSIX: poll, sendmsg, clock_gettime
+src/server/cttp_server.c   connection state machine and event loop
+tests/test_cttp.c          parser: unit, incremental and fuzz tests
+tests/test_server.c        server: loopback tests through the core parser
+examples/echo_server.c     the core with your own sockets
+examples/http_server.c     routes, an upload counter and an 8 KiB zero-copy body
 ```

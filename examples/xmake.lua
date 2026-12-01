@@ -1,11 +1,14 @@
 target("echo_server")
   set_kind("binary")
-  add_files("*.c")
+  add_files("echo_server.c")
   add_deps("cttp")
+  add_rules("cttp.warnings")
   if is_plat("windows") then
     add_syslinks("ws2_32")
   end
-  add_cflags(
-      "-Wall", "-Wextra", "-Wpedantic", "-Wshadow", "-Wstrict-prototypes",
-      "-Wmissing-prototypes", "-Wvla", "-Wcast-qual", "-Wundef", "-Wconversion"
-    )
+
+target("http_server")
+  set_kind("binary")
+  add_files("http_server.c")
+  add_deps("cttp_net")
+  add_rules("cttp.warnings")

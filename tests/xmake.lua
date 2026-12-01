@@ -1,8 +1,11 @@
 target("test_cttp")
   set_kind("binary")
-  add_files("*.c")
+  add_files("test_cttp.c")
   add_deps("cttp")
-  add_cflags(
-      "-Wall", "-Wextra", "-Wpedantic", "-Wshadow", "-Wstrict-prototypes",
-      "-Wmissing-prototypes", "-Wvla", "-Wcast-qual", "-Wundef", "-Wconversion"
-    )
+  add_rules("cttp.warnings")
+
+target("test_server")
+  set_kind("binary")
+  add_files("test_server.c")
+  add_deps("cttp_net")
+  add_rules("cttp.warnings")
