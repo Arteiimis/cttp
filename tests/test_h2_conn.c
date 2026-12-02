@@ -34,6 +34,7 @@ static struct cttp_request g_req;
 static size_t g_requests;
 static size_t g_bodies;
 static char g_body[512];
+static char const* g_body_ptr;
 static size_t g_body_len;
 static size_t g_ends;
 static size_t g_finishes;
@@ -55,6 +56,7 @@ static void on_body(void* user, struct cttp_h2_stream* s, struct cttp_str span) 
   (void)user;
   (void)s;
   g_bodies++;
+  if (g_body_len == 0) g_body_ptr = span.data;
   if (g_body_len + span.len <= sizeof g_body) {
     memcpy(g_body + g_body_len, span.data, span.len);
     g_body_len += span.len;
@@ -297,6 +299,9 @@ static void test_body(void) {
   CHECK(g_req.header_count == 1);
   CHECK(g_bodies == 1);
   CHECK(g_body_len == 5 && memcmp(g_body, "hello", 5) == 0);
+  /* The span is a view into the bytes that were fed, not a copy of them: it
+     starts right after the two frame heads that precede it. */
+  CHECK(g_body_ptr == buf + 18 + block_len);
   CHECK(g_ends == 1);
   CHECK(g_finishes == 0); /* the response is queued, not on the wire yet */
   drain();
