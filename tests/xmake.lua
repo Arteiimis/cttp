@@ -1,11 +1,2 @@
-target("test_cttp")
-  set_kind("binary")
-  add_files("test_cttp.c")
-  add_deps("cttp")
-  add_rules("cttp.warnings")
-
-target("test_server")
-  set_kind("binary")
-  add_files("test_server.c")
-  add_deps("cttp_net")
-  add_rules("cttp.warnings")
+cttp_test("test_cttp", "test_cttp.c", "cttp")
+cttp_test("test_server", "test_server.c", "cttp_server")

@@ -6,7 +6,7 @@ set_toolchains("clang")
 
 add_plugindirs("plugins")
 
--- Six targets share this list, so the indirection now earns its keep.
+-- Every target shares this warning set, so it stays a rule.
 rule("cttp.warnings")
   on_load(function (target)
     for _, flag in ipairs({
@@ -17,24 +17,56 @@ rule("cttp.warnings")
     end
   end)
 
-target("cttp")
-  set_kind("static")
-  add_files("src/cttp_*.c")
-  add_includedirs("include", {public = true})
-  add_rules("cttp.warnings")
+-- One library per layer and one directory per library: a source file joins a
+-- layer by where it lives, not by what it is called.
+function cttp_library(name, dir, deps)
+  target(name)
+    set_kind("static")
+    add_files(dir .. "/*.c")
+    add_includedirs("include", {public = true})
+    add_rules("cttp.warnings")
+    if deps then add_deps(deps) end
+end
 
--- The platform layer. Everything cttp calls outside the C library lives here.
+-- Binaries outside a bare `xmake`: `xmake run <name>` still builds them, and
+-- `xmake --all` builds the whole tree.
+function cttp_binary(name, file, deps, on_demand)
+  target(name)
+    set_kind("binary")
+    add_files(file)
+    add_deps(deps)
+    add_rules("cttp.warnings")
+    if on_demand then set_default(false) end
+end
+
+-- A test binary, registered so `xmake test` runs it and aggregates exit codes.
+function cttp_test(name, file, deps)
+  cttp_binary(name, file, deps)
+  target(name)
+    add_tests("default")
+end
+
+-- Core: parses and writes bytes, calls nothing outside the C library.
+-- `xmake nodeps` proves the archive names no platform symbol.
+cttp_library("cttp", "src/core")
+target("cttp")
+  add_headerfiles("include/(cttp/*.h)")
+
+-- Platform: everything cttp calls outside the C library, one file per OS. The
+-- only target whose file list depends on the platform.
 target("cttp_net")
   set_kind("static")
-  add_files("src/server/*.c")
+  add_rules("cttp.warnings")
+  add_deps("cttp")
   if is_plat("windows") then
     add_files("src/net/cttp_net_winsock.c")
     add_syslinks("ws2_32", {public = true})
   else
     add_files("src/net/cttp_net_posix.c")
   end
-  add_deps("cttp")
-  add_rules("cttp.warnings")
+
+-- Server: keep-alive, pipelining and framing on top of the platform layer.
+cttp_library("cttp_server", "src/server", "cttp_net")
 
 includes("tests")
 includes("examples")

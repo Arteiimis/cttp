@@ -70,7 +70,7 @@ Not vendored: fetched into a scratch directory, compiled with the same compiler 
 dir="$TEMP/cttp-parser-compare" && mkdir -p "$dir"
 curl -sL -o "$dir/picohttpparser.c" https://raw.githubusercontent.com/h2o/picohttpparser/master/picohttpparser.c
 curl -sL -o "$dir/picohttpparser.h" https://raw.githubusercontent.com/h2o/picohttpparser/master/picohttpparser.h
-clang -std=c23 -O3 -DNDEBUG -Iinclude -I"$dir" -o "$dir/cmp.exe" "$dir/cmp.c" "$dir/picohttpparser.c" src/cttp_*.c
+clang -std=c23 -O3 -DNDEBUG -Iinclude -I"$dir" -o "$dir/cmp.exe" "$dir/cmp.c" "$dir/picohttpparser.c" src/core/*.c
 "$dir/cmp.exe"
 ```
 

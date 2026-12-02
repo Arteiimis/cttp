@@ -8,6 +8,8 @@ Zero-copy HTTP/1.1 in C23, in three layers:
 | platform | `cttp_net.h` | the only code that calls the OS: non-blocking sockets, poll, clock |
 | server | `cttp_server.h` | keep-alive, pipelining, chunked request bodies, `100-continue`, `Host`, `Date`, timeouts, `400/413/431/501/505` |
 
+Each layer is one archive built from one directory: `cttp` from `src/core`, `cttp_net` from `src/net`, `cttp_server` from `src/server`, depending on each other in that order.
+
 Out of scope: TLS, DNS, compression, URL decoding, HTTP/2+ and trailers, and an HTTP client, routing, cookies or multipart. The parser is symmetric (`cttp_response_parse`), so a client is a thin layer on `cttp_net`.
 
 ## Benchmarks
@@ -88,9 +90,10 @@ Rules that matter:
 ## Build
 
 ```sh
-xmake                     # clang, -std=c23: libraries, tests, examples
-xmake run test_cttp       # parser: unit, incremental, fuzz
-xmake run test_server     # server: real loopback sockets
+xmake                     # clang, -std=c23: three libraries and the two test binaries
+xmake test                # parser and server suites, one exit code
+xmake --all               # add the examples and the benchmarks
+xmake run test_cttp       # one suite, with its own output
 xmake nodeps              # the core archive names no platform symbol
 xmake run http_server 8099
 xmake f -m release && xmake run bench_parse && xmake run bench_server
