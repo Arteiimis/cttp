@@ -208,6 +208,8 @@ void cttp_writer_init(struct cttp_writer* w, char* data, size_t cap);
 void cttp_writer_reset(struct cttp_writer* w);
 [[nodiscard]] bool cttp_writer_failed(const struct cttp_writer* w);
 [[nodiscard]] size_t cttp_writer_len(const struct cttp_writer* w);
+/* Bytes still free; a failed writer reports zero. */
+[[nodiscard]] size_t cttp_writer_space(const struct cttp_writer* w);
 
 [[nodiscard]] bool cttp_write(struct cttp_writer* w, void const* bytes, size_t len);
 [[nodiscard]] bool cttp_write_str(struct cttp_writer* w, struct cttp_str s);

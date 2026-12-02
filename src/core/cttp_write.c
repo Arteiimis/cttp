@@ -25,6 +25,11 @@ size_t cttp_writer_len(const struct cttp_writer* w) {
   return w->len;
 }
 
+size_t cttp_writer_space(const struct cttp_writer* w) {
+  if (!w || w->failed) return 0;
+  return w->cap - w->len;
+}
+
 bool cttp_write(struct cttp_writer* w, void const* bytes, size_t len) {
   if (w->failed) return false;
   if (len > w->cap - w->len) {
