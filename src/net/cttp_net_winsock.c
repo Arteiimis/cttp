@@ -131,6 +131,8 @@ enum cttp_result cttp_net_accept(struct cttp_socket listener, struct cttp_socket
 enum cttp_result cttp_net_recv(struct cttp_socket sock, char* buf, size_t cap, size_t* got) {
   if (!buf || !got || cap == 0) return CTTP_EINVAL;
   *got = 0;
+  struct cttp_net_tls const* tls = cttp_net_tls_ops();
+  if (sock.tls && tls) return tls->recv(sock.tls, buf, cap, got);
 
   int n = recv(sock_of(sock), buf, clamp_int(cap), 0);
   if (n > 0) {
@@ -148,6 +150,9 @@ enum cttp_result cttp_net_sendv(
   size_t* sent
 ) {
   if (!parts || !sent || count == 0 || count > CTTP_NET_SLICES) return CTTP_EINVAL;
+  *sent = 0;
+  struct cttp_net_tls const* tls = cttp_net_tls_ops();
+  if (sock.tls && tls) return tls->sendv(sock.tls, parts, count, sent);
   *sent = 0;
 
   WSABUF bufs[CTTP_NET_SLICES];

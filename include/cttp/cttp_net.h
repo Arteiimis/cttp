@@ -13,12 +13,27 @@
 
 struct cttp_socket {
   intptr_t handle; /* -1 when invalid */
+  void* tls;       /* set by the TLS layer; recv and sendv then go through it */
 };
 
 struct cttp_slice {
   char const* data;
   size_t len;
 };
+
+/* A transport under the socket layer. The TLS layer installs one of these so
+   this header and the socket code never mention OpenSSL. */
+struct cttp_net_tls {
+  void* (*open)(void* ctx, struct cttp_socket sock);
+  enum cttp_result (*handshake)(void* conn, bool* want_write);
+  bool (*is_h2)(void* conn);
+  enum cttp_result (*recv)(void* conn, char* buf, size_t cap, size_t* got);
+  enum cttp_result (*sendv)(void* conn, struct cttp_slice const* parts, size_t count, size_t* sent);
+  void (*close)(void* conn);
+};
+
+void cttp_net_set_tls(struct cttp_net_tls const* ops);
+[[nodiscard]] struct cttp_net_tls const* cttp_net_tls_ops(void);
 
 /* Upper bound on the slices one cttp_net_sendv call accepts. */
 enum {

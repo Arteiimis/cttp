@@ -51,8 +51,11 @@ struct cttp_server_config {
   int backlog;         /* 0 -> 128 */
   int idle_timeout_ms; /* 0 -> 60000, between requests */
   int read_timeout_ms; /* 0 -> 10000, while a request or a response is in flight */
+  /* TLS: a struct cttp_tls* from the TLS layer, or null for plain TCP. When it
+     is set every connection handshakes first, and ALPN decides h2 versus h1. */
+  void* tls;
   /* HTTP/2 on the same port: h2c by prior knowledge, decided by sniffing the
-     client preface before the first request. */
+     client preface before the first request. With TLS, ALPN makes the call. */
   bool http2;
   size_t max_streams; /* 0 -> 16 concurrent streams per h2 connection */
   size_t max_header;  /* 0 -> 8 KiB of header list per stream */

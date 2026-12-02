@@ -6,4 +6,6 @@ if is_plat("windows") then
     add_syslinks("ws2_32")
 end
 
-cttp_binary("http_server", "http_server.c", "cttp_server", true)
+-- The TLS demo links OpenSSL through cttp_tls; plain http still works without
+-- a certificate on the command line.
+cttp_binary("http_server", "http_server.c", {"cttp_server", "cttp_tls"}, true)

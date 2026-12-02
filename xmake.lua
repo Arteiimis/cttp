@@ -57,11 +57,29 @@ target("cttp_net")
   set_kind("static")
   add_rules("cttp.warnings")
   add_deps("cttp")
+  add_files("src/net/cttp_net_common.c")
   if is_plat("windows") then
     add_files("src/net/cttp_net_winsock.c")
     add_syslinks("ws2_32", {public = true})
   else
     add_files("src/net/cttp_net_posix.c")
+  end
+
+-- TLS: OpenSSL glue, optional. Point CTTP_OPENSSL at the install prefix when it
+-- is not the default below; the runtime DLLs stay in that prefix.
+cttp_library("cttp_tls", "src/tls", "cttp_net")
+target("cttp_tls")
+  add_headerfiles("include/(cttp/cttp_tls.h)")
+  if is_plat("windows") then
+    local prefix = os.getenv("CTTP_OPENSSL") or "D:/scoop/apps/openssl/current"
+    add_includedirs(prefix .. "/include", {public = true})
+    add_linkdirs(prefix .. "/lib/VC/x64/MD", {public = true})
+    add_links("libssl", "libcrypto", {public = true})
+    add_runenvs("PATH", prefix .. ";" .. prefix .. "/bin", {prefix = true})
+    -- OpenSSL headers use __extension__, which -Wpedantic reports.
+    add_cxflags("-Wno-language-extension-token", {force = true})
+  else
+    add_links("ssl", "crypto", {public = true})
   end
 
 -- Server: keep-alive, pipelining and framing on top of the platform layer.

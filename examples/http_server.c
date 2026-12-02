@@ -4,6 +4,7 @@
 
 #include "cttp/cttp_net.h"
 #include "cttp/cttp_server.h"
+#include "cttp/cttp_tls.h"
 
 static volatile sig_atomic_t g_stop;
 
@@ -128,6 +129,17 @@ int main(int argc, char** argv) {
   unsigned short port = 8080;
   if (argc > 1) port = (unsigned short)atoi(argv[1]);
 
+  /* http_server <port> [cert.pem key.pem]: with a certificate it speaks TLS and
+     ALPN decides h2 versus h1, without one it stays plain (h1 and h2c). */
+  struct cttp_tls* tls = nullptr;
+  if (argc > 3) {
+    tls = cttp_tls_create(argv[2], argv[3], true);
+    if (!tls) {
+      fprintf(stderr, "cttp: cannot load %s and %s\n", argv[2], argv[3]);
+      return 1;
+    }
+  }
+
   fill_big();
   (void)signal(SIGINT, on_signal);
   (void)signal(SIGTERM, on_signal);
@@ -140,18 +152,29 @@ int main(int argc, char** argv) {
     .on_finish = on_finish,
     .on_close = on_close,
   };
-  struct cttp_server_config cfg = {.host = "127.0.0.1", .port = port, .http2 = true};
+  struct cttp_server_config cfg = {
+    .host = "127.0.0.1",
+    .port = port,
+    .http2 = true,
+    .tls = tls,
+  };
   struct cttp_server* srv = cttp_server_create(&cfg, &handler);
   if (!srv) {
     fprintf(stderr, "cttp: cannot listen on port %u\n", (unsigned)port);
+    cttp_tls_destroy(tls);
     return 1;
   }
-  printf("cttp: listening on http://127.0.0.1:%d/\n", (int)cttp_server_port(srv));
+  printf(
+    "cttp: listening on %s://127.0.0.1:%d/\n",
+    tls ? "https" : "http",
+    (int)cttp_server_port(srv)
+  );
   (void)fflush(stdout);
 
   while (!g_stop) {
     if (!cttp_server_poll(srv, 200)) break;
   }
   cttp_server_destroy(srv);
+  cttp_tls_destroy(tls);
   return 0;
 }

@@ -15,6 +15,7 @@ enum {
 
 enum conn_state {
   CTTP_CONN_IDLE = 0,
+  CTTP_CONN_TLS, /* handshaking: no bytes are parsed yet */
   CTTP_CONN_HEAD,
   CTTP_CONN_BODY,
 };
@@ -87,6 +88,7 @@ struct cttp_conn {
   bool keep_alive;
   bool want_write;
   struct cttp_stream stream;
+  void* tls_conn; /* handshaken connection from the transport table, or null */
   /* HTTP/2: one connection carries many exchanges, so the protocol state and one
      stream object per slot live in arrays allocated when the preface says h2. */
   bool h2_mode;
@@ -638,7 +640,35 @@ static bool h2_advance(struct cttp_server* srv, struct cttp_conn* c) {
 }
 
 /* Runs the connection until it needs I/O; false means drop it. */
+static bool conn_advance(struct cttp_server* srv, struct cttp_conn* c);
+
+/* Drives a TLS handshake; the socket layer routes recv and sendv through the
+   same transport table once the connection is up. */
+static bool conn_tls_advance(struct cttp_server* srv, struct cttp_conn* c) {
+  struct cttp_net_tls const* ops = cttp_net_tls_ops();
+  if (!ops) return false;
+
+  bool want_write = false;
+  enum cttp_result r = ops->handshake(c->tls_conn, &want_write);
+  if (r == CTTP_NEED_MORE) {
+    c->want_write = want_write;
+    return true;
+  }
+  if (r != CTTP_OK) return false;
+
+  c->want_write = false;
+  c->state = CTTP_CONN_HEAD;
+  if (ops->is_h2(c->tls_conn)) {
+    if (!h2_setup(c)) return false;
+    c->sniff = SNIFF_H2;
+  } else {
+    c->sniff = SNIFF_H1;
+  }
+  return conn_advance(srv, c);
+}
+
 static bool conn_advance(struct cttp_server* srv, struct cttp_conn* c) {
+  if (c->state == CTTP_CONN_TLS) return conn_tls_advance(srv, c);
   if (c->sniff == SNIFF_UNKNOWN) {
     size_t avail = c->have - c->start;
     size_t matched = cttp_h2_preface_match(c->buf + c->start, avail);
@@ -688,6 +718,8 @@ static bool conn_advance(struct cttp_server* srv, struct cttp_conn* c) {
 }
 
 static bool conn_readable(struct cttp_server* srv, struct cttp_conn* c) {
+  /* During a handshake the transport reads the socket itself. */
+  if (c->state == CTTP_CONN_TLS) return conn_advance(srv, c);
   if (c->have == c->cap) conn_compact(c);
   size_t space = c->cap - c->have;
   if (space > 0) {
@@ -727,6 +759,12 @@ static void conn_close(struct cttp_server* srv, struct cttp_conn* c) {
     srv->handler.on_finish(srv->handler.user, &c->stream);
   }
   if (srv->handler.on_close) srv->handler.on_close(srv->handler.user, c);
+  if (c->tls_conn) {
+    struct cttp_net_tls const* ops = cttp_net_tls_ops();
+    if (ops) ops->close(c->tls_conn);
+    c->tls_conn = nullptr;
+    c->sock.tls = nullptr;
+  }
   cttp_net_close(c->sock);
   free(c->buf);
   free(c->out);
@@ -761,6 +799,18 @@ static struct cttp_conn* conn_alloc(struct cttp_server* srv, struct cttp_socket 
       .timeout_ms = srv->cfg.read_timeout_ms,
       .deadline_ms = cttp_net_monotonic_ms() + srv->cfg.idle_timeout_ms,
     };
+
+    struct cttp_net_tls const* ops = cttp_net_tls_ops();
+    if (srv->cfg.tls && ops) {
+      c->tls_conn = ops->open(srv->cfg.tls, sock);
+      if (!c->tls_conn) {
+        cttp_net_close(sock);
+        *c = (struct cttp_conn){.sock = (struct cttp_socket){.handle = -1}};
+        continue;
+      }
+      c->sock.tls = c->tls_conn;
+      c->state = CTTP_CONN_TLS;
+    }
     srv->nconns++;
     if (srv->handler.on_open) srv->handler.on_open(srv->handler.user, c);
     return c;
@@ -836,6 +886,8 @@ void cttp_server_destroy(struct cttp_server* srv) {
     if (srv->conns[i].state == CTTP_CONN_IDLE) continue;
     if (srv->conns[i].h2_mode) cttp_h2_conn_close(&srv->conns[i].h2);
     if (srv->handler.on_close) srv->handler.on_close(srv->handler.user, &srv->conns[i]);
+    struct cttp_net_tls const* ops = cttp_net_tls_ops();
+    if (srv->conns[i].tls_conn && ops) ops->close(srv->conns[i].tls_conn);
     cttp_net_close(srv->conns[i].sock);
     free(srv->conns[i].buf);
     free(srv->conns[i].out);
@@ -905,7 +957,7 @@ bool cttp_server_poll(struct cttp_server* srv, int timeout_ms) {
   for (size_t i = 0; i < srv->max_conns; i++) {
     struct cttp_conn* c = &srv->conns[i];
     if (c->state == CTTP_CONN_IDLE || now < c->deadline_ms) continue;
-    if (c->h2_mode) {
+    if (c->h2_mode || c->state == CTTP_CONN_TLS) {
       conn_close(srv, c);
       continue;
     }
