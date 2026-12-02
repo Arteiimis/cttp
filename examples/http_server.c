@@ -140,7 +140,7 @@ int main(int argc, char** argv) {
     .on_finish = on_finish,
     .on_close = on_close,
   };
-  struct cttp_server_config cfg = {.host = "127.0.0.1", .port = port};
+  struct cttp_server_config cfg = {.host = "127.0.0.1", .port = port, .http2 = true};
   struct cttp_server* srv = cttp_server_create(&cfg, &handler);
   if (!srv) {
     fprintf(stderr, "cttp: cannot listen on port %u\n", (unsigned)port);

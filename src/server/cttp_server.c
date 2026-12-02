@@ -1,6 +1,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "cttp/cttp_h2.h"
 #include "cttp/cttp_net.h"
 #include "cttp/cttp_server.h"
 
@@ -43,10 +44,17 @@ struct cttp_reply {
    request, which is what "one stream per connection" means. */
 struct cttp_stream {
   struct cttp_conn* conn;
+  struct cttp_h2_stream* h2; /* null on h1, where the stream is the connection */
   void* user;
   unsigned id;
   bool responded;
   bool finished;
+};
+
+enum conn_sniff {
+  SNIFF_UNKNOWN = 0,
+  SNIFF_H1,
+  SNIFF_H2
 };
 
 struct cttp_conn {
@@ -79,6 +87,18 @@ struct cttp_conn {
   bool keep_alive;
   bool want_write;
   struct cttp_stream stream;
+  /* HTTP/2: one connection carries many exchanges, so the protocol state and one
+     stream object per slot live in arrays allocated when the preface says h2. */
+  bool h2_mode;
+  unsigned char sniff;
+  struct cttp_h2_conn h2;
+  struct cttp_h2_stream* h2_streams;
+  struct cttp_header* h2_fields;
+  struct cttp_stream* streams;
+  char* h2_arena;
+  char* h2_table;
+  char* h2_out;
+  char* h2_block;
   int timeout_ms;
   int64_t deadline_ms;
 };
@@ -92,6 +112,8 @@ struct cttp_server {
   struct cttp_poll_fd* pfds;
   size_t* slots;
   size_t max_conns;
+  size_t max_streams;
+  size_t h2_out_cap;
   size_t conn_cap;
   size_t nconns;
 };
@@ -192,7 +214,7 @@ bool cttp_stream_respond(
   struct cttp_str content_type,
   struct cttp_str payload
 ) {
-  return conn_respond(s ? s->conn : nullptr, status, content_type, payload, nullptr, 0);
+  return cttp_stream_respond_fields(s, status, content_type, payload, nullptr, 0);
 }
 
 bool cttp_stream_respond_fields(
@@ -203,21 +225,34 @@ bool cttp_stream_respond_fields(
   struct cttp_header const* extra,
   size_t extra_count
 ) {
-  return conn_respond(s ? s->conn : nullptr, status, content_type, payload, extra, extra_count);
+  if (!s) return false;
+  if (s->h2) {
+    return cttp_h2_stream_respond(
+      &s->conn->h2,
+      s->h2,
+      status,
+      content_type,
+      payload,
+      extra,
+      extra_count
+    );
+  }
+  return conn_respond(s->conn, status, content_type, payload, extra, extra_count);
 }
 
 /* Re-anchored on every call: a batch may have been flushed since the head was
    parsed, and the handler must always write into the space that is still free. */
 struct cttp_writer* cttp_stream_writer(struct cttp_stream* s) {
   struct cttp_conn* c = s ? s->conn : nullptr;
-  if (!c || c->state == CTTP_CONN_IDLE) return nullptr;
+  if (!c || c->state == CTTP_CONN_IDLE || s->h2) return nullptr;
   cttp_writer_init(&c->writer, c->out + c->out_len, c->out_cap - c->out_len);
   return &c->writer;
 }
 
 bool cttp_stream_send(struct cttp_stream* s, bool keep_alive) {
   struct cttp_conn* c = s ? s->conn : nullptr;
-  if (!c || c->state == CTTP_CONN_IDLE || !c->have_request || c->stream.responded) return false;
+  if (!c || c->state == CTTP_CONN_IDLE || s->h2) return false;
+  if (!c->have_request || c->stream.responded) return false;
   if (cttp_writer_failed(&c->writer)) return false;
   if (keep_alive && !conn_body_complete(c)) return false;
 
@@ -226,7 +261,8 @@ bool cttp_stream_send(struct cttp_stream* s, bool keep_alive) {
 }
 
 struct cttp_request const* cttp_stream_request(struct cttp_stream const* s) {
-  return s ? &s->conn->req : nullptr;
+  if (!s) return nullptr;
+  return s->h2 ? &s->h2->request : &s->conn->req;
 }
 
 unsigned cttp_stream_id(struct cttp_stream const* s) {
@@ -234,12 +270,12 @@ unsigned cttp_stream_id(struct cttp_stream const* s) {
 }
 
 enum cttp_proto cttp_stream_protocol(struct cttp_stream const* s) {
-  (void)s;
-  return CTTP_PROTO_H1;
+  return s && s->h2 ? CTTP_PROTO_H2 : CTTP_PROTO_H1;
 }
 
 bool cttp_stream_is_head(struct cttp_stream const* s) {
-  return s && s->conn->req.method == CTTP_M_HEAD;
+  struct cttp_request const* req = cttp_stream_request(s);
+  return req && req->method == CTTP_M_HEAD;
 }
 
 void cttp_stream_set_user(struct cttp_stream* s, void* user) {
@@ -251,8 +287,7 @@ void* cttp_stream_user(struct cttp_stream const* s) {
 }
 
 enum cttp_proto cttp_conn_protocol(struct cttp_conn const* c) {
-  (void)c;
-  return CTTP_PROTO_H1;
+  return c && c->h2_mode ? CTTP_PROTO_H2 : CTTP_PROTO_H1;
 }
 
 /* ------------------------------------------------------------------ sending */
@@ -264,7 +299,25 @@ static bool conn_should_flush(struct cttp_conn const* c) {
   return c->out_cap - c->out_len < CTTP_OUT_RESERVE;
 }
 
+/* Sends whatever the h2 connection has queued: frame heads from its own buffer,
+   payloads borrowed straight from the handler. */
+static enum flush_result h2_flush(struct cttp_conn* c) {
+  struct cttp_slice parts[CTTP_NET_SLICES];
+  for (;;) {
+    cttp_h2_conn_pump(&c->h2);
+    size_t count = cttp_h2_conn_pending(&c->h2, parts, CTTP_NET_SLICES);
+    if (count == 0) return FLUSH_DONE;
+    size_t sent = 0;
+    c->srv->counters.sendvs++;
+    enum cttp_result r = cttp_net_sendv(c->sock, parts, count, &sent);
+    if (r == CTTP_NEED_MORE) return FLUSH_MORE;
+    if (r != CTTP_OK) return FLUSH_ERROR;
+    cttp_h2_conn_sent(&c->h2, sent);
+  }
+}
+
 static enum flush_result conn_flush(struct cttp_conn* c) {
+  if (c->h2_mode) return h2_flush(c);
   for (;;) {
     if (c->sent_total >= c->reply_bytes) return FLUSH_DONE;
 
@@ -451,8 +504,154 @@ static enum conn_step conn_read_body(struct cttp_server* srv, struct cttp_conn* 
   }
 }
 
+/* ---------------------------------------------------------------- http/2 */
+
+static void h2_on_request(void* user, struct cttp_h2_stream* hs) {
+  struct cttp_conn* c = user;
+  struct cttp_stream* s = &c->streams[hs->slot];
+  s->h2 = hs;
+  s->id = hs->id;
+  s->user = nullptr;
+  s->responded = false;
+  s->finished = false;
+  if (c->srv->handler.on_request) c->srv->handler.on_request(c->srv->handler.user, s);
+}
+
+static void h2_on_body(void* user, struct cttp_h2_stream* hs, struct cttp_str span) {
+  struct cttp_conn* c = user;
+  if (!c->srv->handler.on_body) return;
+  c->srv->handler.on_body(c->srv->handler.user, &c->streams[hs->slot], span);
+}
+
+static void h2_on_end(void* user, struct cttp_h2_stream* hs) {
+  struct cttp_conn* c = user;
+  if (!c->srv->handler.on_end) return;
+  c->srv->handler.on_end(c->srv->handler.user, &c->streams[hs->slot]);
+}
+
+static void h2_on_finish(void* user, struct cttp_h2_stream* hs) {
+  struct cttp_conn* c = user;
+  struct cttp_stream* s = &c->streams[hs->slot];
+  s->finished = true;
+  if (c->srv->handler.on_finish) c->srv->handler.on_finish(c->srv->handler.user, s);
+}
+
+static void h2_free(struct cttp_conn* c) {
+  free(c->h2_streams);
+  free(c->h2_fields);
+  free(c->h2_arena);
+  free(c->h2_table);
+  free(c->h2_out);
+  free(c->h2_block);
+  free(c->streams);
+  c->h2_streams = nullptr;
+  c->h2_fields = nullptr;
+  c->h2_arena = nullptr;
+  c->h2_table = nullptr;
+  c->h2_out = nullptr;
+  c->h2_block = nullptr;
+  c->streams = nullptr;
+}
+
+/* One block per h2 connection, sized from config: fields and arena per stream
+   slot, because a header view has to survive until its stream finishes. */
+static bool h2_setup(struct cttp_conn* c) {
+  struct cttp_server* srv = c->srv;
+  size_t n = srv->max_streams;
+  size_t header = srv->cfg.max_header;
+  c->h2_fields = calloc(n * CTTP_H2_HEADERS_DEFAULT, sizeof *c->h2_fields);
+  c->h2_arena = calloc(n * header, 1);
+  c->h2_streams = calloc(n, sizeof *c->h2_streams);
+  c->h2_table = calloc(CTTP_H2_TABLE_DEFAULT, 1);
+  c->h2_out = calloc(srv->h2_out_cap, 1);
+  c->h2_block = calloc(header, 1);
+  c->streams = calloc(n, sizeof *c->streams);
+  if (
+    !c->h2_fields
+    || !c->h2_arena
+    || !c->h2_streams
+    || !c->h2_table
+    || !c->h2_out
+    || !c->h2_block
+    || !c->streams
+  ) {
+    h2_free(c);
+    return false;
+  }
+  for (size_t i = 0; i < n; i++) c->streams[i] = (struct cttp_stream){.conn = c};
+
+  struct cttp_h2_config cfg = {
+    .fields = c->h2_fields,
+    .field_cap = CTTP_H2_HEADERS_DEFAULT,
+    .arena = c->h2_arena,
+    .arena_cap = header,
+    .streams = c->h2_streams,
+    .stream_cap = n,
+    .table = c->h2_table,
+    .table_cap = CTTP_H2_TABLE_DEFAULT,
+    .out = c->h2_out,
+    .out_cap = srv->h2_out_cap,
+    .block = c->h2_block,
+    .block_cap = header,
+    .max_body = srv->cfg.max_body,
+    .initial_window = 65536,
+  };
+  struct cttp_h2_handler handler = {
+    .on_request = h2_on_request,
+    .on_body = h2_on_body,
+    .on_end = h2_on_end,
+    .on_finish = h2_on_finish,
+  };
+  if (cttp_h2_conn_init(&c->h2, &cfg, &handler, c) != CTTP_OK) {
+    h2_free(c);
+    return false;
+  }
+  c->h2_mode = true;
+  return true;
+}
+
+static bool h2_advance(struct cttp_server* srv, struct cttp_conn* c) {
+  size_t avail = c->have - c->start;
+  if (avail > 0) {
+    size_t used = 0;
+    enum cttp_result r = cttp_h2_conn_feed(&c->h2, c->buf + c->start, avail, &used);
+    c->start += used;
+    if (r != CTTP_OK && r != CTTP_NEED_MORE) {
+      (void)h2_flush(c); /* the GOAWAY that feed queued */
+      return false;
+    }
+  }
+  enum flush_result fr = h2_flush(c);
+  if (fr == FLUSH_MORE) {
+    c->want_write = true;
+    return true;
+  }
+  if (fr == FLUSH_ERROR) return false;
+  c->want_write = false;
+  if (c->start == c->have) {
+    c->start = 0;
+    c->have = 0;
+  }
+  int64_t now = cttp_net_monotonic_ms();
+  c->deadline_ms = now + (c->have > c->start ? srv->cfg.read_timeout_ms : srv->cfg.idle_timeout_ms);
+  return true;
+}
+
 /* Runs the connection until it needs I/O; false means drop it. */
 static bool conn_advance(struct cttp_server* srv, struct cttp_conn* c) {
+  if (c->sniff == SNIFF_UNKNOWN) {
+    size_t avail = c->have - c->start;
+    size_t matched = cttp_h2_preface_match(c->buf + c->start, avail);
+    if (matched == 24) {
+      if (!h2_setup(c)) return false;
+      c->sniff = SNIFF_H2;
+    } else if (matched < avail) {
+      c->sniff = SNIFF_H1;
+    } else {
+      return true; /* still a prefix of the preface: wait for more bytes */
+    }
+  }
+  if (c->h2_mode) return h2_advance(srv, c);
   for (;;) {
     if (conn_should_flush(c)) {
       enum flush_result fr = conn_flush(c);
@@ -522,13 +721,16 @@ static void conn_close(struct cttp_server* srv, struct cttp_conn* c) {
 
   /* An exchange cut off mid-flight still ends here, so a handler that frees in
      on_finish never leaks. */
-  if (c->have_request && !c->stream.finished && srv->handler.on_finish) {
+  if (c->h2_mode) {
+    cttp_h2_conn_close(&c->h2);
+  } else if (c->have_request && !c->stream.finished && srv->handler.on_finish) {
     srv->handler.on_finish(srv->handler.user, &c->stream);
   }
   if (srv->handler.on_close) srv->handler.on_close(srv->handler.user, c);
   cttp_net_close(c->sock);
   free(c->buf);
   free(c->out);
+  h2_free(c);
   *c = (struct cttp_conn){.sock = (struct cttp_socket){.handle = -1}};
   srv->nconns--;
 }
@@ -555,6 +757,7 @@ static struct cttp_conn* conn_alloc(struct cttp_server* srv, struct cttp_socket 
       .out_cap = srv->cfg.out_cap,
       .keep_alive = true,
       .stream = {.conn = c, .id = 0},
+      .sniff = srv->cfg.http2 ? SNIFF_UNKNOWN : SNIFF_H1,
       .timeout_ms = srv->cfg.read_timeout_ms,
       .deadline_ms = cttp_net_monotonic_ms() + srv->cfg.idle_timeout_ms,
     };
@@ -603,8 +806,12 @@ struct cttp_server* cttp_server_create(
   if (srv->cfg.backlog == 0) srv->cfg.backlog = 128;
   if (srv->cfg.idle_timeout_ms == 0) srv->cfg.idle_timeout_ms = 60000;
   if (srv->cfg.read_timeout_ms == 0) srv->cfg.read_timeout_ms = 10000;
+  if (srv->cfg.max_streams == 0) srv->cfg.max_streams = 16;
+  if (srv->cfg.max_header == 0) srv->cfg.max_header = 8192;
 
   srv->max_conns = srv->cfg.max_conns;
+  srv->max_streams = srv->cfg.max_streams;
+  srv->h2_out_cap = 8192;
   srv->conn_cap = CTTP_HEAD_BYTES_DEFAULT + srv->cfg.max_body;
   if (srv->conn_cap < srv->cfg.max_body) goto fail;
 
@@ -627,10 +834,12 @@ void cttp_server_destroy(struct cttp_server* srv) {
   if (!srv) return;
   for (size_t i = 0; i < srv->max_conns; i++) {
     if (srv->conns[i].state == CTTP_CONN_IDLE) continue;
+    if (srv->conns[i].h2_mode) cttp_h2_conn_close(&srv->conns[i].h2);
     if (srv->handler.on_close) srv->handler.on_close(srv->handler.user, &srv->conns[i]);
     cttp_net_close(srv->conns[i].sock);
     free(srv->conns[i].buf);
     free(srv->conns[i].out);
+    h2_free(&srv->conns[i]);
   }
   cttp_net_close(srv->listener);
   free(srv->conns);
@@ -696,6 +905,10 @@ bool cttp_server_poll(struct cttp_server* srv, int timeout_ms) {
   for (size_t i = 0; i < srv->max_conns; i++) {
     struct cttp_conn* c = &srv->conns[i];
     if (c->state == CTTP_CONN_IDLE || now < c->deadline_ms) continue;
+    if (c->h2_mode) {
+      conn_close(srv, c);
+      continue;
+    }
     if (c->reply_count > 0 || !conn_error(c, 408)) {
       conn_close(srv, c);
       continue;

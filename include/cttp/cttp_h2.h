@@ -303,4 +303,8 @@ void cttp_h2_conn_sent(struct cttp_h2_conn* c, size_t bytes);
    anything else means it is still a prefix. */
 [[nodiscard]] size_t cttp_h2_preface_match(char const* data, size_t len);
 
+/* Ends every live stream, firing on_finish, for a connection that is going away
+   before its exchanges finished. */
+void cttp_h2_conn_close(struct cttp_h2_conn* c);
+
 #endif

@@ -420,7 +420,12 @@ static enum cttp_result handle_continuation(struct cttp_h2_conn* c, struct cttp_
   if ((f->flags & CTTP_H2_FLAG_END_HEADERS) == 0) return CTTP_OK;
   c->block_stream = 0;
   bool end_stream = (f->flags & CTTP_H2_FLAG_END_STREAM) != 0;
-  return finish_head(c, s, (struct cttp_str){.data = c->cfg.block, .len = c->block_len}, end_stream);
+  return finish_head(
+    c,
+    s,
+    (struct cttp_str){.data = c->cfg.block, .len = c->block_len},
+    end_stream
+  );
 }
 
 static enum cttp_result handle_data(struct cttp_h2_conn* c, struct cttp_h2_frame const* f) {
@@ -812,6 +817,16 @@ void cttp_h2_conn_sent(struct cttp_h2_conn* c, size_t bytes) {
     if (finished[i]->peer_done) finished[i]->state = CTTP_H2_ST_CLOSED;
   }
   cttp_h2_conn_pump(c);
+}
+
+void cttp_h2_conn_close(struct cttp_h2_conn* c) {
+  if (!c || !c->cfg.streams) return;
+  for (size_t i = 0; i < c->cfg.stream_cap; i++) {
+    struct cttp_h2_stream* s = &c->cfg.streams[i];
+    if (s->state == CTTP_H2_ST_IDLE || s->finished) continue;
+    stream_finish(c, s);
+    s->state = CTTP_H2_ST_CLOSED;
+  }
 }
 
 bool cttp_h2_conn_want_write(struct cttp_h2_conn const* c) {

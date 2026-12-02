@@ -65,7 +65,7 @@ target("cttp_net")
   end
 
 -- Server: keep-alive, pipelining and framing on top of the platform layer.
-cttp_library("cttp_server", "src/server", "cttp_net")
+cttp_library("cttp_server", "src/server", {"cttp_net", "cttp_h2"})
 
 includes("tests")
 includes("examples")

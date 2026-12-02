@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "cttp/cttp_h2.h"
 #include "cttp/cttp_net.h"
 #include "cttp/cttp_server.h"
 
@@ -803,6 +804,238 @@ static void test_busy(void) {
   cttp_server_destroy(srv);
 }
 
+/* ---------------------------------------------------------------- http/2 */
+
+/* A hand-rolled h2 client: the point is to exercise the real server over a real
+   socket with frames this repository built, not to be a general client. */
+static char g_h2_payload[16384];
+static char g_h2_arena[4096];
+static char g_h2_table[4096];
+static struct cttp_h2_hpack g_h2_hp;
+
+struct h2_reply {
+  unsigned status;
+  size_t body_len;
+  char body[4096];
+  bool end;
+};
+
+static bool h2_frame(struct cttp_server* srv, struct client* cl, struct cttp_h2_frame* f) {
+  int64_t deadline = cttp_net_monotonic_ms() + 5000;
+  for (;;) {
+    size_t used = 0;
+    if (cl->len > 0) {
+      enum cttp_result r =
+        cttp_h2_frame_next(cl->buf, cl->len, CTTP_H2_MAX_FRAME_DEFAULT, f, &used);
+      if (r == CTTP_OK) {
+        if (f->length > sizeof g_h2_payload) return false;
+        memcpy(g_h2_payload, f->payload, f->length);
+        f->payload = g_h2_payload;
+        size_t left = cl->len - used;
+        if (left > 0) memmove(cl->buf, cl->buf + used, left);
+        cl->len = left;
+        return true;
+      }
+      if (r != CTTP_NEED_MORE) return false;
+    }
+    if (cttp_net_monotonic_ms() > deadline) return false;
+    size_t got = 0;
+    enum cttp_result r = cttp_net_recv(cl->sock, cl->buf + cl->len, sizeof cl->buf - cl->len, &got);
+    if (r == CTTP_OK) {
+      cl->len += got;
+      continue;
+    }
+    if (r != CTTP_NEED_MORE) return false;
+    if (!cttp_server_poll(srv, 5)) return false;
+  }
+}
+
+static bool h2_write_frame(
+  struct cttp_server* srv,
+  struct client* cl,
+  unsigned char type,
+  unsigned char flags,
+  uint32_t stream_id,
+  char const* payload,
+  size_t len
+) {
+  char out[512];
+  struct cttp_writer w;
+  cttp_writer_init(&w, out, sizeof out);
+  struct cttp_h2_frame_at at;
+  if (!cttp_h2_frame_reserve(&w, &at, type, flags, stream_id)) return false;
+  if (len > 0 && !cttp_write(&w, payload, len)) return false;
+  if (!cttp_h2_frame_commit(&w, &at)) return false;
+  return client_write(srv, cl, out, cttp_writer_len(&w));
+}
+
+static bool h2_open(struct cttp_server* srv, struct client* cl) {
+  if (!client_open(srv, cl)) return false;
+  cttp_h2_hpack_init(&g_h2_hp, g_h2_table, sizeof g_h2_table, 4096);
+  char preface[32];
+  memcpy(preface, "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n", 24);
+  if (!client_write(srv, cl, preface, 24)) return false;
+  return h2_write_frame(srv, cl, CTTP_H2_SETTINGS, 0, 0, nullptr, 0);
+}
+
+/* Reads until the response on want_stream ends, acking the server's SETTINGS on
+   the way. */
+static bool
+h2_reply(struct cttp_server* srv, struct client* cl, uint32_t want_stream, struct h2_reply* out) {
+  memset(out, 0, sizeof *out);
+  for (;;) {
+    struct cttp_h2_frame f;
+    if (!h2_frame(srv, cl, &f)) return false;
+    if (f.type == CTTP_H2_SETTINGS) {
+      if ((f.flags & CTTP_H2_FLAG_ACK) == 0) {
+        if (!h2_write_frame(srv, cl, CTTP_H2_SETTINGS, CTTP_H2_FLAG_ACK, 0, nullptr, 0))
+          return false;
+      }
+      continue;
+    }
+    if (f.stream_id != want_stream) continue; /* another stream, or a control frame */
+    if (f.type == CTTP_H2_HEADERS) {
+      struct cttp_header fields[16];
+      size_t count = 0;
+      size_t arena_used = 0;
+      if (
+        cttp_h2_hpack_decode(
+          &g_h2_hp,
+          (struct cttp_str){.data = f.payload, .len = f.length},
+          fields,
+          16,
+          &count,
+          g_h2_arena,
+          sizeof g_h2_arena,
+          &arena_used
+        )
+        != CTTP_OK
+      ) {
+        return false;
+      }
+      for (size_t i = 0; i < count; i++) {
+        uint64_t status = 0;
+        if (!cttp_str_eq_cstr(fields[i].name, ":status")) continue;
+        if (cttp_str_to_u64(fields[i].value, &status) == CTTP_OK) out->status = (unsigned)status;
+      }
+    } else if (f.type == CTTP_H2_DATA) {
+      if (out->body_len + f.length > sizeof out->body) return false;
+      memcpy(out->body + out->body_len, f.payload, f.length);
+      out->body_len += f.length;
+    } else if (f.type == CTTP_H2_RST_STREAM || f.type == CTTP_H2_GOAWAY) {
+      return false;
+    }
+    if ((f.flags & CTTP_H2_FLAG_END_STREAM) != 0) {
+      out->end = true;
+      return true;
+    }
+  }
+}
+
+static size_t h2_request_block(
+  char* out,
+  size_t cap,
+  char const* method,
+  char const* path,
+  char const* content_length
+) {
+  struct cttp_writer w;
+  cttp_writer_init(&w, out, cap);
+  if (!cttp_h2_hpack_field(&w, CTTP_SLIT(":method"), (struct cttp_str){method, strlen(method)})) {
+    return 0;
+  }
+  if (!cttp_h2_hpack_field(&w, CTTP_SLIT(":scheme"), CTTP_SLIT("http"))) return 0;
+  if (!cttp_h2_hpack_field(&w, CTTP_SLIT(":path"), (struct cttp_str){path, strlen(path)})) return 0;
+  if (!cttp_h2_hpack_field(&w, CTTP_SLIT(":authority"), CTTP_SLIT("h"))) return 0;
+  if (content_length) {
+    if (!cttp_h2_hpack_field(
+          &w,
+          CTTP_SLIT("content-length"),
+          (struct cttp_str){content_length, strlen(content_length)}
+        )) {
+      return 0;
+    }
+  }
+  return cttp_writer_len(&w);
+}
+
+static void test_http2(void) {
+  harness_case("http2");
+  struct cttp_server_config cfg = test_cfg();
+  cfg.http2 = true;
+  struct cttp_server* srv = start_server(cfg);
+  CHECK(srv != nullptr);
+  if (!srv) return;
+
+  struct client cl;
+  CHECK(h2_open(srv, &cl));
+  /* The preface fits in one send, so let the server accept before counting. */
+  CHECK(cttp_server_poll(srv, 20));
+  CHECK(cttp_server_conn_count(srv) == 1);
+
+  /* Two exchanges multiplexed on the one connection. */
+  char block[256];
+  size_t block_len = h2_request_block(block, sizeof block, "GET", "/text", nullptr);
+  CHECK(block_len > 0);
+  CHECK(h2_write_frame(
+    srv,
+    &cl,
+    CTTP_H2_HEADERS,
+    (unsigned char)(CTTP_H2_FLAG_END_HEADERS | CTTP_H2_FLAG_END_STREAM),
+    1,
+    block,
+    block_len
+  ));
+  block_len = h2_request_block(block, sizeof block, "GET", "/big", nullptr);
+  CHECK(block_len > 0);
+  CHECK(h2_write_frame(
+    srv,
+    &cl,
+    CTTP_H2_HEADERS,
+    (unsigned char)(CTTP_H2_FLAG_END_HEADERS | CTTP_H2_FLAG_END_STREAM),
+    3,
+    block,
+    block_len
+  ));
+
+  struct h2_reply r;
+  CHECK(h2_reply(srv, &cl, 1, &r));
+  CHECK(r.status == 200);
+  CHECK(r.end);
+  CHECK(r.body_len == 5 && memcmp(r.body, "hello", 5) == 0);
+
+  CHECK(h2_reply(srv, &cl, 3, &r));
+  CHECK(r.status == 200);
+  CHECK(r.body_len == sizeof g_big);
+
+  /* A request with a body, and a 404 for a path nobody serves. */
+  block_len = h2_request_block(block, sizeof block, "POST", "/echo", "5");
+  CHECK(block_len > 0);
+  CHECK(h2_write_frame(srv, &cl, CTTP_H2_HEADERS, CTTP_H2_FLAG_END_HEADERS, 5, block, block_len));
+  CHECK(h2_write_frame(srv, &cl, CTTP_H2_DATA, CTTP_H2_FLAG_END_STREAM, 5, "hello", 5));
+  CHECK(h2_reply(srv, &cl, 5, &r));
+  CHECK(r.status == 200);
+  CHECK(r.body_len == 5 && memcmp(r.body, "hello", 5) == 0);
+
+  block_len = h2_request_block(block, sizeof block, "GET", "/nope", nullptr);
+  CHECK(block_len > 0);
+  CHECK(h2_write_frame(
+    srv,
+    &cl,
+    CTTP_H2_HEADERS,
+    (unsigned char)(CTTP_H2_FLAG_END_HEADERS | CTTP_H2_FLAG_END_STREAM),
+    7,
+    block,
+    block_len
+  ));
+  CHECK(h2_reply(srv, &cl, 7, &r));
+  CHECK(r.status == 404);
+  CHECK(cttp_server_conn_count(srv) == 1);
+
+  cttp_net_close(cl.sock);
+  cttp_server_destroy(srv);
+}
+
 int main(void) {
   memset(g_big, 'x', sizeof g_big);
   for (size_t i = 0; i < HUGE_BODY; i++) g_huge[i] = (char)huge_byte(i);
@@ -828,6 +1061,7 @@ int main(void) {
   test_idle_timeout();
   test_busy();
   test_slow_reader();
+  test_http2();
 
   return harness_report();
 }

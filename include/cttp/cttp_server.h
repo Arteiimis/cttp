@@ -51,6 +51,11 @@ struct cttp_server_config {
   int backlog;         /* 0 -> 128 */
   int idle_timeout_ms; /* 0 -> 60000, between requests */
   int read_timeout_ms; /* 0 -> 10000, while a request or a response is in flight */
+  /* HTTP/2 on the same port: h2c by prior knowledge, decided by sniffing the
+     client preface before the first request. */
+  bool http2;
+  size_t max_streams; /* 0 -> 16 concurrent streams per h2 connection */
+  size_t max_header;  /* 0 -> 8 KiB of header list per stream */
 };
 
 struct cttp_server;
@@ -70,7 +75,8 @@ void cttp_server_destroy(struct cttp_server* srv);
 /* Valid only inside a handler callback. */
 [[nodiscard]] struct cttp_request const* cttp_stream_request(struct cttp_stream const* s);
 
-/* h1 reports 0 and CTTP_PROTO_H1; h2 reports its stream id. */
+/* h1 reports 0 and CTTP_PROTO_H1; h2 reports its stream id. Under h2 a stream
+   is one exchange out of many on the same connection. */
 [[nodiscard]] unsigned cttp_stream_id(struct cttp_stream const* s);
 [[nodiscard]] enum cttp_proto cttp_stream_protocol(struct cttp_stream const* s);
 [[nodiscard]] bool cttp_stream_is_head(struct cttp_stream const* s);
