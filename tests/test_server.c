@@ -34,6 +34,8 @@ struct app {
   char const* alias_target;
   char const* alias_body;
   size_t alias_len;
+  int finishes;
+  bool answered_after_finish;
 };
 
 static struct app g_app;
@@ -43,9 +45,9 @@ static void app_open(void* user, struct cttp_conn* c) {
   (void)c;
 }
 
-static void app_request(void* user, struct cttp_conn* c) {
+static void app_request(void* user, struct cttp_stream* s) {
   struct app* app = user;
-  struct cttp_request const* req = cttp_conn_request(c);
+  struct cttp_request const* req = cttp_stream_request(s);
   app->body_bytes = 0;
   app->alias_target = req->target.data;
   app->alias_body = nullptr;
@@ -53,12 +55,27 @@ static void app_request(void* user, struct cttp_conn* c) {
   if (cttp_str_eq_cstr(req->path, "/alias")) return;
 
   if (cttp_str_eq_cstr(req->path, "/text")) {
-    (void)cttp_conn_respond(c, 200, CTTP_SLIT("text/plain"), CTTP_SLIT("hello"));
+    (void)cttp_stream_respond(s, 200, CTTP_SLIT("text/plain"), CTTP_SLIT("hello"));
+    return;
+  }
+  if (cttp_str_eq_cstr(req->path, "/extra")) {
+    struct cttp_header extra[] = {
+      {.name = CTTP_SLIT("Set-Cookie"), .value = CTTP_SLIT("a=1")},
+      {.name = CTTP_SLIT("X-Test"), .value = CTTP_SLIT("yes")},
+    };
+    (void)cttp_stream_respond_fields(
+      s,
+      200,
+      CTTP_SLIT("text/plain"),
+      CTTP_SLIT("ok"),
+      extra,
+      sizeof extra / sizeof extra[0]
+    );
     return;
   }
   if (cttp_str_eq_cstr(req->path, "/big")) {
-    (void)cttp_conn_respond(
-      c,
+    (void)cttp_stream_respond(
+      s,
       200,
       CTTP_SLIT("text/plain"),
       (struct cttp_str){.data = g_big, .len = sizeof g_big}
@@ -66,8 +83,8 @@ static void app_request(void* user, struct cttp_conn* c) {
     return;
   }
   if (cttp_str_eq_cstr(req->path, "/huge")) {
-    (void)cttp_conn_respond(
-      c,
+    (void)cttp_stream_respond(
+      s,
       200,
       CTTP_SLIT("application/octet-stream"),
       (struct cttp_str){.data = g_huge, .len = sizeof g_huge}
@@ -77,7 +94,7 @@ static void app_request(void* user, struct cttp_conn* c) {
   if (cttp_str_eq_cstr(req->path, "/echo")) return;    /* answered in app_end */
   if (cttp_str_eq_cstr(req->path, "/nothing")) return; /* answered by nobody */
   if (cttp_str_eq_cstr(req->path, "/manual")) {
-    struct cttp_writer* w = cttp_conn_writer(c);
+    struct cttp_writer* w = cttp_stream_writer(s);
     bool keep = req->keep_alive;
     if (
       cttp_write_status_line(w, 200)
@@ -87,15 +104,24 @@ static void app_request(void* user, struct cttp_conn* c) {
       && cttp_write_end_of_head(w)
       && cttp_write_lit(w, "manual")
     ) {
-      (void)cttp_conn_send(c, keep);
+      (void)cttp_stream_send(s, keep);
     }
     return;
   }
-  (void)cttp_conn_respond(c, 404, CTTP_SLIT("text/plain"), CTTP_SLIT("not found"));
+  (void)cttp_stream_respond(s, 404, CTTP_SLIT("text/plain"), CTTP_SLIT("not found"));
 }
 
-static void app_body(void* user, struct cttp_conn* c, struct cttp_str chunk) {
-  (void)c;
+/* The exchange is over: the response is on the wire, so a second answer must be
+   refused and a borrowed payload may be released here. */
+static void app_finish(void* user, struct cttp_stream* s) {
+  struct app* app = user;
+  app->finishes++;
+  app->answered_after_finish =
+    cttp_stream_respond(s, 200, CTTP_STR_EMPTY, CTTP_SLIT("late")) || app->answered_after_finish;
+}
+
+static void app_body(void* user, struct cttp_stream* s, struct cttp_str chunk) {
+  (void)s;
   struct app* app = user;
   app->alias_body = chunk.data;
   app->alias_len = chunk.len;
@@ -105,16 +131,16 @@ static void app_body(void* user, struct cttp_conn* c, struct cttp_str chunk) {
   app->body_bytes += chunk.len;
 }
 
-static void app_end(void* user, struct cttp_conn* c) {
+static void app_end(void* user, struct cttp_stream* s) {
   struct app* app = user;
-  if (cttp_str_eq_cstr(cttp_conn_request(c)->path, "/alias")) {
-    (void)cttp_conn_respond(c, 200, CTTP_SLIT("text/plain"), CTTP_SLIT("aliased"));
+  if (cttp_str_eq_cstr(cttp_stream_request(s)->path, "/alias")) {
+    (void)cttp_stream_respond(s, 200, CTTP_SLIT("text/plain"), CTTP_SLIT("aliased"));
     return;
   }
-  if (!cttp_str_eq_cstr(cttp_conn_request(c)->path, "/echo")) return;
+  if (!cttp_str_eq_cstr(cttp_stream_request(s)->path, "/echo")) return;
   size_t len = app->body_bytes < sizeof app->body ? app->body_bytes : sizeof app->body;
-  (void)cttp_conn_respond(
-    c,
+  (void)cttp_stream_respond(
+    s,
     200,
     CTTP_SLIT("text/plain"),
     (struct cttp_str){.data = app->body, .len = len}
@@ -132,6 +158,8 @@ struct client {
 struct reply {
   unsigned status;
   bool has_date;
+  bool has_cookie;
+  bool has_xtest;
   bool keep_alive;
   size_t content_length;
   size_t body_len;
@@ -156,6 +184,7 @@ static struct cttp_server* start_server(struct cttp_server_config cfg) {
     .on_request = app_request,
     .on_body = app_body,
     .on_end = app_end,
+    .on_finish = app_finish,
   };
   return cttp_server_create(&cfg, &handler);
 }
@@ -213,6 +242,12 @@ client_next_ex(struct cttp_server* srv, struct client* cl, struct reply* out, bo
             uint64_t n = 0;
             if (cttp_str_to_u64(value, &n) == CTTP_OK) out->content_length = (size_t)n;
           }
+          cursor = 0;
+          out->has_cookie =
+            cttp_header_next(fields, res.header_count, CTTP_SLIT("set-cookie"), &cursor, &value);
+          cursor = 0;
+          out->has_xtest =
+            cttp_header_next(fields, res.header_count, CTTP_SLIT("x-test"), &cursor, &value);
           out->body_len = body_len < sizeof out->body ? body_len : sizeof out->body;
           if (out->body_len > 0) memcpy(out->body, cl->buf + head_len, out->body_len);
           size_t left = cl->len - need;
@@ -257,6 +292,37 @@ static void test_get(void) {
   CHECK(r.content_length == 5);
   CHECK(r.body_len == 5 && memcmp(r.body, "hello", 5) == 0);
   CHECK(cttp_server_conn_count(srv) == 1);
+
+  cttp_net_close(cl.sock);
+  cttp_server_destroy(srv);
+}
+
+/* M0: the stream API answers with fields of its own and reports the end of an
+   exchange, and a finished exchange cannot be answered again. */
+static void test_finish_and_extra(void) {
+  harness_case("finish_and_extra");
+  memset(&g_app, 0, sizeof g_app);
+  struct cttp_server* srv = start_server(test_cfg());
+  CHECK(srv != nullptr);
+  if (!srv) return;
+
+  struct client cl;
+  struct reply r;
+  CHECK(client_open(srv, &cl));
+  CHECK(SEND(srv, &cl, "GET /extra HTTP/1.1\r\nHost: h\r\n\r\n"));
+  CHECK(client_next(srv, &cl, &r));
+  CHECK(r.status == 200);
+  CHECK(r.has_cookie);
+  CHECK(r.has_xtest);
+  CHECK(r.body_len == 2 && memcmp(r.body, "ok", 2) == 0);
+  CHECK(g_app.finishes == 1);
+  CHECK(!g_app.answered_after_finish);
+
+  /* The connection is still usable and the edge fires once per exchange. */
+  CHECK(SEND(srv, &cl, "GET /text HTTP/1.1\r\nHost: h\r\n\r\n"));
+  CHECK(client_next(srv, &cl, &r));
+  CHECK(r.status == 200 && !r.has_cookie);
+  CHECK(g_app.finishes == 2);
 
   cttp_net_close(cl.sock);
   cttp_server_destroy(srv);
@@ -742,6 +808,7 @@ int main(void) {
   for (size_t i = 0; i < HUGE_BODY; i++) g_huge[i] = (char)huge_byte(i);
 
   test_get();
+  test_finish_and_extra();
   test_keep_alive();
   test_pipelined();
   test_post_body();

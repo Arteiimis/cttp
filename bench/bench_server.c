@@ -19,20 +19,20 @@ static char const BODY[] = "{\"ok\":true,\"items\":[],\"total\":0}";
 static char BIG_BODY[64 * 1024];
 // Per-run body length, so a client never counts the previous run's shape.
 
-static void on_request(void* user, struct cttp_conn* c) {
+static void on_request(void* user, struct cttp_stream* s) {
   (void)user;
-  (void)cttp_conn_respond(
-    c,
+  (void)cttp_stream_respond(
+    s,
     200,
     CTTP_SLIT("application/json"),
     (struct cttp_str){.data = BODY, .len = sizeof BODY - 1}
   );
 }
 
-static void on_request_big(void* user, struct cttp_conn* c) {
+static void on_request_big(void* user, struct cttp_stream* s) {
   (void)user;
-  (void)cttp_conn_respond(
-    c,
+  (void)cttp_stream_respond(
+    s,
     200,
     CTTP_SLIT("application/octet-stream"),
     (struct cttp_str){.data = BIG_BODY, .len = sizeof BIG_BODY}

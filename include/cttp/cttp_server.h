@@ -9,23 +9,36 @@
 
 /* An HTTP/1.1 server: persistent connections, pipelining, chunked request
    bodies, 100-continue, timeouts and a Date header, on top of the core parser
-   and the platform layer. */
+   and the platform layer. The handler speaks streams rather than connections,
+   so HTTP/2 arrives behind the same callbacks; h1 keeps one stream per
+   connection. */
 
 struct cttp_conn;
+struct cttp_stream;
+
+enum cttp_proto : unsigned char {
+  CTTP_PROTO_H1 = 0,
+  CTTP_PROTO_H2 = 1
+};
 
 /* Callbacks run inside cttp_server_poll, on the polling thread. Answer each
-   request exactly once: from on_request when the request has no body, or from
-   on_end once the body has arrived. A request left unanswered becomes a 500. */
+   request exactly once: from on_request when it has no body, or from on_end
+   once the body has arrived. A request left unanswered becomes a 500. */
 struct cttp_server_handler {
   void* user;
   void (*on_open)(void* user, struct cttp_conn* conn);
-  /* Head parsed, cttp_conn_request() is valid. */
-  void (*on_request)(void* user, struct cttp_conn* conn);
+  /* Head parsed, cttp_stream_request() is valid. */
+  void (*on_request)(void* user, struct cttp_stream* s);
   /* Zero-copy body span: it points into the receive buffer and is only valid
      until this callback returns. */
-  void (*on_body)(void* user, struct cttp_conn* conn, struct cttp_str chunk);
+  void (*on_body)(void* user, struct cttp_stream* s, struct cttp_str chunk);
   /* Body complete; called only when no response has been sent yet. */
-  void (*on_end)(void* user, struct cttp_conn* conn);
+  void (*on_end)(void* user, struct cttp_stream* s);
+  /* The exchange is over: its response is on the wire, or it was aborted. A
+     borrowed payload and per-stream state may be freed here. With h1 pipelining
+     one edge can cover several requests, because their replies were batched into
+     one write; otherwise it is one per request. */
+  void (*on_finish)(void* user, struct cttp_stream* s);
   void (*on_close)(void* user, struct cttp_conn* conn);
 };
 
@@ -52,36 +65,54 @@ void cttp_server_destroy(struct cttp_server* srv);
 
 [[nodiscard]] unsigned short cttp_server_port(struct cttp_server const* srv);
 [[nodiscard]] size_t cttp_server_conn_count(struct cttp_server const* srv);
+[[nodiscard]] enum cttp_proto cttp_conn_protocol(struct cttp_conn const* conn);
 
 /* Valid only inside a handler callback. */
-[[nodiscard]] struct cttp_request const* cttp_conn_request(struct cttp_conn const* conn);
+[[nodiscard]] struct cttp_request const* cttp_stream_request(struct cttp_stream const* s);
 
-/* Per-connection state for the handler, owned by the caller and freed in
-   on_close; it starts as nullptr for every connection. */
-void cttp_conn_set_user(struct cttp_conn* conn, void* user);
-[[nodiscard]] void* cttp_conn_user(struct cttp_conn const* conn);
-[[nodiscard]] bool cttp_conn_is_head(struct cttp_conn const* conn);
+/* h1 reports 0 and CTTP_PROTO_H1; h2 reports its stream id. */
+[[nodiscard]] unsigned cttp_stream_id(struct cttp_stream const* s);
+[[nodiscard]] enum cttp_proto cttp_stream_protocol(struct cttp_stream const* s);
+[[nodiscard]] bool cttp_stream_is_head(struct cttp_stream const* s);
+
+/* Per-stream state for the handler, owned by the caller and freed in on_finish;
+   it starts as nullptr for every exchange. */
+void cttp_stream_set_user(struct cttp_stream* s, void* user);
+[[nodiscard]] void* cttp_stream_user(struct cttp_stream const* s);
 
 /* Composes status line, Date, Connection, Content-Type, Content-Length and
    queues the response, sending payload straight from its own memory: keep it
-   alive until the bytes are out, so static, arena or file-backed memory.
-   Responses are queued and written in batches, so the payload must stay valid
-   until the enclosing poll call returns. A HEAD request keeps the Content-Length
-   and sends no body. */
-[[nodiscard]] bool cttp_conn_respond(
-  struct cttp_conn* conn,
+   alive until the exchange finishes, so static, arena or file-backed memory.
+   Responses are queued and written in batches, so nothing below "until
+   on_finish" can be assumed about when the bytes leave. A HEAD request keeps the
+   Content-Length and sends no body. */
+[[nodiscard]] bool cttp_stream_respond(
+  struct cttp_stream* s,
   unsigned status,
   struct cttp_str content_type,
   struct cttp_str payload
 );
 
+/* Same, plus response fields of your own (Set-Cookie, CORS, ...). Under h1 they
+   are written as given, after validation; under h2 a name must already be
+   lowercase per RFC 9113. */
+[[nodiscard]] bool cttp_stream_respond_fields(
+  struct cttp_stream* s,
+  unsigned status,
+  struct cttp_str content_type,
+  struct cttp_str payload,
+  struct cttp_header const* extra,
+  size_t extra_count
+);
+
 /* Full manual control, for trailers or chunked output: write the whole
-   response into this writer, then call cttp_conn_send. Bytes written here are
-   copied into the connection buffer, so they may be stack temporaries. */
-[[nodiscard]] struct cttp_writer* cttp_conn_writer(struct cttp_conn* conn);
+   response into this writer, then call cttp_stream_send. Bytes written here are
+   copied into the connection buffer, so they may be stack temporaries. h1 only:
+   an h2 response has no textual head to hand-write. */
+[[nodiscard]] struct cttp_writer* cttp_stream_writer(struct cttp_stream* s);
 
 /* keep_alive must be false while the request body is still incomplete. */
-[[nodiscard]] bool cttp_conn_send(struct cttp_conn* conn, bool keep_alive);
+[[nodiscard]] bool cttp_stream_send(struct cttp_stream* s, bool keep_alive);
 
 /* Cheap monotonic counters over the events that cost syscalls, for tuning a
    deployment: each is incremented next to the call it describes. */

@@ -38,6 +38,17 @@ struct cttp_reply {
   struct cttp_str body;
 };
 
+/* h1 drives exactly one exchange per connection, so the stream is a member
+   rather than something allocated: the handler sees the same object on every
+   request, which is what "one stream per connection" means. */
+struct cttp_stream {
+  struct cttp_conn* conn;
+  void* user;
+  unsigned id;
+  bool responded;
+  bool finished;
+};
+
 struct cttp_conn {
   struct cttp_server* srv;
   struct cttp_socket sock;
@@ -65,10 +76,9 @@ struct cttp_conn {
   size_t body_used;
   size_t body_total;
   bool have_request;
-  bool responded;
   bool keep_alive;
   bool want_write;
-  void* user;
+  struct cttp_stream stream;
   int timeout_ms;
   int64_t deadline_ms;
 };
@@ -100,12 +110,17 @@ static bool write_head(
   unsigned status,
   struct cttp_str content_type,
   uint64_t content_length,
-  bool keep_alive
+  bool keep_alive,
+  struct cttp_header const* extra,
+  size_t extra_count
 ) {
   if (!cttp_write_status_line(w, status)) return false;
   if (!cttp_write_date(w, cttp_net_unix_seconds())) return false;
   if (!cttp_write_connection(w, keep_alive)) return false;
   if (content_type.len > 0 && !cttp_write_field_lit(w, "Content-Type", content_type)) return false;
+  for (size_t i = 0; i < extra_count; i++) {
+    if (!cttp_write_field(w, extra[i].name, extra[i].value)) return false;
+  }
   if (cttp_status_has_body(status) && !cttp_write_content_length(w, content_length)) return false;
   return cttp_write_end_of_head(w);
 }
@@ -121,7 +136,7 @@ static bool conn_queue(struct cttp_conn* c, struct cttp_str body) {
   c->reply_count++;
   c->out_len += len;
   c->reply_bytes += len + body.len;
-  c->responded = true;
+  c->stream.responded = true;
   c->srv->counters.replies++;
   /* A slow reader gets the same window as a slow writer. */
   c->deadline_ms = cttp_net_monotonic_ms() + c->timeout_ms;
@@ -136,7 +151,9 @@ static bool conn_error(struct cttp_conn* c, unsigned status) {
 
   cttp_writer_init(&c->writer, c->out + c->out_len, c->out_cap - c->out_len);
   c->keep_alive = false;
-  if (!write_head(&c->writer, status, CTTP_SLIT("text/plain"), reason.len + 1, false)) return false;
+  if (!write_head(&c->writer, status, CTTP_SLIT("text/plain"), reason.len + 1, false, nullptr, 0)) {
+    return false;
+  }
   if (!cttp_write_str(&c->writer, reason) || !cttp_write_lit(&c->writer, "\n")) return false;
   return conn_queue(c, CTTP_STR_EMPTY);
 }
@@ -146,38 +163,96 @@ static bool conn_body_complete(struct cttp_conn const* c) {
   return c->req.body.kind == CTTP_BODY_LENGTH && c->req.body.length == 0;
 }
 
-bool cttp_conn_respond(
+static bool conn_respond(
   struct cttp_conn* c,
   unsigned status,
   struct cttp_str content_type,
-  struct cttp_str payload
+  struct cttp_str payload,
+  struct cttp_header const* extra,
+  size_t extra_count
 ) {
-  if (!c || c->state == CTTP_CONN_IDLE || !c->have_request || c->responded) return false;
+  if (!c || c->state == CTTP_CONN_IDLE || !c->have_request || c->stream.responded) return false;
+  if (extra_count > 0 && !extra) return false;
 
   bool keep = c->req.keep_alive && conn_body_complete(c);
   struct cttp_str body =
-    cttp_status_has_body(status) && !cttp_conn_is_head(c) ? payload : CTTP_STR_EMPTY;
+    cttp_status_has_body(status) && !cttp_stream_is_head(&c->stream) ? payload : CTTP_STR_EMPTY;
   cttp_writer_init(&c->writer, c->out + c->out_len, c->out_cap - c->out_len);
-  if (!write_head(&c->writer, status, content_type, payload.len, keep)) return false;
+  if (!write_head(&c->writer, status, content_type, payload.len, keep, extra, extra_count)) {
+    return false;
+  }
 
   c->keep_alive = keep;
   return conn_queue(c, body);
 }
 
+bool cttp_stream_respond(
+  struct cttp_stream* s,
+  unsigned status,
+  struct cttp_str content_type,
+  struct cttp_str payload
+) {
+  return conn_respond(s ? s->conn : nullptr, status, content_type, payload, nullptr, 0);
+}
+
+bool cttp_stream_respond_fields(
+  struct cttp_stream* s,
+  unsigned status,
+  struct cttp_str content_type,
+  struct cttp_str payload,
+  struct cttp_header const* extra,
+  size_t extra_count
+) {
+  return conn_respond(s ? s->conn : nullptr, status, content_type, payload, extra, extra_count);
+}
+
 /* Re-anchored on every call: a batch may have been flushed since the head was
    parsed, and the handler must always write into the space that is still free. */
-struct cttp_writer* cttp_conn_writer(struct cttp_conn* c) {
+struct cttp_writer* cttp_stream_writer(struct cttp_stream* s) {
+  struct cttp_conn* c = s ? s->conn : nullptr;
+  if (!c || c->state == CTTP_CONN_IDLE) return nullptr;
   cttp_writer_init(&c->writer, c->out + c->out_len, c->out_cap - c->out_len);
   return &c->writer;
 }
 
-bool cttp_conn_send(struct cttp_conn* c, bool keep_alive) {
-  if (!c || c->state == CTTP_CONN_IDLE || !c->have_request || c->responded) return false;
+bool cttp_stream_send(struct cttp_stream* s, bool keep_alive) {
+  struct cttp_conn* c = s ? s->conn : nullptr;
+  if (!c || c->state == CTTP_CONN_IDLE || !c->have_request || c->stream.responded) return false;
   if (cttp_writer_failed(&c->writer)) return false;
   if (keep_alive && !conn_body_complete(c)) return false;
 
   c->keep_alive = keep_alive;
   return conn_queue(c, CTTP_STR_EMPTY);
+}
+
+struct cttp_request const* cttp_stream_request(struct cttp_stream const* s) {
+  return s ? &s->conn->req : nullptr;
+}
+
+unsigned cttp_stream_id(struct cttp_stream const* s) {
+  return s ? s->id : 0;
+}
+
+enum cttp_proto cttp_stream_protocol(struct cttp_stream const* s) {
+  (void)s;
+  return CTTP_PROTO_H1;
+}
+
+bool cttp_stream_is_head(struct cttp_stream const* s) {
+  return s && s->conn->req.method == CTTP_M_HEAD;
+}
+
+void cttp_stream_set_user(struct cttp_stream* s, void* user) {
+  if (s) s->user = user;
+}
+
+void* cttp_stream_user(struct cttp_stream const* s) {
+  return s ? s->user : nullptr;
+}
+
+enum cttp_proto cttp_conn_protocol(struct cttp_conn const* c) {
+  (void)c;
+  return CTTP_PROTO_H1;
 }
 
 /* ------------------------------------------------------------------ sending */
@@ -241,10 +316,18 @@ static bool conn_after_flush(struct cttp_server* srv, struct cttp_conn* c) {
   c->want_write = false;
   if (!c->keep_alive) return false;
 
+  /* An interim 100-continue is a queued reply too, but it does not end the
+     exchange; only a final response does. */
+  bool answered = c->stream.responded && !c->stream.finished;
   c->reply_count = 0;
   c->reply_bytes = 0;
   c->sent_total = 0;
   c->out_len = 0;
+  /* Before the buffer may move: the request views are still live until here. */
+  if (answered) {
+    c->stream.finished = true;
+    if (srv->handler.on_finish) srv->handler.on_finish(srv->handler.user, &c->stream);
+  }
   /* Only between messages is it safe to slide the buffer: a message in flight
      still has views pointing into it. */
   if (c->state == CTTP_CONN_HEAD) conn_compact(c);
@@ -298,18 +381,19 @@ static enum conn_step conn_parse_head(struct cttp_server* srv, struct cttp_conn*
   c->body_used = 0;
   c->body_total = 0;
   c->have_request = true;
-  c->responded = false;
+  c->stream.responded = false;
+  c->stream.finished = false;
   c->keep_alive = c->req.keep_alive;
   cttp_writer_init(&c->writer, c->out + c->out_len, c->out_cap - c->out_len);
   cttp_body_decoder_init(&c->dec, &c->req.body);
   c->state = CTTP_CONN_BODY;
   c->deadline_ms = cttp_net_monotonic_ms() + srv->cfg.read_timeout_ms;
 
-  if (srv->handler.on_request) srv->handler.on_request(srv->handler.user, c);
+  if (srv->handler.on_request) srv->handler.on_request(srv->handler.user, &c->stream);
 
   /* The client is waiting for permission before it sends the body. Queue the
      interim head like any other reply so it keeps its place in the batch. */
-  if (!c->responded && c->req.expect_continue && !conn_body_complete(c)) {
+  if (!c->stream.responded && c->req.expect_continue && !conn_body_complete(c)) {
     size_t len = sizeof CONTINUE_HEAD - 1;
     if (c->reply_count < CTTP_REPLY_BATCH && c->out_cap - c->out_len >= len) {
       memcpy(c->out + c->out_len, CONTINUE_HEAD, len);
@@ -339,8 +423,8 @@ static enum conn_step conn_read_body(struct cttp_server* srv, struct cttp_conn* 
       if (c->body_total > srv->cfg.max_body) {
         return conn_error(c, 413) ? CONN_CONTINUE : CONN_CLOSE;
       }
-      if (!c->responded && slice.len > 0 && srv->handler.on_body) {
-        srv->handler.on_body(srv->handler.user, c, slice);
+      if (!c->stream.responded && slice.len > 0 && srv->handler.on_body) {
+        srv->handler.on_body(srv->handler.user, &c->stream, slice);
       }
       continue;
     }
@@ -353,8 +437,10 @@ static enum conn_step conn_read_body(struct cttp_server* srv, struct cttp_conn* 
       return conn_error(c, status) ? CONN_CONTINUE : CONN_CLOSE;
     }
 
-    if (!c->responded && srv->handler.on_end) srv->handler.on_end(srv->handler.user, c);
-    if (!c->responded) return conn_error(c, 500) ? CONN_CONTINUE : CONN_CLOSE;
+    if (!c->stream.responded && srv->handler.on_end) {
+      srv->handler.on_end(srv->handler.user, &c->stream);
+    }
+    if (!c->stream.responded) return conn_error(c, 500) ? CONN_CONTINUE : CONN_CLOSE;
 
     /* The message is answered; the next one starts right behind it. */
     c->start += c->head_len + c->body_used;
@@ -434,6 +520,11 @@ static void conn_close(struct cttp_server* srv, struct cttp_conn* c) {
     }
   }
 
+  /* An exchange cut off mid-flight still ends here, so a handler that frees in
+     on_finish never leaks. */
+  if (c->have_request && !c->stream.finished && srv->handler.on_finish) {
+    srv->handler.on_finish(srv->handler.user, &c->stream);
+  }
   if (srv->handler.on_close) srv->handler.on_close(srv->handler.user, c);
   cttp_net_close(c->sock);
   free(c->buf);
@@ -463,6 +554,7 @@ static struct cttp_conn* conn_alloc(struct cttp_server* srv, struct cttp_socket 
       .out = out,
       .out_cap = srv->cfg.out_cap,
       .keep_alive = true,
+      .stream = {.conn = c, .id = 0},
       .timeout_ms = srv->cfg.read_timeout_ms,
       .deadline_ms = cttp_net_monotonic_ms() + srv->cfg.idle_timeout_ms,
     };
@@ -558,22 +650,6 @@ size_t cttp_server_conn_count(struct cttp_server const* srv) {
 
 struct cttp_server_counters cttp_server_counters(struct cttp_server const* srv) {
   return srv ? srv->counters : (struct cttp_server_counters){};
-}
-
-struct cttp_request const* cttp_conn_request(struct cttp_conn const* c) {
-  return &c->req;
-}
-
-void cttp_conn_set_user(struct cttp_conn* c, void* user) {
-  c->user = user;
-}
-
-void* cttp_conn_user(struct cttp_conn const* c) {
-  return c->user;
-}
-
-bool cttp_conn_is_head(struct cttp_conn const* c) {
-  return c->have_request && c->req.method == CTTP_M_HEAD;
 }
 
 /* -------------------------------------------------------------------- poll */

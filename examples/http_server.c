@@ -33,9 +33,9 @@ static void fill_big(void) {
 }
 
 /* A response built in the connection buffer, for text formatted at runtime. */
-static void send_text(struct cttp_conn* c, unsigned status, char const* text, size_t len) {
-  struct cttp_writer* w = cttp_conn_writer(c);
-  bool keep = cttp_conn_request(c)->keep_alive;
+static void send_text(struct cttp_stream* s, unsigned status, char const* text, size_t len) {
+  struct cttp_writer* w = cttp_stream_writer(s);
+  bool keep = cttp_stream_request(s)->keep_alive;
   if (
     !cttp_write_status_line(w, status)
     || !cttp_write_date(w, cttp_net_unix_seconds())
@@ -47,30 +47,32 @@ static void send_text(struct cttp_conn* c, unsigned status, char const* text, si
   ) {
     return;
   }
-  (void)cttp_conn_send(c, keep);
+  (void)cttp_stream_send(s, keep);
 }
 
 static void on_open(void* user, struct cttp_conn* c) {
   (void)user;
-  struct upload_state* st = calloc(1, sizeof *st);
-  cttp_conn_set_user(c, st);
+  (void)c;
 }
 
-static void on_close(void* user, struct cttp_conn* c) {
+/* Per-exchange state belongs to the stream, so /upload allocates it here and
+   on_finish releases it: an exchange can be one of many on an h2 connection. */
+static void on_request(void* user, struct cttp_stream* s) {
   (void)user;
-  free(cttp_conn_user(c));
-}
-
-static void on_request(void* user, struct cttp_conn* c) {
-  (void)user;
-  struct cttp_request const* req = cttp_conn_request(c);
-  struct upload_state* st = cttp_conn_user(c);
-  if (st) st->bytes = 0;
+  struct cttp_request const* req = cttp_stream_request(s);
+  if (req->method == CTTP_M_POST && cttp_str_eq_cstr(req->path, "/upload")) {
+    struct upload_state* st = cttp_stream_user(s);
+    if (!st) {
+      st = calloc(1, sizeof *st);
+      cttp_stream_set_user(s, st);
+    }
+    if (st) st->bytes = 0;
+  }
 
   if (req->method == CTTP_M_GET || req->method == CTTP_M_HEAD) {
     if (cttp_str_eq_cstr(req->path, "/")) {
-      (void)cttp_conn_respond(
-        c,
+      (void)cttp_stream_respond(
+        s,
         200,
         CTTP_SLIT("text/html; charset=utf-8"),
         (struct cttp_str){.data = INDEX, .len = sizeof INDEX - 1}
@@ -78,8 +80,8 @@ static void on_request(void* user, struct cttp_conn* c) {
       return;
     }
     if (cttp_str_eq_cstr(req->path, "/big")) {
-      (void)cttp_conn_respond(
-        c,
+      (void)cttp_stream_respond(
+        s,
         200,
         CTTP_SLIT("text/plain"),
         (struct cttp_str){.data = g_big, .len = sizeof g_big}
@@ -90,25 +92,36 @@ static void on_request(void* user, struct cttp_conn* c) {
   if (req->method == CTTP_M_POST && cttp_str_eq_cstr(req->path, "/upload")) {
     return; /* answered in on_end, once the body has arrived */
   }
-  (void)cttp_conn_respond(c, 404, CTTP_SLIT("text/plain"), CTTP_SLIT("not found\n"));
+  (void)cttp_stream_respond(s, 404, CTTP_SLIT("text/plain"), CTTP_SLIT("not found\n"));
 }
 
-static void on_body(void* user, struct cttp_conn* c, struct cttp_str chunk) {
+static void on_body(void* user, struct cttp_stream* s, struct cttp_str chunk) {
   (void)user;
-  struct upload_state* st = cttp_conn_user(c);
+  struct upload_state* st = cttp_stream_user(s);
   if (st) st->bytes += chunk.len;
 }
 
-static void on_end(void* user, struct cttp_conn* c) {
+static void on_finish(void* user, struct cttp_stream* s) {
   (void)user;
-  struct upload_state* st = cttp_conn_user(c);
+  free(cttp_stream_user(s));
+  cttp_stream_set_user(s, nullptr);
+}
+
+static void on_close(void* user, struct cttp_conn* c) {
+  (void)user;
+  (void)c;
+}
+
+static void on_end(void* user, struct cttp_stream* s) {
+  (void)user;
+  struct upload_state* st = cttp_stream_user(s);
   char msg[64];
   int n = snprintf(msg, sizeof msg, "received %zu bytes\n", st ? st->bytes : 0);
   if (n < 0 || (size_t)n >= sizeof msg) {
-    (void)cttp_conn_respond(c, 500, CTTP_STR_EMPTY, CTTP_STR_EMPTY);
+    (void)cttp_stream_respond(s, 500, CTTP_STR_EMPTY, CTTP_STR_EMPTY);
     return;
   }
-  send_text(c, 200, msg, (size_t)n);
+  send_text(s, 200, msg, (size_t)n);
 }
 
 int main(int argc, char** argv) {
@@ -124,6 +137,7 @@ int main(int argc, char** argv) {
     .on_request = on_request,
     .on_body = on_body,
     .on_end = on_end,
+    .on_finish = on_finish,
     .on_close = on_close,
   };
   struct cttp_server_config cfg = {.host = "127.0.0.1", .port = port};
