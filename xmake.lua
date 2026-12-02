@@ -45,6 +45,12 @@ cttp_library("cttp", "src/core")
 target("cttp")
   add_headerfiles("include/(cttp/*.h)")
 
+-- HTTP/2: frames, HPACK and the connection state machine. No socket, no OS call,
+-- so the whole layer is testable by feeding bytes.
+cttp_library("cttp_h2", "src/h2", "cttp")
+target("cttp_h2")
+  add_headerfiles("include/(cttp/cttp_h2.h)")
+
 -- Platform: everything cttp calls outside the C library, one file per OS. The
 -- only target whose file list depends on the platform.
 target("cttp_net")
