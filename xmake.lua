@@ -30,20 +30,13 @@ end
 
 -- Binaries outside a bare `xmake`: `xmake run <name>` still builds them, and
 -- `xmake --all` builds the whole tree.
-function cttp_binary(name, file, deps, on_demand)
+function cttp_binary(name, files, deps, on_demand)
   target(name)
     set_kind("binary")
-    add_files(file)
+    add_files(files)
     add_deps(deps)
     add_rules("cttp.warnings")
     if on_demand then set_default(false) end
-end
-
--- A test binary, registered so `xmake test` runs it and aggregates exit codes.
-function cttp_test(name, file, deps)
-  cttp_binary(name, file, deps)
-  target(name)
-    add_tests("default")
 end
 
 -- Core: parses and writes bytes, calls nothing outside the C library.

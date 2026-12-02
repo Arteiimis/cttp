@@ -1,28 +1,7 @@
-#include "cttp/cttp.h"
+#include "harness.h"
 
 #include <stdio.h>
 #include <string.h>
-
-static int g_checks;
-static int g_failures;
-static char const* g_case = "";
-
-#define CHECK(cond)                                                          \
-  do {                                                                       \
-    g_checks++;                                                              \
-    if (!(cond)) {                                                           \
-      fprintf(stderr, "%s: %s:%d: %s\n", g_case, __FILE__, __LINE__, #cond); \
-      g_failures++;                                                          \
-    }                                                                        \
-  } while (0)
-
-#define CHECK_STR(actual, expected) CHECK(str_is((actual), (expected)))
-#define CHECK_RESULT(actual, expected) CHECK((int)(actual) == (int)(expected))
-
-static bool str_is(struct cttp_str s, char const* lit) {
-  size_t n = strlen(lit);
-  return s.len == n && (n == 0 || memcmp(s.data, lit, n) == 0);
-}
 
 static bool view_inside(struct cttp_str s, char const* base, size_t len) {
   if (s.len == 0) return true;
@@ -32,7 +11,7 @@ static bool view_inside(struct cttp_str s, char const* base, size_t len) {
 }
 
 static void test_views_alias_source(void) {
-  g_case = "views_alias_source";
+  harness_case("views_alias_source");
   char raw[] = "POST /p?q=1 HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\nX-A: b\r\n\r\nhello";
   size_t len = strlen(raw);
 
@@ -74,7 +53,7 @@ static void test_views_alias_source(void) {
 }
 
 static void test_head_scan(void) {
-  g_case = "head_scan";
+  harness_case("head_scan");
   size_t n = 0;
 
   CHECK_RESULT(cttp_head_scan("", 0, &n), CTTP_NEED_MORE);
@@ -90,7 +69,7 @@ static void test_head_scan(void) {
 }
 
 static void test_simple_request(void) {
-  g_case = "simple_request";
+  harness_case("simple_request");
   char const* raw = "GET /hello?x=1 HTTP/1.1\r\nHost: example.com\r\nUser-Agent: cttp\r\n\r\n";
   struct cttp_header fields[8];
   struct cttp_request req;
@@ -119,7 +98,7 @@ static void test_simple_request(void) {
 }
 
 static void test_request_variants(void) {
-  g_case = "request_variants";
+  harness_case("request_variants");
   struct cttp_header fields[8];
   struct cttp_request req;
   char const* raw;
@@ -160,7 +139,7 @@ static void test_request_variants(void) {
 }
 
 static void test_duplicate_headers(void) {
-  g_case = "duplicate_headers";
+  harness_case("duplicate_headers");
   char const* raw = "GET / HTTP/1.1\r\nHost: h\r\nAccept: a\r\nAccept: b\r\n\r\n";
   struct cttp_header fields[8];
   struct cttp_request req;
@@ -212,7 +191,7 @@ static size_t decode_all(
 }
 
 static void test_body_length(void) {
-  g_case = "body_length";
+  harness_case("body_length");
   char const* raw = "POST /e HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\n\r\nhello";
   struct cttp_header fields[8];
   struct cttp_request req;
@@ -233,7 +212,7 @@ static void test_body_length(void) {
 }
 
 static void test_chunked(void) {
-  g_case = "chunked";
+  harness_case("chunked");
   char const* raw = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
                     "4;ext=1\r\nWiki\r\n5\r\npedia\r\n0\r\n\r\n";
   struct cttp_header fields[8];
@@ -268,7 +247,7 @@ static void test_chunked(void) {
 }
 
 static void test_chunked_trailer(void) {
-  g_case = "chunked_trailer";
+  harness_case("chunked_trailer");
   char const* raw = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
                     "2\r\nhi\r\n0\r\nX-Sum: 1\r\n\r\n";
   struct cttp_header fields[8];
@@ -286,7 +265,7 @@ static void test_chunked_trailer(void) {
 }
 
 static void test_chunked_pipelined(void) {
-  g_case = "chunked_pipelined";
+  harness_case("chunked_pipelined");
   char const* raw = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
                     "1\r\na\r\n0\r\n\r\nNEXT";
   struct cttp_header fields[8];
@@ -305,7 +284,7 @@ static void test_chunked_pipelined(void) {
 }
 
 static void test_response_rules(void) {
-  g_case = "response_rules";
+  harness_case("response_rules");
   struct cttp_header fields[8];
   struct cttp_response res;
   char const* raw;
@@ -340,7 +319,7 @@ static void test_response_rules(void) {
 }
 
 static void test_errors(void) {
-  g_case = "errors";
+  harness_case("errors");
   struct cttp_header fields[8];
   struct cttp_request req;
   char const* raw;
@@ -404,7 +383,7 @@ static enum cttp_result chunk_drain(struct cttp_body_decoder* dec, char const* d
 }
 
 static void test_chunk_errors(void) {
-  g_case = "chunk_errors";
+  harness_case("chunk_errors");
   struct cttp_body_info info = {.kind = CTTP_BODY_CHUNKED, .length = 0};
   struct cttp_body_decoder dec;
 
@@ -425,7 +404,7 @@ static void test_chunk_errors(void) {
 }
 
 static void test_writer(void) {
-  g_case = "writer";
+  harness_case("writer");
   char buf[256];
   struct cttp_writer w;
   cttp_writer_init(&w, buf, sizeof buf);
@@ -496,7 +475,7 @@ static void test_writer(void) {
 }
 
 static void test_date(void) {
-  g_case = "date";
+  harness_case("date");
   char buf[CTTP_HTTP_DATE_LEN];
 
   CHECK(cttp_format_http_date(0, buf) == 29);
@@ -520,7 +499,7 @@ static void test_date(void) {
 }
 
 static void test_truncation(void) {
-  g_case = "truncation";
+  harness_case("truncation");
   char const* raw = "POST /p?q=1 HTTP/1.1\r\nHost: h\r\nContent-Length: 3\r\nX-A: b\r\n\r\nabc";
   size_t len = strlen(raw);
   size_t head_len = 0;
@@ -548,7 +527,7 @@ static uint32_t rnd(void) {
 }
 
 static void test_fuzz(void) {
-  g_case = "fuzz";
+  harness_case("fuzz");
   char const* seed = "POST /p?q=1 HTTP/1.1\r\nHost: h\r\nContent-Length: 3\r\nTransfer-Encoding: "
                      "identity\r\n\r\nabc";
   char buf[256];
@@ -603,7 +582,7 @@ static void test_fuzz(void) {
 }
 
 static void test_protocol_fixes(void) {
-  g_case = "protocol_fixes";
+  harness_case("protocol_fixes");
   struct cttp_header fields[8];
   struct cttp_response res;
   char const* raw;
@@ -629,7 +608,7 @@ static void test_protocol_fixes(void) {
 }
 
 static void test_body_decoder_init(void) {
-  g_case = "body_decoder_init";
+  harness_case("body_decoder_init");
   struct cttp_body_info info = {.kind = CTTP_BODY_CHUNKED, .length = 3};
   struct cttp_body_decoder dec;
   struct cttp_str slice;
@@ -647,7 +626,7 @@ static void test_body_decoder_init(void) {
 }
 
 static void test_list_items(void) {
-  g_case = "list_items";
+  harness_case("list_items");
   struct cttp_str item;
   size_t cursor = 0;
 
@@ -680,7 +659,7 @@ static void test_list_items(void) {
 }
 
 static void test_byte_rules(void) {
-  g_case = "byte_rules";
+  harness_case("byte_rules");
   CHECK(cttp_str_is_field_content(CTTP_SLIT("plain text")));
   CHECK(cttp_str_is_field_content(CTTP_SLIT("tab\there")));
   CHECK(!cttp_str_is_field_content(CTTP_SLIT("cr\rhere")));
@@ -693,7 +672,7 @@ static void test_byte_rules(void) {
 }
 
 static void test_writer_validation(void) {
-  g_case = "writer_validation";
+  harness_case("writer_validation");
   char buf[128];
   struct cttp_writer w;
   cttp_writer_init(&w, buf, sizeof buf);
@@ -718,7 +697,7 @@ static void test_writer_validation(void) {
 }
 
 static void test_custom_method_roundtrip(void) {
-  g_case = "custom_method_roundtrip";
+  harness_case("custom_method_roundtrip");
   char const* raw = "PURGE /cache HTTP/1.1\r\nHost: h\r\n\r\n";
   struct cttp_header fields[8];
   struct cttp_request req;
@@ -740,7 +719,7 @@ static void test_custom_method_roundtrip(void) {
 }
 
 static void test_head_only(void) {
-  g_case = "head_only";
+  harness_case("head_only");
   char buf[256];
   struct cttp_writer w;
   cttp_writer_init(&w, buf, sizeof buf);
@@ -756,7 +735,7 @@ static void test_head_only(void) {
 }
 
 static void test_method_queries(void) {
-  g_case = "method_queries";
+  harness_case("method_queries");
   CHECK(cttp_method_is_idempotent(CTTP_M_GET));
   CHECK(cttp_method_is_idempotent(CTTP_M_DELETE));
   CHECK(!cttp_method_is_idempotent(CTTP_M_POST));
@@ -794,7 +773,5 @@ int main(void) {
   test_head_only();
   test_method_queries();
 
-  if (g_failures == 0) printf("ok: %d checks\n", g_checks);
-  else printf("FAILED: %d of %d checks\n", g_failures, g_checks);
-  return g_failures == 0 ? 0 : 1;
+  return harness_report();
 }

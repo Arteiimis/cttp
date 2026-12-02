@@ -1,21 +1,10 @@
+#include "harness.h"
+
 #include <stdio.h>
 #include <string.h>
 
 #include "cttp/cttp_net.h"
 #include "cttp/cttp_server.h"
-
-static int g_checks;
-static int g_failures;
-static char const* g_case = "";
-
-#define CHECK(cond)                                                      \
-  do {                                                                   \
-    g_checks++;                                                          \
-    if (!(cond)) {                                                       \
-      g_failures++;                                                      \
-      printf("FAIL %s:%d [%s] %s\n", __FILE__, __LINE__, g_case, #cond); \
-    }                                                                    \
-  } while (0)
 
 static char g_big[4096];
 
@@ -252,7 +241,7 @@ static bool client_next(struct cttp_server* srv, struct client* cl, struct reply
 /* ------------------------------------------------------------------- tests */
 
 static void test_get(void) {
-  g_case = "get";
+  harness_case("get");
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -274,7 +263,7 @@ static void test_get(void) {
 }
 
 static void test_keep_alive(void) {
-  g_case = "keep_alive";
+  harness_case("keep_alive");
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -294,7 +283,7 @@ static void test_keep_alive(void) {
 }
 
 static void test_pipelined(void) {
-  g_case = "pipelined";
+  harness_case("pipelined");
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -316,7 +305,7 @@ static void test_pipelined(void) {
 }
 
 static void test_post_body(void) {
-  g_case = "post_body";
+  harness_case("post_body");
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -335,7 +324,7 @@ static void test_post_body(void) {
 }
 
 static void test_chunked_body(void) {
-  g_case = "chunked_body";
+  harness_case("chunked_body");
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -358,7 +347,7 @@ static void test_chunked_body(void) {
 }
 
 static void test_continue(void) {
-  g_case = "continue";
+  harness_case("continue");
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -383,7 +372,7 @@ static void test_continue(void) {
 }
 
 static void test_head_request(void) {
-  g_case = "head_request";
+  harness_case("head_request");
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -408,7 +397,7 @@ static void test_head_request(void) {
 }
 
 static void test_manual_writer(void) {
-  g_case = "manual_writer";
+  harness_case("manual_writer");
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -426,7 +415,7 @@ static void test_manual_writer(void) {
 }
 
 static void test_not_found(void) {
-  g_case = "not_found";
+  harness_case("not_found");
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -445,7 +434,7 @@ static void test_not_found(void) {
 /* The body span must sit inside the receive buffer, right after the head:
    any copy would land somewhere else and break this offset. */
 static void test_body_aliases_buffer(void) {
-  g_case = "body_aliases";
+  harness_case("body_aliases");
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -467,7 +456,7 @@ static void test_body_aliases_buffer(void) {
 }
 
 static void test_no_response_is_500(void) {
-  g_case = "no_response";
+  harness_case("no_response");
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -484,7 +473,7 @@ static void test_no_response_is_500(void) {
 }
 
 static void test_missing_host(void) {
-  g_case = "missing_host";
+  harness_case("missing_host");
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -502,7 +491,7 @@ static void test_missing_host(void) {
 }
 
 static void test_http10(void) {
-  g_case = "http10";
+  harness_case("http10");
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -521,7 +510,7 @@ static void test_http10(void) {
 }
 
 static void test_bad_version(void) {
-  g_case = "bad_version";
+  harness_case("bad_version");
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -538,7 +527,7 @@ static void test_bad_version(void) {
 }
 
 static void test_oversized_head(void) {
-  g_case = "oversized_head";
+  harness_case("oversized_head");
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -566,7 +555,7 @@ static void test_oversized_head(void) {
 }
 
 static void test_body_limit(void) {
-  g_case = "body_limit";
+  harness_case("body_limit");
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -595,7 +584,7 @@ static void test_body_limit(void) {
 }
 
 static void test_unsupported_coding(void) {
-  g_case = "unsupported_coding";
+  harness_case("unsupported_coding");
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -619,7 +608,7 @@ static void test_unsupported_coding(void) {
    bytes or drop the tail. 256 KiB does not fit any socket buffer, so the send
    goes partial and has to resume exactly where it stopped. */
 static void test_slow_reader(void) {
-  g_case = "slow_reader";
+  harness_case("slow_reader");
   struct cttp_server_config cfg = test_cfg();
   cfg.read_timeout_ms = 5000;
   cfg.idle_timeout_ms = 5000;
@@ -710,7 +699,7 @@ static void test_slow_reader(void) {
 }
 
 static void test_idle_timeout(void) {
-  g_case = "idle_timeout";
+  harness_case("idle_timeout");
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -727,7 +716,7 @@ static void test_idle_timeout(void) {
 }
 
 static void test_busy(void) {
-  g_case = "busy";
+  harness_case("busy");
   struct cttp_server_config cfg = test_cfg();
   cfg.max_conns = 1;
   struct cttp_server* srv = start_server(cfg);
@@ -773,10 +762,5 @@ int main(void) {
   test_busy();
   test_slow_reader();
 
-  if (g_failures == 0) {
-    printf("ok: %d checks\n", g_checks);
-    return 0;
-  }
-  printf("FAILED: %d of %d checks\n", g_failures, g_checks);
-  return 1;
+  return harness_report();
 }
