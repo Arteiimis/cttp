@@ -4,40 +4,39 @@
 
 #include "cttp_chars.h"
 
-unsigned char cttp_ascii_lower(unsigned char c) {
+unsigned char cttp_lower(unsigned char c) {
   return (c >= 'A' && c <= 'Z') ? (unsigned char)(c + ('a' - 'A')) : c;
 }
 
-bool cttp_str_eq(struct cttp_str a, struct cttp_str b) {
-  return a.len == b.len && (a.len == 0 || memcmp(a.data, b.data, a.len) == 0);
+cttp_str cttp_s(char const* cstr) {
+  if (!cstr) return CTTP_NIL;
+  size_t n = 0;
+  while (cstr[n] != '\0') n++;
+  return (cttp_str){.data = cstr, .len = n};
 }
 
-bool cttp_str_eq_ci(struct cttp_str a, struct cttp_str b) {
+bool cttp_eq(cttp_str a, cttp_str b) {
+  if (a.len != b.len) return false;
+  return a.len == 0 || memcmp(a.data, b.data, a.len) == 0;
+}
+
+bool cttp_eq_ci(cttp_str a, cttp_str b) {
   if (a.len != b.len) return false;
   for (size_t i = 0; i < a.len; i++) {
-    if (cttp_ascii_lower((unsigned char)a.data[i]) != cttp_ascii_lower((unsigned char)b.data[i]))
-      return false;
+    if (cttp_lower((unsigned char)a.data[i]) != cttp_lower((unsigned char)b.data[i])) return false;
   }
   return true;
 }
 
-bool cttp_str_eq_cstr(struct cttp_str a, char const* b) {
-  size_t i = 0;
-  for (; i < a.len; i++) {
-    if (b[i] == '\0' || a.data[i] != b[i]) return false;
-  }
-  return b[i] == '\0';
-}
-
-struct cttp_str cttp_str_trim(struct cttp_str s) {
+cttp_str cttp_trim(cttp_str s) {
   size_t begin = 0;
   size_t end = s.len;
   while (begin < end && (s.data[begin] == ' ' || s.data[begin] == '\t')) begin++;
   while (end > begin && (s.data[end - 1] == ' ' || s.data[end - 1] == '\t')) end--;
-  return (struct cttp_str){.data = s.data + begin, .len = end - begin};
+  return (cttp_str){.data = s.data + begin, .len = end - begin};
 }
 
-bool cttp_str_is_token(struct cttp_str s) {
+bool cttp_is_token(cttp_str s) {
   if (s.len == 0) return false;
   for (size_t i = 0; i < s.len; i++) {
     if (!is_tchar((unsigned char)s.data[i])) return false;
@@ -45,22 +44,22 @@ bool cttp_str_is_token(struct cttp_str s) {
   return true;
 }
 
-bool cttp_str_is_field_content(struct cttp_str s) {
+bool cttp_is_field(cttp_str s) {
   for (size_t i = 0; i < s.len; i++) {
     if (!is_field_content_char((unsigned char)s.data[i])) return false;
   }
   return true;
 }
 
-bool cttp_str_is_target(struct cttp_str s) {
+bool cttp_is_target(cttp_str s) {
   for (size_t i = 0; i < s.len; i++) {
     if (!is_target_char((unsigned char)s.data[i])) return false;
   }
   return true;
 }
 
-enum cttp_result cttp_str_to_u64(struct cttp_str s, uint64_t* out) {
-  if (s.len == 0) return CTTP_EINVAL;
+cttp_result cttp_u64(cttp_str s, uint64_t* out) {
+  if (s.len == 0 || !out) return CTTP_EINVAL;
   uint64_t value = 0;
   for (size_t i = 0; i < s.len; i++) {
     unsigned char c = (unsigned char)s.data[i];
@@ -73,69 +72,70 @@ enum cttp_result cttp_str_to_u64(struct cttp_str s, uint64_t* out) {
   return CTTP_OK;
 }
 
-bool cttp_next_list_item(struct cttp_str list, size_t* cursor, struct cttp_str* item) {
+bool cttp_list_next(cttp_str list, size_t* cursor, cttp_str* item) {
   if (!cursor || !item || *cursor > list.len) return false;
   size_t begin = *cursor;
   size_t end = begin;
   while (end < list.len && list.data[end] != ',') end++;
-  *item = cttp_str_trim((struct cttp_str){.data = list.data + begin, .len = end - begin});
+  *item = cttp_trim((cttp_str){.data = list.data + begin, .len = end - begin});
   *cursor = end + 1;
   return true;
 }
 
-bool cttp_token_list_has(struct cttp_str list, struct cttp_str token) {
+bool cttp_list_has(cttp_str list, cttp_str token) {
   size_t cursor = 0;
-  struct cttp_str item;
-  while (cttp_next_list_item(list, &cursor, &item)) {
-    if (cttp_str_eq_ci(item, token)) return true;
+  cttp_str item;
+  while (cttp_list_next(list, &cursor, &item)) {
+    if (cttp_eq_ci(item, token)) return true;
   }
   return false;
 }
 
-struct cttp_str cttp_result_name(enum cttp_result r) {
+cttp_str cttp_result_name(cttp_result r) {
   switch (r) {
-    case CTTP_OK          : return CTTP_SLIT("CTTP_OK");
-    case CTTP_NEED_MORE   : return CTTP_SLIT("CTTP_NEED_MORE");
-    case CTTP_EDONE       : return CTTP_SLIT("CTTP_EDONE");
-    case CTTP_EPROTO      : return CTTP_SLIT("CTTP_EPROTO");
-    case CTTP_EUNSUPPORTED: return CTTP_SLIT("CTTP_EUNSUPPORTED");
-    case CTTP_ELIMIT      : return CTTP_SLIT("CTTP_ELIMIT");
-    case CTTP_EOVERFLOW   : return CTTP_SLIT("CTTP_EOVERFLOW");
-    case CTTP_ENOSPC      : return CTTP_SLIT("CTTP_ENOSPC");
-    case CTTP_EINVAL      : return CTTP_SLIT("CTTP_EINVAL");
+    case CTTP_OK          : return CTTP_LIT("CTTP_OK");
+    case CTTP_NEED_MORE   : return CTTP_LIT("CTTP_NEED_MORE");
+    case CTTP_EDONE       : return CTTP_LIT("CTTP_EDONE");
+    case CTTP_EPROTO      : return CTTP_LIT("CTTP_EPROTO");
+    case CTTP_EUNSUPPORTED: return CTTP_LIT("CTTP_EUNSUPPORTED");
+    case CTTP_ELIMIT      : return CTTP_LIT("CTTP_ELIMIT");
+    case CTTP_EOVERFLOW   : return CTTP_LIT("CTTP_EOVERFLOW");
+    case CTTP_ENOSPC      : return CTTP_LIT("CTTP_ENOSPC");
+    case CTTP_EINVAL      : return CTTP_LIT("CTTP_EINVAL");
+    case CTTP_ECLOSED     : return CTTP_LIT("CTTP_ECLOSED");
   }
-  return CTTP_SLIT("CTTP_EUNKNOWN");
+  return CTTP_LIT("CTTP_EUNKNOWN");
 }
 
 static const struct {
-  struct cttp_str name;
-  enum cttp_method method;
+  cttp_str name;
+  cttp_method method;
 } method_table[] =
-  {{CTTP_SLIT("GET"), CTTP_M_GET},
-   {CTTP_SLIT("HEAD"), CTTP_M_HEAD},
-   {CTTP_SLIT("POST"), CTTP_M_POST},
-   {CTTP_SLIT("PUT"), CTTP_M_PUT},
-   {CTTP_SLIT("DELETE"), CTTP_M_DELETE},
-   {CTTP_SLIT("CONNECT"), CTTP_M_CONNECT},
-   {CTTP_SLIT("OPTIONS"), CTTP_M_OPTIONS},
-   {CTTP_SLIT("TRACE"), CTTP_M_TRACE},
-   {CTTP_SLIT("PATCH"), CTTP_M_PATCH}};
+  {{CTTP_LIT("GET"), CTTP_M_GET},
+   {CTTP_LIT("HEAD"), CTTP_M_HEAD},
+   {CTTP_LIT("POST"), CTTP_M_POST},
+   {CTTP_LIT("PUT"), CTTP_M_PUT},
+   {CTTP_LIT("DELETE"), CTTP_M_DELETE},
+   {CTTP_LIT("CONNECT"), CTTP_M_CONNECT},
+   {CTTP_LIT("OPTIONS"), CTTP_M_OPTIONS},
+   {CTTP_LIT("TRACE"), CTTP_M_TRACE},
+   {CTTP_LIT("PATCH"), CTTP_M_PATCH}};
 
-struct cttp_str cttp_method_name(enum cttp_method m) {
+cttp_str cttp_method_name(cttp_method m) {
   for (size_t i = 0; i < sizeof(method_table) / sizeof(method_table[0]); i++) {
     if (method_table[i].method == m) return method_table[i].name;
   }
-  return CTTP_STR_EMPTY;
+  return CTTP_NIL;
 }
 
-enum cttp_method cttp_method_from_str(struct cttp_str token) {
+cttp_method cttp_method_of(cttp_str token) {
   for (size_t i = 0; i < sizeof(method_table) / sizeof(method_table[0]); i++) {
-    if (cttp_str_eq(token, method_table[i].name)) return method_table[i].method;
+    if (cttp_eq(token, method_table[i].name)) return method_table[i].method;
   }
   return CTTP_M_OTHER;
 }
 
-bool cttp_method_is_idempotent(enum cttp_method m) {
+bool cttp_method_is_idempotent(cttp_method m) {
   switch (m) {
     case CTTP_M_GET    :
     case CTTP_M_HEAD   :
@@ -147,7 +147,7 @@ bool cttp_method_is_idempotent(enum cttp_method m) {
   }
 }
 
-bool cttp_method_allows_body(enum cttp_method m) {
+bool cttp_method_allows_body(cttp_method m) {
   switch (m) {
     case CTTP_M_POST :
     case CTTP_M_PUT  :
@@ -155,6 +155,7 @@ bool cttp_method_allows_body(enum cttp_method m) {
     default          : return false;
   }
 }
+
 /* Days to y/m/d, after Howard Hinnant's civil_from_days. */
 static void civil_from_days(int64_t days, int64_t* year, unsigned* month, unsigned* day) {
   int64_t z = days + 719468;
@@ -182,7 +183,7 @@ static char* put_two_digits(char* p, unsigned value) {
   return p;
 }
 
-size_t cttp_format_http_date(int64_t unix_seconds, char out[CTTP_HTTP_DATE_LEN]) {
+size_t cttp_date_format(int64_t unix_seconds, char out[CTTP_HTTP_DATE_LEN]) {
   if (!out) return 0;
   int64_t days = unix_seconds / 86400;
   int64_t secs = unix_seconds % 86400;

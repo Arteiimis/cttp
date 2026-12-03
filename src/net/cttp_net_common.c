@@ -2,12 +2,12 @@
 
 /* Installed by the TLS layer at creation time. Kept in one place so both
    platform files, and the server, read the same table. */
-static struct cttp_net_tls const* tls_ops;
+static cttp_transport const* transport;
 
-void cttp_net_set_tls(struct cttp_net_tls const* ops) {
-  tls_ops = ops;
+void cttp_net_set_transport(cttp_transport const* ops) {
+  transport = ops;
 }
 
-struct cttp_net_tls const* cttp_net_tls_ops(void) {
-  return tls_ops;
+cttp_transport const* cttp_net_transport(void) {
+  return transport;
 }

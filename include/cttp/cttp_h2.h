@@ -8,59 +8,28 @@
 #include "cttp/cttp.h"
 
 /* HTTP/2 (RFC 9113) above the core: frames, HPACK and the connection state
-   machine. No socket, no allocation: every buffer belongs to the caller, which
-   is what keeps the layer testable by feeding bytes and what keeps a DATA
-   payload a view rather than a copy. */
+   machine. No socket, no allocation of its own: every byte the connection needs
+   comes from one memory block the caller provides, which is what keeps the layer
+   testable by feeding bytes and keeps a DATA payload a view rather than a copy.
+
+   The connection and the stream are opaque, so their layout can change without
+   breaking a caller: cttp_h2_size() and cttp_h2_mem_size() place them, the
+   accessors below are what a caller may read. */
+
+typedef struct cttp_h2_conn cttp_h2_conn;
+typedef struct cttp_h2_stream cttp_h2_stream;
 
 constexpr size_t CTTP_H2_TABLE_DEFAULT = 4096;
 constexpr size_t CTTP_H2_ARENA_DEFAULT = 4096;
 constexpr size_t CTTP_H2_HEADERS_DEFAULT = 32;
 constexpr size_t CTTP_H2_STREAMS_DEFAULT = 16;
+constexpr size_t CTTP_H2_OUT_CAP_DEFAULT = 8192;
+constexpr size_t CTTP_H2_FRAME_HEAD = 9;
+constexpr uint32_t CTTP_H2_MAX_FRAME_DEFAULT = 16384;
 
-/* Defined by the platform layer; only the address ever crosses this header. */
-struct cttp_slice;
+/* ---------------------------------------------------------------- frames */
 
-/* The dynamic table (RFC 7541 2.3): caller storage, entries kept in one byte
-   ring from `head` to `used`, evicted oldest first. `cap` follows the peer's
-   size updates and `limit` is what our SETTINGS_HEADER_TABLE_SIZE allows. */
-struct cttp_h2_hpack {
-  char* table;
-  size_t cap;
-  size_t limit;
-  size_t size; /* accounted the way RFC 7541 4.1 counts: 32 + name + value */
-  size_t used;
-  size_t head;
-};
-
-void cttp_h2_hpack_init(struct cttp_h2_hpack* hp, char* table, size_t table_cap, size_t limit);
-
-/* Decodes one complete header block into `fields`. A name or value that is a
-   plain literal stays a view into `block`; anything Huffman coded or taken from
-   the dynamic table is copied into `arena`, because the table can be evicted by
-   a later field of the same block. CTTP_EPROTO: bad index, size update above
-   the limit, bad Huffman padding, an integer that does not fit. CTTP_ELIMIT:
-   `fields` or `arena` full. `arena_used` is in/out. */
-[[nodiscard]] enum cttp_result cttp_h2_hpack_decode(
-  struct cttp_h2_hpack* hp,
-  struct cttp_str block,
-  struct cttp_header* fields,
-  size_t field_cap,
-  size_t* field_count,
-  char* arena,
-  size_t arena_cap,
-  size_t* arena_used
-);
-
-/* Encoding is deliberately dumb: a static-table index for a status we know,
-   literals without indexing for everything else, never Huffman and never the
-   dynamic table. Legal, tiny, and it cannot desync a decoder. */
-[[nodiscard]] bool cttp_h2_hpack_status(struct cttp_writer* w, unsigned status);
-[[nodiscard]] bool
-cttp_h2_hpack_field(struct cttp_writer* w, struct cttp_str name, struct cttp_str value);
-
-/* ------------------------------------------------------------------- frames */
-
-enum cttp_h2_type : unsigned char {
+typedef enum cttp_h2_type : unsigned char {
   CTTP_H2_DATA = 0x0,
   CTTP_H2_HEADERS = 0x1,
   CTTP_H2_PRIORITY = 0x2,
@@ -71,11 +40,11 @@ enum cttp_h2_type : unsigned char {
   CTTP_H2_GOAWAY = 0x7,
   CTTP_H2_WINDOW_UPDATE = 0x8,
   CTTP_H2_CONTINUATION = 0x9
-};
+} cttp_h2_type;
 
 /* RFC 9113 7. The ones this server never sends are still named so a received
    code can be reported without a table. */
-enum cttp_h2_error : unsigned int {
+typedef enum cttp_h2_error : unsigned {
   CTTP_H2_NO_ERROR = 0x0,
   CTTP_H2_PROTOCOL_ERROR = 0x1,
   CTTP_H2_INTERNAL_ERROR = 0x2,
@@ -89,7 +58,7 @@ enum cttp_h2_error : unsigned int {
   CTTP_H2_CONNECT_ERROR = 0xa,
   CTTP_H2_ENHANCE_YOUR_CALM = 0xb,
   CTTP_H2_INADEQUATE_SECURITY = 0xc
-};
+} cttp_h2_error;
 
 enum : unsigned char {
   CTTP_H2_FLAG_END_STREAM = 0x1,
@@ -99,174 +68,130 @@ enum : unsigned char {
   CTTP_H2_FLAG_PRIORITY = 0x20
 };
 
-constexpr size_t CTTP_H2_FRAME_HEAD = 9;
-constexpr uint32_t CTTP_H2_MAX_FRAME_DEFAULT = 16384;
-
-struct cttp_h2_frame {
+/* One frame: a view when received, a reservation when sent. */
+typedef struct cttp_h2_frame {
   unsigned char type;
   unsigned char flags;
   uint32_t stream_id; /* 31 bits, the reserved bit must be zero */
   uint32_t length;
   char const* payload;
-};
+  size_t at; /* set by cttp_h2_frame_reserve, used by cttp_h2_frame_commit */
+} cttp_h2_frame;
 
 /* One frame at a time, no copying: CTTP_NEED_MORE until nine bytes plus the
    declared length are present, CTTP_EPROTO on a reserved bit or a length above
    max_frame_size. */
-[[nodiscard]] enum cttp_result cttp_h2_frame_next(
+[[nodiscard]] cttp_result cttp_h2_frame_next(
   char const* data,
   size_t len,
   uint32_t max_frame_size,
-  struct cttp_h2_frame* out,
+  cttp_h2_frame* out,
   size_t* used
 );
 
-/* Where a frame head was reserved, so its length can be filled in later. */
-struct cttp_h2_frame_at {
-  size_t at;
-};
+/* Reserves the nine-byte head from f->type, f->flags and f->stream_id, then fills
+   the length in at commit. The caller writes the payload in between. */
+[[nodiscard]] bool cttp_h2_frame_reserve(cttp_writer* w, cttp_h2_frame* f);
+[[nodiscard]] bool cttp_h2_frame_commit(cttp_writer* w, cttp_h2_frame const* f);
 
-[[nodiscard]] bool cttp_h2_frame_reserve(
-  struct cttp_writer* w,
-  struct cttp_h2_frame_at* at,
-  unsigned char type,
-  unsigned char flags,
-  uint32_t stream_id
-);
-[[nodiscard]] bool cttp_h2_frame_commit(struct cttp_writer* w, struct cttp_h2_frame_at const* at);
-
-struct cttp_h2_setting {
+typedef struct cttp_h2_setting {
   unsigned short id;
   uint32_t value;
-};
+} cttp_h2_setting;
 
-enum cttp_h2_setting_id : unsigned short {
+typedef enum cttp_h2_setting_id : unsigned short {
   CTTP_H2_SET_HEADER_TABLE_SIZE = 0x1,
   CTTP_H2_SET_ENABLE_PUSH = 0x2,
   CTTP_H2_SET_MAX_CONCURRENT_STREAMS = 0x3,
   CTTP_H2_SET_INITIAL_WINDOW_SIZE = 0x4,
   CTTP_H2_SET_MAX_FRAME_SIZE = 0x5,
   CTTP_H2_SET_MAX_HEADER_LIST_SIZE = 0x6
-};
+} cttp_h2_setting_id;
 
-[[nodiscard]] bool
-cttp_h2_write_settings(struct cttp_writer* w, struct cttp_h2_setting const* settings, size_t count);
-[[nodiscard]] bool cttp_h2_write_settings_ack(struct cttp_writer* w);
-[[nodiscard]] bool cttp_h2_write_ping(struct cttp_writer* w, bool ack, char const tag[8]);
-[[nodiscard]] bool
-cttp_h2_write_window_update(struct cttp_writer* w, uint32_t stream_id, uint32_t increment);
-[[nodiscard]] bool
-cttp_h2_write_rst_stream(struct cttp_writer* w, uint32_t stream_id, unsigned error);
-[[nodiscard]] bool
-cttp_h2_write_goaway(struct cttp_writer* w, uint32_t last_stream_id, unsigned error);
+/* The six control frames, as one value instead of six writers. */
+typedef struct cttp_h2_ctl {
+  unsigned char type;              /* CTTP_H2_SETTINGS ... CTTP_H2_WINDOW_UPDATE */
+  unsigned char flags;             /* CTTP_H2_FLAG_ACK for SETTINGS and PING */
+  uint32_t stream_id;
+  uint32_t value;                  /* window increment, error code, last stream id */
+  cttp_h2_setting const* settings; /* SETTINGS only */
+  size_t setting_count;
+  char const* tag;                 /* PING payload, eight bytes */
+} cttp_h2_ctl;
 
-/* A DATA frame writes only its head here; the payload goes out as a borrowed
-   slice, which is what keeps the body zero copy. */
-[[nodiscard]] bool
-cttp_h2_write_data_head(struct cttp_writer* w, uint32_t stream_id, size_t len, bool end_stream);
+[[nodiscard]] bool cttp_h2_put_ctl(cttp_writer* w, cttp_h2_ctl const* ctl);
 
-/* --------------------------------------------------------------- connection */
+/* ----------------------------------------------------------------- hpack */
+
+/* The dynamic table (RFC 7541 2.3): caller storage, entries kept in one byte
+   ring from `head` to `used`, evicted oldest first. `cap` follows the peer's
+   size updates and `limit` is what our SETTINGS_HEADER_TABLE_SIZE allows. */
+typedef struct cttp_h2_hpack {
+  char* table;
+  size_t cap;
+  size_t limit;
+  size_t size; /* accounted the way RFC 7541 4.1 counts: 32 + name + value */
+  size_t used;
+  size_t head;
+} cttp_h2_hpack;
+
+void cttp_h2_hpack_init(cttp_h2_hpack* hp, char* table, size_t cap);
+
+/* One decode, as a context: a name or value that is a plain literal stays a view
+   into `block`; anything Huffman coded or taken from the dynamic table is copied
+   into `arena`, because the table can be evicted by a later field of the same
+   block. CTTP_EPROTO: bad index, size update above the limit, bad Huffman
+   padding, an integer that does not fit. CTTP_ELIMIT: fields or arena full.
+   arena_used is in/out. */
+typedef struct cttp_h2_hpack_ctx {
+  cttp_h2_hpack* hp;
+  cttp_str block;
+  cttp_header* fields;
+  size_t field_cap;
+  size_t field_count; /* out */
+  char* arena;
+  size_t arena_cap;
+  size_t arena_used; /* in/out */
+} cttp_h2_hpack_ctx;
+
+[[nodiscard]] cttp_result cttp_h2_hpack_get(cttp_h2_hpack_ctx* ctx);
+
+/* ------------------------------------------------------------------ config */
 
 /* ST_ because the CLOSED error code above already owns that spelling. */
-enum cttp_h2_stream_state : unsigned char {
+typedef enum cttp_h2_state : unsigned char {
   CTTP_H2_ST_IDLE = 0,
   CTTP_H2_ST_OPEN,
   CTTP_H2_ST_HALF_REMOTE,
   CTTP_H2_ST_HALF_LOCAL,
   CTTP_H2_ST_CLOSED
-};
+} cttp_h2_state;
 
-/* One exchange. The server owns the array and maps a slot to its own stream
-   object, so this struct never mentions the server. */
-struct cttp_h2_stream {
-  struct cttp_request request;
-  struct cttp_str send_body; /* borrowed until the last DATA frame is on the wire */
-  size_t send_pos;
-  size_t slot;
-  uint32_t id;
-  int64_t send_window;
-  int64_t recv_window;
-  uint64_t body_left; /* remaining Content-Length bytes, UINT64_MAX when unknown */
-  uint64_t body_received;
-  size_t arena_used;
-  uint32_t recv_unacked;
-  unsigned char state;
-  bool responded;
-  bool finished;
-  bool reset;
-  bool peer_done; /* the peer sent END_STREAM; the slot frees once ours is out */
-};
-
-struct cttp_h2_handler {
-  void (*on_request)(void* user, struct cttp_h2_stream* s);
-  void (*on_body)(void* user, struct cttp_h2_stream* s, struct cttp_str span);
-  void (*on_end)(void* user, struct cttp_h2_stream* s);
-  void (*on_finish)(void* user, struct cttp_h2_stream* s);
-};
-
-struct cttp_h2_config {
-  struct cttp_header* fields; /* stream_cap * field_cap entries */
-  size_t field_cap;
-  char* arena;                /* stream_cap * arena_cap bytes */
-  size_t arena_cap;
-  struct cttp_h2_stream* streams;
-  size_t stream_cap;
-  char* table;
-  size_t table_cap;
-  char* out;
-  size_t out_cap;
-  /* Reassembly for a header block split across CONTINUATION frames. A block that
-     fits in one frame is decoded in place, so this is only touched when a client
-     spreads one over several frames. */
-  char* block;
-  size_t block_cap;
-  size_t max_body;
-  uint32_t initial_window;
-};
-
-/* One queued output frame: bytes inside cfg.out, plus the borrowed payload of a
-   DATA frame and the bookkeeping that ends a stream once it is on the wire. */
-struct cttp_h2_out {
-  size_t at;
-  size_t len;
-  struct cttp_str body;
-  struct cttp_h2_stream* stream;
-  bool end;
-};
-
-constexpr size_t CTTP_H2_OUT_SLOTS = 16;
-
-/* Complete, so the caller decides where it lives: a slot in the server's own
-   connection array, or the stack in a test. */
-struct cttp_h2_conn {
-  struct cttp_h2_config cfg;
-  struct cttp_h2_handler handler;
+/* Same five callbacks as the server's handler, so one mental model covers both
+   layers. Answer the request from on_request when it has no body, otherwise
+   from the on_body call whose `last` is true. */
+typedef struct cttp_h2_handler {
   void* user;
-  struct cttp_h2_hpack hpack;
-  struct cttp_h2_out out[CTTP_H2_OUT_SLOTS];
-  size_t out_count;
-  size_t out_len;
-  size_t sent_total;
-  size_t preface_seen;
-  size_t block_len;
-  uint32_t block_stream;
-  uint32_t last_stream_id;
-  uint32_t peer_max_frame;
-  int64_t peer_initial_window;
-  int64_t recv_window;
-  int64_t send_window;
-  int64_t conn_unacked;
-  bool preface_done;
-  bool first_frame;
-  bool goaway;
-};
+  void (*on_open)(void* user, cttp_h2_conn* c);
+  void (*on_request)(void* user, cttp_h2_stream* s);
+  void (*on_body)(void* user, cttp_h2_stream* s, cttp_str span, bool last);
+  void (*on_finish)(void* user, cttp_h2_stream* s);
+  void (*on_close)(void* user, cttp_h2_conn* c);
+} cttp_h2_handler;
 
-[[nodiscard]] enum cttp_result cttp_h2_conn_init(
-  struct cttp_h2_conn* c,
-  struct cttp_h2_config const* cfg,
-  struct cttp_h2_handler const* handler,
-  void* user
-);
+/* Knobs plus one block of memory: the caller never multiplies slot counts. */
+typedef struct cttp_h2_config {
+  cttp_h2_handler handler;
+  void* mem; /* cttp_h2_mem_size() bytes, sliced by cttp_h2_init */
+  size_t mem_size;
+  size_t stream_cap, field_cap, arena_cap, table_cap, out_cap, block_cap;
+  size_t max_body;
+  uint32_t initial_window; /* 0 -> 65535 */
+} cttp_h2_config;
+
+[[nodiscard]] size_t cttp_h2_size(void);
+[[nodiscard]] size_t cttp_h2_mem_size(cttp_h2_config const* cfg);
+[[nodiscard]] cttp_result cttp_h2_init(cttp_h2_conn* c, cttp_h2_config const* cfg);
 
 /* Consumes the client preface if it has not been seen yet, then whole frames.
    `used` reports how much was taken; anything left is for the next call. A
@@ -274,55 +199,34 @@ struct cttp_h2_conn {
    expected to send GOAWAY and close. The bytes of an unfinished header block
    must stay where they are until the block completes, so a caller that feeds a
    receive buffer must not move it in between. */
-[[nodiscard]] enum cttp_result
-cttp_h2_conn_feed(struct cttp_h2_conn* c, char const* data, size_t len, size_t* used);
+[[nodiscard]] cttp_result cttp_h2_feed(cttp_h2_conn* c, char const* data, size_t len, size_t* used);
 
 /* Queues whatever the send windows and the output buffer allow, then hands the
-   pending bytes out as slices: frame heads in cfg.out, DATA payloads borrowed
-   from the caller's body. */
-void cttp_h2_conn_pump(struct cttp_h2_conn* c);
-[[nodiscard]] size_t
-cttp_h2_conn_pending(struct cttp_h2_conn const* c, struct cttp_slice* parts, size_t cap);
-void cttp_h2_conn_sent(struct cttp_h2_conn* c, size_t bytes);
-[[nodiscard]] bool cttp_h2_conn_want_write(struct cttp_h2_conn const* c);
-
-/* Answers a stream. The payload is borrowed until its last DATA frame is on the
-   wire, which the handler learns from on_finish. A HEAD request or a status
-   without a body sends END_STREAM on the HEADERS frame and no DATA. */
-[[nodiscard]] bool cttp_h2_stream_respond(
-  struct cttp_h2_conn* c,
-  struct cttp_h2_stream* s,
-  unsigned status,
-  struct cttp_str content_type,
-  struct cttp_str payload,
-  struct cttp_header const* extra,
-  size_t extra_count
-);
-
-/* Same, but the body is copied into the connection's output buffer, so `data` may
-   be freed as soon as this returns. A copy has to be one DATA frame, so a body
-   larger than the current flow-control window or the peer's frame size fails;
-   use the borrowed form for those. */
-[[nodiscard]] bool cttp_h2_stream_respond_copy(
-  struct cttp_h2_conn* c,
-  struct cttp_h2_stream* s,
-  unsigned status,
-  struct cttp_str content_type,
-  void const* data,
-  size_t len,
-  struct cttp_header const* extra,
-  size_t extra_count
-);
-
-/* Bytes a copied reply may use: one free output slot's worth of cfg.out. */
-[[nodiscard]] size_t cttp_h2_out_space(struct cttp_h2_conn const* c);
+   pending bytes out as slices: frame heads in the config buffer, DATA payloads
+   borrowed from the caller's body. */
+void cttp_h2_pump(cttp_h2_conn* c);
+[[nodiscard]] size_t cttp_h2_pending(cttp_h2_conn* c, cttp_str* parts, size_t cap);
+void cttp_h2_sent(cttp_h2_conn* c, size_t bytes);
+[[nodiscard]] bool cttp_h2_want_write(cttp_h2_conn* c);
+/* Bytes a copied reply may use: one free output slot's worth of the config buffer. */
+[[nodiscard]] size_t cttp_h2_space(cttp_h2_conn const* c);
 
 /* How much of the 24-byte client preface `data` carries: 24 means a match,
    anything else means it is still a prefix. */
-[[nodiscard]] size_t cttp_h2_preface_match(char const* data, size_t len);
+[[nodiscard]] size_t cttp_h2_preface(char const* data, size_t len);
 
 /* Ends every live stream, firing on_finish, for a connection that is going away
    before its exchanges finished. */
-void cttp_h2_conn_close(struct cttp_h2_conn* c);
+void cttp_h2_close(cttp_h2_conn* c);
+
+/* Answers a stream with the shared reply value. A source is read as the output
+   buffer drains, so a generated body never has to fit in one frame. */
+[[nodiscard]] bool cttp_h2_reply(cttp_h2_conn* c, cttp_h2_stream* s, cttp_reply const* r);
+
+uint32_t cttp_h2_stream_id(cttp_h2_stream const* s);
+unsigned cttp_h2_stream_state(cttp_h2_stream const* s);
+cttp_req const* cttp_h2_stream_req(cttp_h2_stream const* s);
+/* The slot the stream occupies in the caller's per-stream arrays. */
+size_t cttp_h2_stream_slot(cttp_h2_stream const* s);
 
 #endif

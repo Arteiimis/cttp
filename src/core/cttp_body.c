@@ -7,11 +7,11 @@ static int hex_value(unsigned char c) {
   return -1;
 }
 
-void cttp_body_decoder_init(struct cttp_body_decoder* dec, const struct cttp_body_info* info) {
-  *dec = (struct cttp_body_decoder){
+void cttp_body_init(cttp_body_decoder* dec, cttp_body const* info) {
+  *dec = (cttp_body_decoder){
     .kind = info->kind,
     .chunk_state = CTTP_CH_SIZE_FIRST,
-    .remaining = info->kind == CTTP_BODY_LENGTH ? info->length : 0,
+    .remaining = info->kind == CTTP_BODY_LENGTH ? info->len : 0,
   };
   if (info->kind == CTTP_BODY_NONE) {
     dec->done = true;
@@ -20,17 +20,17 @@ void cttp_body_decoder_init(struct cttp_body_decoder* dec, const struct cttp_bod
   }
 }
 
-static enum cttp_result need_more(size_t* consumed, size_t produced) {
+static cttp_result need_more(size_t* consumed, size_t produced) {
   *consumed = produced;
   return CTTP_NEED_MORE;
 }
 
-static enum cttp_result chunked_next(
-  struct cttp_body_decoder* dec,
+static cttp_result chunked_next(
+  cttp_body_decoder* dec,
   char const* data,
   size_t len,
   size_t* consumed,
-  struct cttp_str* slice
+  cttp_str* slice
 ) {
   size_t i = 0;
 
@@ -105,7 +105,7 @@ static enum cttp_result chunked_next(
         size_t avail = len - i;
         size_t take = avail < dec->remaining ? avail : (size_t)dec->remaining;
         dec->remaining -= take;
-        *slice = (struct cttp_str){.data = data + i, .len = take};
+        *slice = (cttp_str){.data = data + i, .len = take};
         *consumed = i + take;
         return CTTP_OK;
       }
@@ -162,17 +162,17 @@ static enum cttp_result chunked_next(
   }
 }
 
-enum cttp_result cttp_body_next(
-  struct cttp_body_decoder* dec,
+cttp_result cttp_body_next(
+  cttp_body_decoder* dec,
   char const* data,
   size_t len,
   size_t* consumed,
-  struct cttp_str* slice
+  cttp_str* slice
 ) {
   if (!dec || !consumed || !slice || (!data && len > 0)) return CTTP_EINVAL;
 
   *consumed = 0;
-  *slice = CTTP_STR_EMPTY;
+  *slice = CTTP_NIL;
   if (dec->done) return CTTP_EDONE;
 
   switch (dec->kind) {
@@ -183,7 +183,7 @@ enum cttp_result cttp_body_next(
 
     case CTTP_BODY_EOF: {
       if (len == 0) return CTTP_NEED_MORE;
-      *slice = (struct cttp_str){.data = data, .len = len};
+      *slice = (cttp_str){.data = data, .len = len};
       *consumed = len;
       return CTTP_OK;
     }
@@ -196,7 +196,7 @@ enum cttp_result cttp_body_next(
       if (len == 0) return CTTP_NEED_MORE;
       size_t take = len < dec->remaining ? len : (size_t)dec->remaining;
       dec->remaining -= take;
-      *slice = (struct cttp_str){.data = data, .len = take};
+      *slice = (cttp_str){.data = data, .len = take};
       *consumed = take;
       return CTTP_OK;
     }

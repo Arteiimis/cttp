@@ -31,7 +31,7 @@ enum {
 };
 #endif
 
-static enum cttp_result from_errno(void) {
+static cttp_result from_errno(void) {
   switch (errno) {
     case EAGAIN:
 #if EWOULDBLOCK != EAGAIN
@@ -40,13 +40,13 @@ static enum cttp_result from_errno(void) {
     case EINTR     : return CTTP_NEED_MORE;
     case ECONNRESET:
     case EPIPE     :
-    case ENOTCONN  : return CTTP_EDONE;
+    case ENOTCONN  : return CTTP_ECLOSED;
     default        : return CTTP_EPROTO;
   }
 }
 
 /* Writing to a socket the peer already closed must not raise SIGPIPE. */
-static enum cttp_result guard_sigpipe(int fd) {
+static cttp_result guard_sigpipe(int fd) {
 #if defined(SO_NOSIGPIPE)
   int one = 1;
   if (setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, (socklen_t)sizeof one) != 0)
@@ -57,13 +57,13 @@ static enum cttp_result guard_sigpipe(int fd) {
   return CTTP_OK;
 }
 
-static enum cttp_result set_nonblocking(int fd) {
+static cttp_result set_nonblocking(int fd) {
   int flags = fcntl(fd, F_GETFL, 0);
   if (flags < 0) return CTTP_EPROTO;
   return fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 ? CTTP_OK : CTTP_EPROTO;
 }
 
-static enum cttp_result fill_addr(struct sockaddr_in* addr, char const* host, unsigned short port) {
+static cttp_result fill_addr(struct sockaddr_in* addr, char const* host, unsigned short port) {
   *addr = (struct sockaddr_in){};
   addr->sin_family = AF_INET;
   addr->sin_port = htons(port);
@@ -77,25 +77,24 @@ bool cttp_net_init(void) {
   return true;
 }
 
-void cttp_net_shutdown(void) { }
+void cttp_net_fini(void) { }
 
-int64_t cttp_net_unix_seconds(void) {
+int64_t cttp_net_now(void) {
   return (int64_t)time(nullptr);
 }
 
-int64_t cttp_net_monotonic_ms(void) {
+int64_t cttp_net_ms(void) {
   struct timespec ts;
   if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
   return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000);
 }
 
-enum cttp_result
-cttp_net_listen(struct cttp_socket* out, char const* host, unsigned short port, int backlog) {
+cttp_result cttp_net_listen(cttp_socket* out, cttp_addr addr, int backlog) {
   if (!out) return CTTP_EINVAL;
   out->handle = -1;
 
-  struct sockaddr_in addr;
-  enum cttp_result r = fill_addr(&addr, host, port);
+  struct sockaddr_in sa;
+  cttp_result r = fill_addr(&sa, addr.host, addr.port);
   if (r != CTTP_OK) return r;
 
   int fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -105,7 +104,7 @@ cttp_net_listen(struct cttp_socket* out, char const* host, unsigned short port, 
   (void)setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, (socklen_t)sizeof one);
   if (
     guard_sigpipe(fd) != CTTP_OK
-    || bind(fd, (struct sockaddr const*)&addr, sizeof addr) != 0
+    || bind(fd, (struct sockaddr const*)&sa, sizeof sa) != 0
     || listen(fd, backlog) != 0
     || set_nonblocking(fd) != CTTP_OK
   ) {
@@ -116,19 +115,19 @@ cttp_net_listen(struct cttp_socket* out, char const* host, unsigned short port, 
   return CTTP_OK;
 }
 
-enum cttp_result cttp_net_connect(struct cttp_socket* out, char const* host, unsigned short port) {
-  if (!out || !host || host[0] == '\0') return CTTP_EINVAL;
+cttp_result cttp_net_connect(cttp_socket* out, cttp_addr addr) {
+  if (!out || !addr.host || addr.host[0] == '\0') return CTTP_EINVAL;
   out->handle = -1;
 
-  struct sockaddr_in addr;
-  enum cttp_result r = fill_addr(&addr, host, port);
+  struct sockaddr_in sa;
+  cttp_result r = fill_addr(&sa, addr.host, addr.port);
   if (r != CTTP_OK) return r;
 
   int fd = socket(AF_INET, SOCK_STREAM, 0);
   if (fd < 0) return CTTP_EPROTO;
   if (
     guard_sigpipe(fd) != CTTP_OK
-    || connect(fd, (struct sockaddr const*)&addr, sizeof addr) != 0
+    || connect(fd, (struct sockaddr const*)&sa, sizeof sa) != 0
     || set_nonblocking(fd) != CTTP_OK
   ) {
     (void)close(fd);
@@ -138,7 +137,7 @@ enum cttp_result cttp_net_connect(struct cttp_socket* out, char const* host, uns
   return CTTP_OK;
 }
 
-enum cttp_result cttp_net_accept(struct cttp_socket listener, struct cttp_socket* out) {
+cttp_result cttp_net_accept(cttp_socket listener, cttp_socket* out) {
   if (!out) return CTTP_EINVAL;
   out->handle = -1;
 
@@ -152,31 +151,26 @@ enum cttp_result cttp_net_accept(struct cttp_socket listener, struct cttp_socket
   return CTTP_OK;
 }
 
-enum cttp_result cttp_net_recv(struct cttp_socket sock, char* buf, size_t cap, size_t* got) {
+cttp_result cttp_net_recv(cttp_socket sock, char* buf, size_t cap, size_t* got) {
   if (!buf || !got || cap == 0) return CTTP_EINVAL;
   *got = 0;
-  struct cttp_net_tls const* tls = cttp_net_tls_ops();
-  if (sock.tls && tls) return tls->recv(sock.tls, buf, cap, got);
+  cttp_transport const* t = cttp_net_transport();
+  if (sock.transport && t) return t->recv(sock.transport, buf, cap, got);
 
   ssize_t n = recv((int)sock.handle, buf, cap, 0);
   if (n > 0) {
     *got = (size_t)n;
     return CTTP_OK;
   }
-  if (n == 0) return CTTP_EDONE;
+  if (n == 0) return CTTP_ECLOSED;
   return from_errno();
 }
 
-enum cttp_result cttp_net_sendv(
-  struct cttp_socket sock,
-  struct cttp_slice const* parts,
-  size_t count,
-  size_t* sent
-) {
+cttp_result cttp_net_send(cttp_socket sock, cttp_str const* parts, size_t count, size_t* sent) {
   if (!parts || !sent || count == 0 || count > CTTP_NET_SLICES) return CTTP_EINVAL;
   *sent = 0;
-  struct cttp_net_tls const* tls = cttp_net_tls_ops();
-  if (sock.tls && tls) return tls->sendv(sock.tls, parts, count, sent);
+  cttp_transport const* t = cttp_net_transport();
+  if (sock.transport && t) return t->send(sock.transport, parts, count, sent);
   *sent = 0;
 
   struct iovec iov[CTTP_NET_SLICES];
@@ -193,12 +187,12 @@ enum cttp_result cttp_net_sendv(
   return from_errno();
 }
 
-void cttp_net_close(struct cttp_socket sock) {
+void cttp_net_close(cttp_socket sock) {
   if (sock.handle < 0) return;
   (void)close((int)sock.handle);
 }
 
-int cttp_net_poll(struct cttp_poll_fd* fds, size_t count, int timeout_ms) {
+int cttp_net_poll(cttp_poll_fd* fds, size_t count, int timeout_ms) {
   if (!fds || count == 0 || count > (size_t)CTTP_POLL_MAX) return -1;
 
   struct pollfd native[CTTP_POLL_MAX];
@@ -224,7 +218,7 @@ int cttp_net_poll(struct cttp_poll_fd* fds, size_t count, int timeout_ms) {
   return ready;
 }
 
-unsigned short cttp_net_local_port(struct cttp_socket sock) {
+unsigned short cttp_net_port(cttp_socket sock) {
   struct sockaddr_in addr;
   socklen_t len = (socklen_t)sizeof addr;
   if (getsockname((int)sock.handle, (struct sockaddr*)&addr, &len) != 0) return 0;

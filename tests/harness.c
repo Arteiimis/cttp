@@ -24,7 +24,9 @@ static int g_row_count;
 
 /* The tag vocabulary, one bit each. */
 static char const* const TAG_NAMES[] = {"core", "h2", "net", "tls", "server", "fuzz", "slow"};
-enum { TAG_COUNT = sizeof TAG_NAMES / sizeof TAG_NAMES[0] };
+enum {
+  TAG_COUNT = sizeof TAG_NAMES / sizeof TAG_NAMES[0]
+};
 
 /* Registration order is link order; prepare() sorts by file and line. */
 static struct cttp_test* g_head;
@@ -74,7 +76,7 @@ int harness_report(void) {
   return 0;
 }
 
-bool harness_str_is(struct cttp_str s, char const* lit) {
+bool harness_str_is(cttp_str s, char const* lit) {
   size_t n = strlen(lit);
   return s.len == n && (n == 0 || memcmp(s.data, lit, n) == 0);
 }
@@ -92,7 +94,10 @@ static bool tag_mask(char const* list, unsigned* out) {
     char const* comma = strchr(at, ',');
     size_t len = comma != nullptr ? (size_t)(comma - at) : strlen(at);
     size_t tag = 0;
-    while (tag < TAG_COUNT && !(strlen(TAG_NAMES[tag]) == len && memcmp(TAG_NAMES[tag], at, len) == 0)) tag++;
+    while (
+      tag < TAG_COUNT && !(strlen(TAG_NAMES[tag]) == len && memcmp(TAG_NAMES[tag], at, len) == 0)
+    )
+      tag++;
     if (tag == TAG_COUNT) {
       fprintf(stderr, "tests: unknown tag '%.*s' (known:", (int)len, at);
       for (size_t i = 0; i < TAG_COUNT; i++) fprintf(stderr, " %s", TAG_NAMES[i]);
@@ -108,7 +113,8 @@ static bool tag_mask(char const* list, unsigned* out) {
 }
 
 static void usage(FILE* out) {
-  fprintf(out,
+  fprintf(
+    out,
     "usage: tests [--tag=list] [--not-tag=list] [--name=text] [--list] [--list-tags]\n"
     "\n"
     "  --tag=a,b      run only the tests carrying one of these tags\n"
@@ -118,7 +124,8 @@ static void usage(FILE* out) {
     "  --list-tags    print the vocabulary and how many tests carry each tag\n"
     "\n"
     "With no selection every test runs. An unknown tag, or a selection that\n"
-    "matches nothing, exits 2 rather than reporting a green run.\n");
+    "matches nothing, exits 2 rather than reporting a green run.\n"
+  );
 }
 
 static void list_tags(void) {
@@ -162,7 +169,12 @@ static int prepare(void) {
     for (size_t j = 0; j < i; j++) {
       if (g_order[j]->suite != g_order[i]->suite) continue;
       if (strcmp(g_order[j]->name, g_order[i]->name) != 0) continue;
-      fprintf(stderr, "tests: %s/%s is declared twice\n", g_order[i]->suite->name, g_order[i]->name);
+      fprintf(
+        stderr,
+        "tests: %s/%s is declared twice\n",
+        g_order[i]->suite->name,
+        g_order[i]->name
+      );
       return 2;
     }
   }
@@ -184,8 +196,14 @@ struct selection {
 static bool flag_value(char const* arg, char const* flag, char const** value) {
   size_t len = strlen(flag);
   if (strncmp(arg, flag, len) != 0) return false;
-  if (arg[len] == '=') { *value = arg + len + 1; return true; }
-  if (arg[len] == '\0') { *value = nullptr; return true; }
+  if (arg[len] == '=') {
+    *value = arg + len + 1;
+    return true;
+  }
+  if (arg[len] == '\0') {
+    *value = nullptr;
+    return true;
+  }
   return false;
 }
 
@@ -194,36 +212,63 @@ static int parse(int argc, char* argv[], struct selection* sel) {
     char const* value = nullptr;
     if (flag_value(argv[i], "--tag", &value)) {
       if (value == nullptr) {
-        if (i + 1 >= argc) { usage(stderr); return 2; }
+        if (i + 1 >= argc) {
+          usage(stderr);
+          return 2;
+        }
         value = argv[++i];
       }
-      if (*value == '\0') { usage(stderr); return 2; }
+      if (*value == '\0') {
+        usage(stderr);
+        return 2;
+      }
       if (!tag_mask(value, &sel->want)) return 2;
       sel->want_given = true;
       continue;
     }
     if (flag_value(argv[i], "--not-tag", &value)) {
       if (value == nullptr) {
-        if (i + 1 >= argc) { usage(stderr); return 2; }
+        if (i + 1 >= argc) {
+          usage(stderr);
+          return 2;
+        }
         value = argv[++i];
       }
-      if (*value == '\0') { usage(stderr); return 2; }
+      if (*value == '\0') {
+        usage(stderr);
+        return 2;
+      }
       if (!tag_mask(value, &sel->not_want)) return 2;
       sel->not_given = true;
       continue;
     }
     if (flag_value(argv[i], "--name", &value)) {
       if (value == nullptr) {
-        if (i + 1 >= argc) { usage(stderr); return 2; }
+        if (i + 1 >= argc) {
+          usage(stderr);
+          return 2;
+        }
         value = argv[++i];
       }
-      if (*value == '\0') { usage(stderr); return 2; }
+      if (*value == '\0') {
+        usage(stderr);
+        return 2;
+      }
       sel->name = value;
       continue;
     }
-    if (strcmp(argv[i], "--list") == 0) { sel->list = true; continue; }
-    if (strcmp(argv[i], "--list-tags") == 0) { sel->list_tags = true; continue; }
-    if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) { sel->help = true; continue; }
+    if (strcmp(argv[i], "--list") == 0) {
+      sel->list = true;
+      continue;
+    }
+    if (strcmp(argv[i], "--list-tags") == 0) {
+      sel->list_tags = true;
+      continue;
+    }
+    if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
+      sel->help = true;
+      continue;
+    }
     if (strcmp(argv[i], "--") == 0) continue; /* tolerate a bare -- */
     fprintf(stderr, "tests: unknown argument %s\n", argv[i]);
     usage(stderr);
@@ -244,8 +289,14 @@ int harness_run(int argc, char* argv[]) {
 
   struct selection sel = {0};
   if (parse(argc, argv, &sel) != 0) return 2;
-  if (sel.help) { usage(stdout); return 0; }
-  if (sel.list_tags) { list_tags(); return 0; }
+  if (sel.help) {
+    usage(stdout);
+    return 0;
+  }
+  if (sel.list_tags) {
+    list_tags();
+    return 0;
+  }
 
   char full[HARNESS_NAME];
   struct cttp_suite const* open = nullptr;

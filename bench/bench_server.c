@@ -19,24 +19,22 @@ static char const BODY[] = "{\"ok\":true,\"items\":[],\"total\":0}";
 static char BIG_BODY[64 * 1024];
 // Per-run body length, so a client never counts the previous run's shape.
 
-static void on_request(void* user, struct cttp_stream* s) {
+static void on_request(void* user, cttp_stream* s) {
   (void)user;
-  (void)cttp_stream_respond(
-    s,
-    200,
-    CTTP_SLIT("application/json"),
-    (struct cttp_str){.data = BODY, .len = sizeof BODY - 1}
-  );
+  cttp_reply r = {
+    .head = {.status = 200, .content_type = CTTP_LIT("application/json")},
+    .body = {.data = BODY, .len = sizeof BODY - 1},
+  };
+  (void)cttp_stream_reply(s, &r);
 }
 
-static void on_request_big(void* user, struct cttp_stream* s) {
+static void on_request_big(void* user, cttp_stream* s) {
   (void)user;
-  (void)cttp_stream_respond(
-    s,
-    200,
-    CTTP_SLIT("application/octet-stream"),
-    (struct cttp_str){.data = BIG_BODY, .len = sizeof BIG_BODY}
-  );
+  cttp_reply r = {
+    .head = {.status = 200, .content_type = CTTP_LIT("application/octet-stream")},
+    .body = {.data = BIG_BODY, .len = sizeof BIG_BODY},
+  };
+  (void)cttp_stream_reply(s, &r);
 }
 
 static char REQ[256];
@@ -60,7 +58,7 @@ static void build_request(void) {
 }
 
 struct load {
-  struct cttp_socket sock;
+  cttp_socket sock;
   char* in;
   size_t in_cap;
   size_t body_len;
@@ -73,9 +71,12 @@ static size_t count_responses(struct load* l) {
   size_t off = 0;
   size_t n = 0;
   for (;;) {
-    size_t head_len = 0;
-    if (cttp_head_scan(l->in + off, l->in_len - off, &head_len) != CTTP_OK) break;
-    size_t total = head_len + l->body_len;
+    cttp_header fields[16];
+    cttp_res res;
+    res.fields = fields;
+    res.field_cap = 16;
+    if (cttp_res_parse(&res, l->in + off, l->in_len - off) != CTTP_OK) break;
+    size_t total = res.head_len + l->body_len;
     if (l->in_len - off < total) break;
     off += total;
     n++;
@@ -91,7 +92,7 @@ static void read_some(struct load* l) {
   for (;;) {
     if (l->in_len == l->in_cap) return;
     size_t got = 0;
-    enum cttp_result r = cttp_net_recv(l->sock, l->in + l->in_len, l->in_cap - l->in_len, &got);
+    cttp_result r = cttp_net_recv(l->sock, l->in + l->in_len, l->in_cap - l->in_len, &got);
     if (r != CTTP_OK) return;
     l->in_len += got;
     l->done += count_responses(l);
@@ -105,70 +106,67 @@ static void fill_window(struct load* l, size_t depth) {
     size_t want = depth - outstanding;
     if (want * REQ_LEN > PIPE_LEN) want = PIPE_LEN / REQ_LEN;
     size_t offset = l->sent_bytes % REQ_LEN;
-    struct cttp_slice part = {.data = PIPE + offset, .len = want * REQ_LEN - offset};
+    cttp_str part = {.data = PIPE + offset, .len = want * REQ_LEN - offset};
     size_t n = 0;
-    if (cttp_net_sendv(l->sock, &part, 1, &n) != CTTP_OK) return;
+    if (cttp_net_send(l->sock, &part, 1, &n) != CTTP_OK) return;
     l->sent_bytes += n;
     if (n < part.len) return;
   }
 }
 
-static struct cttp_server* start_server(size_t max_conns, bool big) {
-  struct cttp_server_config cfg = {
-    .host = "127.0.0.1",
-    .port = 0,
+static cttp_server* start_server(size_t max_conns, bool big) {
+  cttp_server_config cfg = {
+    .addr = {.host = "127.0.0.1", .port = 0},
     .max_conns = max_conns,
-    .idle_timeout_ms = 30000,
-    .read_timeout_ms = 30000,
+    .idle_ms = 30000,
+    .read_ms = 30000,
   };
-  struct cttp_server_handler handler = {.on_request = big ? on_request_big : on_request};
-  return cttp_server_create(&cfg, &handler);
+  cfg.handler = (cttp_handler){.on_request = big ? on_request_big : on_request};
+  cttp_server* srv = nullptr;
+  if (cttp_server_open(&srv, &cfg) != CTTP_OK) return nullptr;
+  return srv;
 }
 
-static size_t open_loads(struct cttp_server* srv, struct load* loads, size_t nconns) {
+static size_t open_loads(cttp_server* srv, struct load* loads, size_t nconns) {
   unsigned short port = cttp_server_port(srv);
   size_t ok = 0;
   for (size_t i = 0; i < nconns; i++) {
     loads[i].sock.handle = -1;
-    if (cttp_net_connect(&loads[i].sock, "127.0.0.1", port) != CTTP_OK) break;
+    if (cttp_net_connect(&loads[i].sock, (cttp_addr){"127.0.0.1", port}) != CTTP_OK) break;
     ok++;
   }
   return ok;
 }
 
-static void print_counters(
-  struct cttp_server_counters const* before,
-  struct cttp_server_counters const* after,
-  size_t reqs
-) {
+static void print_counters(cttp_stats const* before, cttp_stats const* after, size_t reqs) {
   unsigned long long polls = after->polls - before->polls;
   unsigned long long recvs = after->recvs - before->recvs;
-  unsigned long long sendvs = after->sendvs - before->sendvs;
+  unsigned long long sends = after->sends - before->sends;
   unsigned long long replies = after->replies - before->replies;
-  unsigned long long compact = after->compact_bytes - before->compact_bytes;
+  unsigned long long copied = after->copied - before->copied;
   double per = reqs > 0 ? (double)reqs : 1.0;
   printf(
-    "  calls: poll %llu, recv %llu, sendv %llu -> %.3f per request; replies %.2f/req, "
-    "compact %.0f B/req\n",
+    "  calls: poll %llu, recv %llu, send %llu -> %.3f per request; replies %.2f/req, "
+    "copied %.0f/req\n",
     polls,
     recvs,
-    sendvs,
-    (double)(polls + recvs + sendvs) / per,
+    sends,
+    (double)(polls + recvs + sends) / per,
     (double)replies / per,
-    (double)compact / per
+    (double)copied / per
   );
 }
 
 static void
 run_throughput(char const* name, size_t nconns, size_t depth, double seconds, bool big) {
-  struct cttp_server* srv = start_server(nconns + 2, big);
+  cttp_server* srv = start_server(nconns + 2, big);
   if (!srv) {
     printf("%s: cannot start the server\n", name);
     return;
   }
   struct load* loads = calloc(nconns, sizeof *loads);
   if (!loads) {
-    cttp_server_destroy(srv);
+    cttp_server_close(srv);
     return;
   }
   /* Room for a whole response, head included: a short buffer would break
@@ -183,7 +181,7 @@ run_throughput(char const* name, size_t nconns, size_t depth, double seconds, bo
     if (!loads[i].in) {
       for (size_t k = 0; k < nconns; k++) free(loads[k].in);
       free(loads);
-      cttp_server_destroy(srv);
+      cttp_server_close(srv);
       return;
     }
   }
@@ -200,7 +198,7 @@ run_throughput(char const* name, size_t nconns, size_t depth, double seconds, bo
 
   size_t base = 0;
   for (size_t i = 0; i < live; i++) base += loads[i].done;
-  struct cttp_server_counters before = cttp_server_counters(srv);
+  cttp_stats before = cttp_server_stats(srv);
 
   double t0 = now_ns();
   double deadline = t0 + seconds * 1e9;
@@ -244,7 +242,7 @@ run_throughput(char const* name, size_t nconns, size_t depth, double seconds, bo
     live,
     depth
   );
-  struct cttp_server_counters after = cttp_server_counters(srv);
+  cttp_stats after = cttp_server_stats(srv);
   print_counters(&before, &after, total);
   if (body_len >= 4096) {
     printf("  %.0f MiB/s of response body\n", per_sec * (double)body_len / (1024.0 * 1024.0));
@@ -255,7 +253,7 @@ run_throughput(char const* name, size_t nconns, size_t depth, double seconds, bo
     free(loads[i].in);
   }
   free(loads);
-  cttp_server_destroy(srv);
+  cttp_server_close(srv);
 }
 
 static int cmp_double(void const* a, void const* b) {
@@ -265,7 +263,7 @@ static int cmp_double(void const* a, void const* b) {
 }
 
 static void run_latency(size_t samples) {
-  struct cttp_server* srv = start_server(2, false);
+  cttp_server* srv = start_server(2, false);
   if (!srv) return;
   static char in[32768];
   struct load load;
@@ -275,14 +273,14 @@ static void run_latency(size_t samples) {
   load.in_cap = sizeof in;
   load.body_len = sizeof BODY - 1;
   if (open_loads(srv, &load, 1) != 1) {
-    cttp_server_destroy(srv);
+    cttp_server_close(srv);
     return;
   }
 
   double* times = malloc(samples * sizeof *times);
   if (!times) {
     cttp_net_close(load.sock);
-    cttp_server_destroy(srv);
+    cttp_server_close(srv);
     return;
   }
 
@@ -325,7 +323,7 @@ static void run_latency(size_t samples) {
 
   free(times);
   cttp_net_close(load.sock);
-  cttp_server_destroy(srv);
+  cttp_server_close(srv);
 }
 
 int main(void) {

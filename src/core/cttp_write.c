@@ -2,74 +2,64 @@
 
 #include <string.h>
 
-static size_t cstr_len(char const* s) {
-  size_t n = 0;
-  while (s[n] != '\0') n++;
-  return n;
-}
+/* A writer is the one handle every encoding function takes, so a null writer is
+   the failure mode a caller hits first: a handler may hold a stream with no
+   buffer, and every entry point has to survive that instead of faulting. */
 
-/* A writer is the one handle every write function takes, so a null writer is
-   the failure mode a caller hits first: cttp_stream_writer returns null on an
-   h2 stream, and every entry point has to survive that instead of faulting. */
-
-void cttp_writer_init(struct cttp_writer* w, char* data, size_t cap) {
+void cttp_writer_init(cttp_writer* w, char* data, size_t cap) {
   if (!w) return;
-  *w = (struct cttp_writer){.data = data, .cap = data ? cap : 0};
+  *w = (cttp_writer){.data = data, .cap = data ? cap : 0};
 }
 
-void cttp_writer_reset(struct cttp_writer* w) {
+void cttp_writer_reset(cttp_writer* w) {
   if (!w) return;
   w->len = 0;
-  w->failed = false;
+  w->err = CTTP_OK;
 }
 
-bool cttp_writer_failed(const struct cttp_writer* w) {
-  return !w || w->failed;
-}
-
-size_t cttp_writer_len(const struct cttp_writer* w) {
+size_t cttp_writer_len(cttp_writer const* w) {
   return w ? w->len : 0;
 }
 
-size_t cttp_writer_space(const struct cttp_writer* w) {
-  if (!w || w->failed) return 0;
+size_t cttp_writer_space(cttp_writer const* w) {
+  if (!w || w->err != CTTP_OK) return 0;
   return w->cap - w->len;
 }
 
-bool cttp_write(struct cttp_writer* w, void const* bytes, size_t len) {
-  if (!w || w->failed) return false;
-  if (len > 0 && !bytes) {
-    w->failed = true;
+cttp_result cttp_writer_err(cttp_writer const* w) {
+  return w ? w->err : CTTP_EINVAL;
+}
+
+bool cttp_put(cttp_writer* w, void const* data, size_t len) {
+  if (!w || w->err != CTTP_OK) return false;
+  if (len > 0 && !data) {
+    w->err = CTTP_EINVAL;
     return false;
   }
   if (len > w->cap - w->len) {
-    w->failed = true;
+    w->err = CTTP_ENOSPC;
     return false;
   }
-  if (len > 0) memcpy(w->data + w->len, bytes, len);
+  if (len > 0) memcpy(w->data + w->len, data, len);
   w->len += len;
   return true;
 }
 
-bool cttp_write_str(struct cttp_writer* w, struct cttp_str s) {
-  return cttp_write(w, s.data, s.len);
+bool cttp_put_str(cttp_writer* w, cttp_str s) {
+  return cttp_put(w, s.data, s.len);
 }
 
-bool cttp_write_lit(struct cttp_writer* w, char const* literal) {
-  return cttp_write(w, literal, cstr_len(literal));
-}
-
-bool cttp_write_u64(struct cttp_writer* w, uint64_t value) {
+bool cttp_put_u64(cttp_writer* w, uint64_t value) {
   char buf[20];
   size_t i = sizeof buf;
   do {
     buf[--i] = (char)('0' + (int)(value % 10));
     value /= 10;
   } while (value != 0);
-  return cttp_write(w, buf + i, sizeof buf - i);
+  return cttp_put(w, buf + i, sizeof buf - i);
 }
 
-bool cttp_write_hex(struct cttp_writer* w, uint64_t value) {
+bool cttp_put_hex(cttp_writer* w, uint64_t value) {
   static char const digits[16] =
     {'0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'};
   char buf[16];
@@ -78,126 +68,139 @@ bool cttp_write_hex(struct cttp_writer* w, uint64_t value) {
     buf[--i] = digits[value & 0xF];
     value >>= 4;
   } while (value != 0);
-  return cttp_write(w, buf + i, sizeof buf - i);
+  return cttp_put(w, buf + i, sizeof buf - i);
 }
 
-static bool write_status_digits(struct cttp_writer* w, unsigned status) {
-  char buf[3] =
-    {(char)('0' + (int)(status / 100)),
-     (char)('0' + (int)((status / 10) % 10)),
-     (char)('0' + (int)(status % 10))};
-  return cttp_write(w, buf, sizeof buf);
-}
-
-bool cttp_write_request_line_tok(
-  struct cttp_writer* w,
-  struct cttp_str method,
-  struct cttp_str target,
-  unsigned minor
-) {
+bool cttp_put_field(cttp_writer* w, cttp_header f) {
   if (!w) return false;
-  if (!cttp_str_is_token(method) || target.len == 0 || !cttp_str_is_target(target)) return false;
-  return cttp_write_str(w, method)
-    && cttp_write_lit(w, " ")
-    && cttp_write_str(w, target)
-    && cttp_write_lit(w, minor >= 1 ? " HTTP/1.1\r\n" : " HTTP/1.0\r\n");
+  if (!cttp_is_token(f.name) || !cttp_is_field(f.value)) {
+    w->err = CTTP_EINVAL;
+    return false;
+  }
+  return cttp_put_str(w, f.name)
+    && cttp_put(w, ": ", 2)
+    && cttp_put_str(w, f.value)
+    && cttp_put(w, "\r\n", 2);
 }
 
-bool cttp_write_request_line(
-  struct cttp_writer* w,
-  enum cttp_method method,
-  struct cttp_str target,
-  unsigned minor
-) {
-  if (method == CTTP_M_OTHER) return false;
-  return cttp_write_request_line_tok(w, cttp_method_name(method), target, minor);
+static bool put_field_lit(cttp_writer* w, char const* name, size_t name_len, cttp_str value) {
+  return cttp_put_field(w, (cttp_header){.name = {.data = name, .len = name_len}, .value = value});
 }
 
-bool cttp_write_status_line_ex(struct cttp_writer* w, unsigned status, struct cttp_str reason) {
+bool cttp_put_chunk(cttp_writer* w, cttp_str payload) {
   if (!w) return false;
-  if (status < 100 || status > 599 || !cttp_str_is_field_content(reason)) return false;
-  if (!cttp_write_lit(w, "HTTP/1.1 ") || !write_status_digits(w, status)) return false;
-  if (reason.len > 0 && (!cttp_write_lit(w, " ") || !cttp_write_str(w, reason))) return false;
-  return cttp_write_lit(w, "\r\n");
+  if (payload.len == 0) {
+    w->err = CTTP_EINVAL;
+    return false;
+  }
+  return cttp_put_hex(w, payload.len)
+    && cttp_put(w, "\r\n", 2)
+    && cttp_put_str(w, payload)
+    && cttp_put(w, "\r\n", 2);
 }
 
-bool cttp_write_status_line(struct cttp_writer* w, unsigned status) {
-  return cttp_write_status_line_ex(w, status, cttp_status_reason(status));
+bool cttp_put_last_chunk(cttp_writer* w) {
+  return cttp_put(w, "0\r\n\r\n", 5);
 }
 
-bool cttp_write_field(struct cttp_writer* w, struct cttp_str name, struct cttp_str value) {
-  if (!w) return false;
-  if (!cttp_str_is_token(name) || !cttp_str_is_field_content(value)) return false;
-  return cttp_write_str(w, name)
-    && cttp_write_lit(w, ": ")
-    && cttp_write_str(w, value)
-    && cttp_write_lit(w, "\r\n");
+/* ---------------------------------------------------------------- the head */
+
+static bool put_status_digits(cttp_writer* w, unsigned status) {
+  char buf[3] = {
+    (char)('0' + (int)(status / 100)),
+    (char)('0' + (int)((status / 10) % 10)),
+    (char)('0' + (int)(status % 10)),
+  };
+  return cttp_put(w, buf, sizeof buf);
 }
 
-bool cttp_write_field_lit(struct cttp_writer* w, char const* name, struct cttp_str value) {
-  return cttp_write_field(w, (struct cttp_str){.data = name, .len = cstr_len(name)}, value);
+static bool put_response_line(cttp_writer* w, cttp_head const* h) {
+  cttp_str reason = h->reason.len > 0 ? h->reason : cttp_reason(h->status);
+  if (!cttp_is_field(reason)) {
+    w->err = CTTP_EINVAL;
+    return false;
+  }
+  if (!cttp_put(w, "HTTP/1.1 ", 9) || !put_status_digits(w, h->status)) return false;
+  if (reason.len > 0 && (!cttp_put(w, " ", 1) || !cttp_put_str(w, reason))) return false;
+  return cttp_put(w, "\r\n", 2);
 }
 
-bool cttp_write_content_length(struct cttp_writer* w, uint64_t length) {
-  return cttp_write_lit(w, "Content-Length: ")
-    && cttp_write_u64(w, length)
-    && cttp_write_lit(w, "\r\n");
+static bool put_request_line(cttp_writer* w, cttp_head const* h) {
+  cttp_str method = h->method == CTTP_M_OTHER ? h->token : cttp_method_name(h->method);
+  if (!cttp_is_token(method) || h->target.len == 0 || !cttp_is_target(h->target)) {
+    w->err = CTTP_EINVAL;
+    return false;
+  }
+  return cttp_put_str(w, method)
+    && cttp_put(w, " ", 1)
+    && cttp_put_str(w, h->target)
+    && cttp_put(w, " HTTP/1.1\r\n", 11);
 }
 
-bool cttp_write_connection(struct cttp_writer* w, bool keep_alive) {
-  return cttp_write_lit(w, keep_alive ? "Connection: keep-alive\r\n" : "Connection: close\r\n");
-}
-
-bool cttp_write_date(struct cttp_writer* w, int64_t unix_seconds) {
+static bool put_date(cttp_writer* w, int64_t unix_seconds) {
   char buf[CTTP_HTTP_DATE_LEN];
-  size_t len = cttp_format_http_date(unix_seconds, buf);
-  return cttp_write_lit(w, "Date: ") && cttp_write(w, buf, len) && cttp_write_lit(w, "\r\n");
+  size_t len = cttp_date_format(unix_seconds, buf);
+  if (len == 0) {
+    w->err = CTTP_EINVAL;
+    return false;
+  }
+  return cttp_put(w, "Date: ", 6) && cttp_put(w, buf, len) && cttp_put(w, "\r\n", 2);
 }
 
-bool cttp_write_end_of_head(struct cttp_writer* w) {
-  return cttp_write_lit(w, "\r\n");
+/* Field order is fixed here so every reply looks the same: Date, Connection,
+   Content-Type, whatever the caller added, then the framing. */
+static bool put_response_fields(cttp_writer* w, cttp_head const* h) {
+  if (h->date != 0 && !put_date(w, h->date)) return false;
+  if (!put_field_lit(
+        w,
+        "Connection",
+        10,
+        h->flags & CTTP_H_KEEP_ALIVE ? CTTP_LIT("keep-alive") : CTTP_LIT("close")
+      )) {
+    return false;
+  }
+  if (h->content_type.len > 0 && !put_field_lit(w, "Content-Type", 12, h->content_type)) {
+    return false;
+  }
+  for (size_t i = 0; i < h->field_count; i++) {
+    if (!cttp_put_field(w, h->fields[i])) return false;
+  }
+
+  bool bodyless = !cttp_status_body(h->status);
+  if (bodyless) return true;
+  if (h->len == CTTP_LEN_NONE) {
+    /* A HEAD reply whose length is unknown: declare neither framing rather than
+       promise a chunked body that will never be sent. */
+    if (h->flags & CTTP_H_HEAD) return true;
+    return put_field_lit(w, "Transfer-Encoding", 17, CTTP_LIT("chunked"));
+  }
+  return cttp_put(w, "Content-Length: ", 16) && cttp_put_u64(w, h->len) && cttp_put(w, "\r\n", 2);
 }
 
-bool cttp_write_chunk(struct cttp_writer* w, struct cttp_str payload) {
-  if (!w || payload.len == 0) return false;
-  return cttp_write_hex(w, payload.len)
-    && cttp_write_lit(w, "\r\n")
-    && cttp_write_str(w, payload)
-    && cttp_write_lit(w, "\r\n");
-}
-
-bool cttp_write_last_chunk(struct cttp_writer* w) {
-  return cttp_write_lit(w, "0\r\n\r\n");
-}
-
-bool cttp_write_response(
-  struct cttp_writer* w,
-  unsigned status,
-  struct cttp_str content_type,
-  struct cttp_str payload,
-  bool keep_alive
-) {
+bool cttp_head_put(cttp_writer* w, cttp_head const* h) {
   if (!w) return false;
-  bool body = cttp_status_has_body(status);
-  if (!cttp_write_status_line(w, status)) return false;
-  if (!cttp_write_connection(w, keep_alive)) return false;
-  if (content_type.len > 0 && !cttp_write_field_lit(w, "Content-Type", content_type)) return false;
-  if (body && !cttp_write_content_length(w, payload.len)) return false;
-  if (!cttp_write_end_of_head(w)) return false;
-  return body ? cttp_write_str(w, payload) : true;
-}
+  if (!h) {
+    w->err = CTTP_EINVAL;
+    return false;
+  }
+  if (h->field_count > 0 && !h->fields) {
+    w->err = CTTP_EINVAL;
+    return false;
+  }
 
-bool cttp_write_head_only(
-  struct cttp_writer* w,
-  unsigned status,
-  struct cttp_str content_type,
-  uint64_t content_length,
-  bool keep_alive
-) {
-  if (!w) return false;
-  if (!cttp_write_status_line(w, status)) return false;
-  if (!cttp_write_connection(w, keep_alive)) return false;
-  if (content_type.len > 0 && !cttp_write_field_lit(w, "Content-Type", content_type)) return false;
-  if (!cttp_write_content_length(w, content_length)) return false;
-  return cttp_write_end_of_head(w);
+  if (h->status == 0) {
+    if (!put_request_line(w, h)) return false;
+    for (size_t i = 0; i < h->field_count; i++) {
+      if (!cttp_put_field(w, h->fields[i])) return false;
+    }
+    return cttp_put(w, "\r\n", 2);
+  }
+
+  if (h->status < 100 || h->status > 599) {
+    w->err = CTTP_EINVAL;
+    return false;
+  }
+  if (!put_response_line(w, h)) return false;
+  if (!put_response_fields(w, h)) return false;
+  return cttp_put(w, "\r\n", 2);
 }

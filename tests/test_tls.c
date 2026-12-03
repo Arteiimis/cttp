@@ -2,7 +2,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "../src/h2/cttp_h2_internal.h"
 #include "cttp/cttp_h2.h"
+#include "cttp/cttp_net.h"
 #include "cttp/cttp_server.h"
 #include "cttp/cttp_tls.h"
 #include "harness.h"
@@ -14,38 +16,40 @@ struct app {
   size_t body_len;
 };
 
-static void app_request(void* user, struct cttp_stream* s) {
+static void app_request(void* user, cttp_stream* s) {
   struct app* a = user;
-  struct cttp_request const* req = cttp_stream_request(s);
+  cttp_req const* req = cttp_stream_req(s);
   a->body_len = 0;
-  if (cttp_str_eq_cstr(req->path, "/text")) {
-    CHECK(cttp_stream_respond(s, 200, CTTP_SLIT("text/plain"), CTTP_SLIT("hello")));
+  if (cttp_eq(req->path, CTTP_LIT("/text"))) {
+    cttp_reply ok =
+      {.head = {.status = 200, .content_type = CTTP_LIT("text/plain")}, .body = CTTP_LIT("hello")};
+    CHECK(cttp_stream_reply(s, &ok));
     return;
   }
-  if (cttp_str_eq_cstr(req->path, "/echo")) return; /* answered in on_end */
-  CHECK(cttp_stream_respond(s, 404, CTTP_SLIT("text/plain"), CTTP_SLIT("no")));
+  if (cttp_eq(req->path, CTTP_LIT("/echo"))) return; /* answered on the last span */
+  cttp_reply missing =
+    {.head = {.status = 404, .content_type = CTTP_LIT("text/plain")}, .body = CTTP_LIT("no")};
+  CHECK(cttp_stream_reply(s, &missing));
 }
 
-static void app_body(void* user, struct cttp_stream* s, struct cttp_str span) {
-  (void)s;
+static void app_body(void* user, cttp_stream* s, cttp_str span, bool last) {
   struct app* a = user;
   size_t room = sizeof a->body - a->body_len;
   size_t take = span.len < room ? span.len : room;
   if (take > 0) memcpy(a->body + a->body_len, span.data, take);
   a->body_len += take;
-}
-
-static void app_end(void* user, struct cttp_stream* s) {
-  struct app* a = user;
-  struct cttp_request const* req = cttp_stream_request(s);
-  if (!cttp_str_eq_cstr(req->path, "/echo")) return;
-  CHECK(
-    cttp_stream_respond(s, 200, CTTP_SLIT("text/plain"), (struct cttp_str){a->body, a->body_len})
-  );
+  if (!last) return;
+  cttp_req const* req = cttp_stream_req(s);
+  if (!cttp_eq(req->path, CTTP_LIT("/echo"))) return;
+  cttp_reply r = {
+    .head = {.status = 200, .content_type = CTTP_LIT("text/plain")},
+    .body = {a->body, a->body_len},
+  };
+  CHECK(cttp_stream_reply(s, &r));
 }
 
 struct client {
-  struct cttp_socket sock;
+  cttp_socket sock;
   SSL* ssl;
   char buf[16384];
   size_t len;
@@ -55,20 +59,20 @@ static SSL_CTX* g_client_ctx;
 static char g_h2_payload[16384];
 static char g_h2_arena[4096];
 static char g_h2_table[4096];
-static struct cttp_h2_hpack g_h2_hp;
+static cttp_h2_hpack g_h2_hp;
 
-static bool client_open(struct cttp_server* srv, struct client* cl) {
+static bool client_open(cttp_server* srv, struct client* cl) {
   memset(cl, 0, sizeof *cl);
   cl->sock.handle = -1;
-  return cttp_net_connect(&cl->sock, "127.0.0.1", cttp_server_port(srv)) == CTTP_OK;
+  return cttp_net_connect(&cl->sock, (cttp_addr){"127.0.0.1", cttp_server_port(srv)}) == CTTP_OK;
 }
 
 /* one poll step */
-static bool pump(struct cttp_server* srv) {
+static bool pump(cttp_server* srv) {
   return cttp_server_poll(srv, 5);
 }
 
-static bool tls_start(struct cttp_server* srv, struct client* cl, char const* alpn) {
+static bool tls_start(cttp_server* srv, struct client* cl, char const* alpn) {
   cl->ssl = SSL_new(g_client_ctx);
   if (!cl->ssl) return false;
   if (SSL_set_fd(cl->ssl, (int)cl->sock.handle) != 1) return false;
@@ -89,7 +93,7 @@ static bool tls_start(struct cttp_server* srv, struct client* cl, char const* al
   return false;
 }
 
-static bool tls_send(struct cttp_server* srv, struct client* cl, char const* data, size_t len) {
+static bool tls_send(cttp_server* srv, struct client* cl, char const* data, size_t len) {
   size_t off = 0;
   while (off < len) {
     int r = SSL_write(cl->ssl, data + off, (int)(len - off));
@@ -104,7 +108,7 @@ static bool tls_send(struct cttp_server* srv, struct client* cl, char const* dat
   return true;
 }
 
-static bool tls_expect(struct cttp_server* srv, struct client* cl, char const* needle) {
+static bool tls_expect(cttp_server* srv, struct client* cl, char const* needle) {
   for (int i = 0; i < 2000; i++) {
     if (cl->len > 0) {
       cl->buf[cl->len] = '\0';
@@ -123,12 +127,11 @@ static bool tls_expect(struct cttp_server* srv, struct client* cl, char const* n
   return false;
 }
 
-static bool tls_h2_frame(struct cttp_server* srv, struct client* cl, struct cttp_h2_frame* f) {
+static bool tls_h2_frame(cttp_server* srv, struct client* cl, cttp_h2_frame* f) {
   for (int i = 0; i < 4000; i++) {
     size_t used = 0;
     if (cl->len > 0) {
-      enum cttp_result r =
-        cttp_h2_frame_next(cl->buf, cl->len, CTTP_H2_MAX_FRAME_DEFAULT, f, &used);
+      cttp_result r = cttp_h2_frame_next(cl->buf, cl->len, CTTP_H2_MAX_FRAME_DEFAULT, f, &used);
       if (r == CTTP_OK) {
         if (f->length > sizeof g_h2_payload) return false;
         memcpy(g_h2_payload, f->payload, f->length);
@@ -160,36 +163,40 @@ static void client_close(struct client* cl) {
   if (cl->sock.handle >= 0) cttp_net_close(cl->sock);
 }
 
-static struct cttp_server* start(struct cttp_tls* tls, struct app* app) {
-  struct cttp_server_handler handler = {
-    .user = app,
-    .on_request = app_request,
-    .on_body = app_body,
-    .on_end = app_end,
-  };
-  struct cttp_server_config cfg = {
-    .host = "127.0.0.1",
-    .port = 0,
+static cttp_server* start(cttp_tls* tls, struct app* app) {
+  cttp_server_config cfg = {
+    .handler = {.user = app, .on_request = app_request, .on_body = app_body},
+    .addr = {.host = "127.0.0.1", .port = 0},
     .max_conns = 4,
     .max_body = 2048,
-    .idle_timeout_ms = 2000,
-    .read_timeout_ms = 2000,
+    .idle_ms = 2000,
+    .read_ms = 2000,
     .tls = tls,
     .http2 = true,
   };
-  return cttp_server_create(&cfg, &handler);
+  cttp_server* srv = nullptr;
+  if (cttp_server_open(&srv, &cfg) != CTTP_OK) return nullptr;
+  return srv;
 }
 
 TEST(tls_h1, "tls,net") {
-  struct cttp_tls* tls = cttp_tls_create(CTTP_TEST_CERT, CTTP_TEST_KEY, true);
+  cttp_tls_attach();
+  cttp_tls_config tcfg = {
+    .cert = CTTP_TEST_CERT,
+    .key = CTTP_TEST_KEY,
+    .alpn = (cttp_str[]){CTTP_LIT("h2"), CTTP_LIT("http/1.1")},
+    .alpn_count = 2,
+  };
+  cttp_tls* tls = nullptr;
+  CHECK_RESULT(cttp_tls_open(&tls, &tcfg), CTTP_OK);
   CHECK(tls != nullptr);
   if (!tls) return;
 
   struct app app;
-  struct cttp_server* srv = start(tls, &app);
+  cttp_server* srv = start(tls, &app);
   CHECK(srv != nullptr);
   if (!srv) {
-    cttp_tls_destroy(tls);
+    cttp_tls_close(tls);
     return;
   }
 
@@ -213,12 +220,7 @@ TEST(tls_h1, "tls,net") {
   char const* garbage = "GET / HTTP/1.1\r\nHost: x\r\n\r\n";
   size_t sent = 0;
   CHECK_RESULT(
-    cttp_net_sendv(
-      bad.sock,
-      &(struct cttp_slice){.data = garbage, .len = strlen(garbage)},
-      1,
-      &sent
-    ),
+    cttp_net_send(bad.sock, &(cttp_str){.data = garbage, .len = strlen(garbage)}, 1, &sent),
     CTTP_OK
   );
   for (int i = 0; i < 20; i++) CHECK(cttp_server_poll(srv, 2));
@@ -231,20 +233,28 @@ TEST(tls_h1, "tls,net") {
   CHECK(tls_expect(srv, &again, "HTTP/1.1 200"));
   client_close(&again);
 
-  cttp_server_destroy(srv);
-  cttp_tls_destroy(tls);
+  cttp_server_close(srv);
+  cttp_tls_close(tls);
 }
 
 TEST(tls_h2, "tls,net") {
-  struct cttp_tls* tls = cttp_tls_create(CTTP_TEST_CERT, CTTP_TEST_KEY, true);
+  cttp_tls_attach();
+  cttp_tls_config tcfg = {
+    .cert = CTTP_TEST_CERT,
+    .key = CTTP_TEST_KEY,
+    .alpn = (cttp_str[]){CTTP_LIT("h2"), CTTP_LIT("http/1.1")},
+    .alpn_count = 2,
+  };
+  cttp_tls* tls = nullptr;
+  CHECK_RESULT(cttp_tls_open(&tls, &tcfg), CTTP_OK);
   CHECK(tls != nullptr);
   if (!tls) return;
 
   struct app app;
-  struct cttp_server* srv = start(tls, &app);
+  cttp_server* srv = start(tls, &app);
   CHECK(srv != nullptr);
   if (!srv) {
-    cttp_tls_destroy(tls);
+    cttp_tls_close(tls);
     return;
   }
 
@@ -256,36 +266,35 @@ TEST(tls_h2, "tls,net") {
   SSL_get0_alpn_selected(cl.ssl, &proto, &proto_len);
   CHECK(proto_len == 2 && memcmp(proto, "h2", 2) == 0);
 
-  cttp_h2_hpack_init(&g_h2_hp, g_h2_table, sizeof g_h2_table, 4096);
+  cttp_h2_hpack_init(&g_h2_hp, g_h2_table, sizeof g_h2_table);
   char preface[64];
   memcpy(preface, "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n", 24);
-  struct cttp_writer w;
+  cttp_writer w;
   cttp_writer_init(&w, preface + 24, sizeof preface - 24);
-  struct cttp_h2_frame_at at;
-  CHECK(cttp_h2_frame_reserve(&w, &at, CTTP_H2_SETTINGS, 0, 0));
-  CHECK(cttp_h2_frame_commit(&w, &at));
+  cttp_h2_frame settings_frame = {.type = CTTP_H2_SETTINGS};
+  CHECK(cttp_h2_frame_reserve(&w, &settings_frame));
+  CHECK(cttp_h2_frame_commit(&w, &settings_frame));
   size_t preface_len = 24 + cttp_writer_len(&w);
   CHECK(tls_send(srv, &cl, preface, preface_len));
 
   char block[256];
-  struct cttp_writer bw;
+  cttp_writer bw;
   cttp_writer_init(&bw, block, sizeof block);
-  CHECK(cttp_h2_hpack_field(&bw, CTTP_SLIT(":method"), CTTP_SLIT("GET")));
-  CHECK(cttp_h2_hpack_field(&bw, CTTP_SLIT(":scheme"), CTTP_SLIT("https")));
-  CHECK(cttp_h2_hpack_field(&bw, CTTP_SLIT(":path"), CTTP_SLIT("/text")));
-  CHECK(cttp_h2_hpack_field(&bw, CTTP_SLIT(":authority"), CTTP_SLIT("localhost")));
+  CHECK(h2_encode_field(&bw, CTTP_LIT(":method"), CTTP_LIT("GET")));
+  CHECK(h2_encode_field(&bw, CTTP_LIT(":scheme"), CTTP_LIT("https")));
+  CHECK(h2_encode_field(&bw, CTTP_LIT(":path"), CTTP_LIT("/text")));
+  CHECK(h2_encode_field(&bw, CTTP_LIT(":authority"), CTTP_LIT("localhost")));
   char frames[512];
-  struct cttp_writer fw;
+  cttp_writer fw;
   cttp_writer_init(&fw, frames, sizeof frames);
-  CHECK(cttp_h2_frame_reserve(
-    &fw,
-    &at,
-    CTTP_H2_HEADERS,
-    CTTP_H2_FLAG_END_HEADERS | CTTP_H2_FLAG_END_STREAM,
-    1
-  ));
-  CHECK(cttp_write(&fw, block, cttp_writer_len(&bw)));
-  CHECK(cttp_h2_frame_commit(&fw, &at));
+  cttp_h2_frame headers_frame = {
+    .type = CTTP_H2_HEADERS,
+    .flags = (unsigned char)(CTTP_H2_FLAG_END_HEADERS | CTTP_H2_FLAG_END_STREAM),
+    .stream_id = 1,
+  };
+  CHECK(cttp_h2_frame_reserve(&fw, &headers_frame));
+  CHECK(cttp_put(&fw, block, cttp_writer_len(&bw)));
+  CHECK(cttp_h2_frame_commit(&fw, &headers_frame));
   CHECK(tls_send(srv, &cl, frames, cttp_writer_len(&fw)));
 
   unsigned status = 0;
@@ -293,39 +302,35 @@ TEST(tls_h2, "tls,net") {
   size_t body_len = 0;
   bool end = false;
   for (int i = 0; i < 40 && !end; i++) {
-    struct cttp_h2_frame f;
+    cttp_h2_frame f;
     CHECK(tls_h2_frame(srv, &cl, &f));
     if (f.type == CTTP_H2_SETTINGS) {
       if ((f.flags & CTTP_H2_FLAG_ACK) != 0) continue;
       char ack[16];
-      struct cttp_writer aw;
+      cttp_writer aw;
       cttp_writer_init(&aw, ack, sizeof ack);
-      CHECK(cttp_h2_write_settings_ack(&aw));
+      cttp_h2_ctl ack_ctl = {.type = CTTP_H2_SETTINGS, .flags = CTTP_H2_FLAG_ACK};
+      CHECK(cttp_h2_put_ctl(&aw, &ack_ctl));
       CHECK(tls_send(srv, &cl, ack, cttp_writer_len(&aw)));
       continue;
     }
     if (f.stream_id != 1) continue;
     if (f.type == CTTP_H2_HEADERS) {
-      struct cttp_header fields[16];
-      size_t count = 0;
-      size_t arena_used = 0;
-      CHECK_RESULT(
-        cttp_h2_hpack_decode(
-          &g_h2_hp,
-          (struct cttp_str){.data = f.payload, .len = f.length},
-          fields,
-          16,
-          &count,
-          g_h2_arena,
-          sizeof g_h2_arena,
-          &arena_used
-        ),
-        CTTP_OK
-      );
+      cttp_header fields[16];
+      cttp_h2_hpack_ctx ctx = {
+        .hp = &g_h2_hp,
+        .block = {.data = f.payload, .len = f.length},
+        .fields = fields,
+        .field_cap = 16,
+        .arena = g_h2_arena,
+        .arena_cap = sizeof g_h2_arena,
+      };
+      CHECK_RESULT(cttp_h2_hpack_get(&ctx), CTTP_OK);
+      size_t count = ctx.field_count;
       for (size_t k = 0; k < count; k++) {
         uint64_t v = 0;
-        if (!cttp_str_eq_cstr(fields[k].name, ":status")) continue;
-        if (cttp_str_to_u64(fields[k].value, &v) == CTTP_OK) status = (unsigned)v;
+        if (!cttp_eq(fields[k].name, CTTP_LIT(":status"))) continue;
+        if (cttp_u64(fields[k].value, &v) == CTTP_OK) status = (unsigned)v;
       }
     } else if (f.type == CTTP_H2_DATA) {
       if (body_len + f.length <= sizeof body) {
@@ -340,13 +345,13 @@ TEST(tls_h2, "tls,net") {
   CHECK(body_len == 5 && memcmp(body, "hello", 5) == 0);
 
   client_close(&cl);
-  cttp_server_destroy(srv);
-  cttp_tls_destroy(tls);
+  cttp_server_close(srv);
+  cttp_tls_close(tls);
 }
 
 /* opened only when a TLS test is selected */
 static void suite_setup(void) {
-  CHECK(cttp_tls_init());
+  cttp_tls_attach();
   g_client_ctx = SSL_CTX_new(TLS_client_method());
   CHECK(g_client_ctx != nullptr);
   if (g_client_ctx) SSL_CTX_set_verify(g_client_ctx, SSL_VERIFY_NONE, nullptr);
@@ -354,7 +359,6 @@ static void suite_setup(void) {
 
 static void suite_teardown(void) {
   if (g_client_ctx) SSL_CTX_free(g_client_ctx);
-  cttp_tls_shutdown();
 }
 
 SETUP(suite_setup)

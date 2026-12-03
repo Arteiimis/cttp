@@ -7,8 +7,14 @@
 #include <openssl/err.h>
 #include <openssl/ssl.h>
 
+#include "cttp/cttp_net.h"
+
 struct cttp_tls {
   SSL_CTX* ctx;
+  /* The ALPN list in wire form (length byte, protocol), the server's own
+     preference order. */
+  unsigned char alpn[96];
+  size_t alpn_len;
 };
 
 struct cttp_tls_conn {
@@ -17,8 +23,11 @@ struct cttp_tls_conn {
   bool h2;
 };
 
-/* Prefers h2 when the client offers it, then http/1.1. A client that offers
-   neither gets no ALPN answer and lands on the h1 path anyway. */
+static int clamp_int(size_t n) {
+  return n > (size_t)INT_MAX ? INT_MAX : (int)n;
+}
+
+/* Serves the first configured protocol the client also offers. */
 static int alpn_select(
   SSL* ssl,
   unsigned char const** out,
@@ -28,84 +37,104 @@ static int alpn_select(
   void* arg
 ) {
   (void)ssl;
-  (void)arg;
-  static unsigned char const H2[] = {'h', '2'};
-  static unsigned char const H1[] = {'h', 't', 't', 'p', '/', '1', '.', '1'};
+  struct cttp_tls const* tls = arg;
+  if (!tls || tls->alpn_len == 0) return SSL_TLSEXT_ERR_NOACK;
 
-  unsigned char const* p = in;
-  size_t left = len;
-  for (int pass = 0; pass < 2; pass++) {
-    unsigned char const* want = pass == 0 ? H2 : H1;
-    size_t want_len = pass == 0 ? sizeof H2 : sizeof H1;
-    p = in;
-    left = len;
-    while (left >= 1 && left >= (size_t)p[0] + 1) {
-      if (p[0] == want_len && memcmp(p + 1, want, want_len) == 0) {
-        *out = want;
-        *outlen = (unsigned char)want_len;
+  unsigned char const* mine = tls->alpn;
+  size_t mine_left = tls->alpn_len;
+  while (mine_left >= 1 && mine_left >= (size_t)mine[0] + 1) {
+    unsigned char const* theirs = in;
+    size_t theirs_left = len;
+    while (theirs_left >= 1 && theirs_left >= (size_t)theirs[0] + 1) {
+      if (theirs[0] == mine[0] && memcmp(theirs + 1, mine + 1, mine[0]) == 0) {
+        *out = mine + 1;
+        *outlen = mine[0];
         return SSL_TLSEXT_ERR_OK;
       }
-      left -= (size_t)p[0] + 1;
-      p += (size_t)p[0] + 1;
+      theirs_left -= (size_t)theirs[0] + 1;
+      theirs += (size_t)theirs[0] + 1;
     }
+    mine_left -= (size_t)mine[0] + 1;
+    mine += (size_t)mine[0] + 1;
   }
   return SSL_TLSEXT_ERR_NOACK;
 }
 
-static int clamp_int(size_t n) {
-  return n > (size_t)INT_MAX ? INT_MAX : (int)n;
-}
-
 /* Static, because the socket layer keeps the pointer: a compound literal would
-   dangle as soon as this expression ended. */
-static struct cttp_net_tls const TLS_OPS = {
-  .open = cttp_tls_open,
-  .handshake = cttp_tls_handshake,
-  .is_h2 = cttp_tls_is_h2,
-  .recv = cttp_tls_recv,
-  .sendv = cttp_tls_sendv,
-  .close = cttp_tls_close,
+   dangle as soon as the expression that made it ended. */
+static void* conn_open(void* ctx, cttp_socket sock);
+static cttp_result conn_handshake(void* conn, bool* want_write);
+static bool conn_is_h2(void* conn);
+static cttp_result conn_recv(void* conn, char* buf, size_t cap, size_t* got);
+static cttp_result conn_send(void* conn, cttp_str const* parts, size_t count, size_t* sent);
+static void conn_close(void* conn);
+
+static cttp_transport const TRANSPORT = {
+  .open = conn_open,
+  .handshake = conn_handshake,
+  .is_h2 = conn_is_h2,
+  .recv = conn_recv,
+  .send = conn_send,
+  .close = conn_close,
 };
 
-bool cttp_tls_init(void) {
+void cttp_tls_attach(void) {
+  cttp_net_set_transport(&TRANSPORT);
+}
+
+static bool init_once(void) {
   unsigned long const flags = OPENSSL_INIT_LOAD_SSL_STRINGS | OPENSSL_INIT_LOAD_CRYPTO_STRINGS;
   return OPENSSL_init_ssl(flags, nullptr) == 1;
 }
 
-void cttp_tls_shutdown(void) { }
+cttp_result cttp_tls_open(cttp_tls** out, cttp_tls_config const* cfg) {
+  if (!out || !cfg || !cfg->cert || !cfg->key) return CTTP_EINVAL;
+  *out = nullptr;
+  if (!init_once()) return CTTP_EPROTO;
 
-struct cttp_tls* cttp_tls_create(char const* cert_file, char const* key_file, bool alpn_h2) {
-  if (!cert_file || !key_file || !cttp_tls_init()) return nullptr;
   struct cttp_tls* tls = calloc(1, sizeof *tls);
-  if (!tls) return nullptr;
+  if (!tls) return CTTP_ENOSPC;
   tls->ctx = SSL_CTX_new(TLS_server_method());
-  if (!tls->ctx) {
-    free(tls);
-    return nullptr;
-  }
+  if (!tls->ctx) goto fail;
+
   SSL_CTX_set_min_proto_version(tls->ctx, TLS1_2_VERSION);
   SSL_CTX_set_options(tls->ctx, SSL_OP_NO_RENEGOTIATION);
-  if (SSL_CTX_use_certificate_chain_file(tls->ctx, cert_file) != 1) goto fail;
-  if (SSL_CTX_use_PrivateKey_file(tls->ctx, key_file, SSL_FILETYPE_PEM) != 1) goto fail;
+  if (SSL_CTX_use_certificate_chain_file(tls->ctx, cfg->cert) != 1) goto fail;
+  if (SSL_CTX_use_PrivateKey_file(tls->ctx, cfg->key, SSL_FILETYPE_PEM) != 1) goto fail;
   if (SSL_CTX_check_private_key(tls->ctx) != 1) goto fail;
-  if (alpn_h2) SSL_CTX_set_alpn_select_cb(tls->ctx, alpn_select, nullptr);
-  cttp_net_set_tls(&TLS_OPS);
-  return tls;
+
+  if (cfg->verify_client) {
+    SSL_CTX_set_verify(tls->ctx, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, nullptr);
+    if (cfg->ca && SSL_CTX_load_verify_locations(tls->ctx, cfg->ca, nullptr) != 1) goto fail;
+  }
+
+  for (size_t i = 0; i < cfg->alpn_count; i++) {
+    cttp_str p = cfg->alpn[i];
+    if (p.len == 0 || p.len > 32) goto fail;
+    if (tls->alpn_len + 1 + p.len > sizeof tls->alpn) goto fail;
+    tls->alpn[tls->alpn_len++] = (unsigned char)p.len;
+    memcpy(tls->alpn + tls->alpn_len, p.data, p.len);
+    tls->alpn_len += p.len;
+  }
+  if (tls->alpn_len > 0) SSL_CTX_set_alpn_select_cb(tls->ctx, alpn_select, tls);
+
+  *out = tls;
+  return CTTP_OK;
 
 fail:
   SSL_CTX_free(tls->ctx);
   free(tls);
-  return nullptr;
+  return CTTP_EPROTO;
 }
 
-void cttp_tls_destroy(struct cttp_tls* tls) {
+void cttp_tls_close(cttp_tls* tls) {
   if (!tls) return;
   SSL_CTX_free(tls->ctx);
   free(tls);
 }
 
-void* cttp_tls_open(void* ctx, struct cttp_socket sock) {
-  struct cttp_tls const* tls = ctx;
+static void* conn_open(void* ctx, cttp_socket sock) {
+  cttp_tls const* tls = ctx;
   if (!tls || sock.handle < 0) return nullptr;
   struct cttp_tls_conn* c = calloc(1, sizeof *c);
   if (!c) return nullptr;
@@ -126,7 +155,7 @@ void* cttp_tls_open(void* ctx, struct cttp_socket sock) {
   return c;
 }
 
-enum cttp_result cttp_tls_handshake(void* conn, bool* want_write) {
+static cttp_result conn_handshake(void* conn, bool* want_write) {
   struct cttp_tls_conn* c = conn;
   if (!c || !want_write) return CTTP_EINVAL;
   if (c->done) return CTTP_OK;
@@ -154,12 +183,12 @@ enum cttp_result cttp_tls_handshake(void* conn, bool* want_write) {
   return CTTP_EPROTO;
 }
 
-bool cttp_tls_is_h2(void* conn) {
+static bool conn_is_h2(void* conn) {
   struct cttp_tls_conn const* c = conn;
   return c && c->h2;
 }
 
-enum cttp_result cttp_tls_recv(void* conn, char* buf, size_t cap, size_t* got) {
+static cttp_result conn_recv(void* conn, char* buf, size_t cap, size_t* got) {
   struct cttp_tls_conn* c = conn;
   if (!c || !buf || !got || cap == 0) return CTTP_EINVAL;
   *got = 0;
@@ -173,13 +202,12 @@ enum cttp_result cttp_tls_recv(void* conn, char* buf, size_t cap, size_t* got) {
   switch (SSL_get_error(c->ssl, r)) {
     case SSL_ERROR_WANT_READ  :
     case SSL_ERROR_WANT_WRITE : return CTTP_NEED_MORE;
-    case SSL_ERROR_ZERO_RETURN: return CTTP_EDONE;
+    case SSL_ERROR_ZERO_RETURN: return CTTP_ECLOSED;
     default                   : return CTTP_EPROTO;
   }
 }
 
-enum cttp_result
-cttp_tls_sendv(void* conn, struct cttp_slice const* parts, size_t count, size_t* sent) {
+static cttp_result conn_send(void* conn, cttp_str const* parts, size_t count, size_t* sent) {
   struct cttp_tls_conn* c = conn;
   if (!c || !parts || !sent || count == 0) return CTTP_EINVAL;
   *sent = 0;
@@ -188,6 +216,7 @@ cttp_tls_sendv(void* conn, struct cttp_slice const* parts, size_t count, size_t*
     size_t off = 0;
     while (off < parts[i].len) {
       ERR_clear_error();
+
       int r = SSL_write(c->ssl, parts[i].data + off, clamp_int(parts[i].len - off));
       if (r <= 0) {
         int err = SSL_get_error(c->ssl, r);
@@ -201,7 +230,7 @@ cttp_tls_sendv(void* conn, struct cttp_slice const* parts, size_t count, size_t*
   return CTTP_OK;
 }
 
-void cttp_tls_close(void* conn) {
+static void conn_close(void* conn) {
   struct cttp_tls_conn* c = conn;
   if (!c) return;
   if (c->ssl) {

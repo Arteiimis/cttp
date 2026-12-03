@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "../src/h2/cttp_h2_internal.h"
 #include "cttp/cttp_h2.h"
 
 SUITE("h2_frame")
@@ -24,7 +25,7 @@ static size_t from_hex(char const* hex, char* out, size_t cap) {
   return n;
 }
 
-static void expect_bytes(struct cttp_writer const* w, char const* hex) {
+static void expect_bytes(cttp_writer const* w, char const* hex) {
   char want[256];
   size_t want_len = from_hex(hex, want, sizeof want);
   CHECK(want_len != SIZE_MAX);
@@ -37,7 +38,7 @@ TEST(parse, "h2") {
   size_t len = from_hex("000000040100000000", bytes, sizeof bytes); /* SETTINGS ack */
   CHECK(len == 9);
 
-  struct cttp_h2_frame frame;
+  cttp_h2_frame frame;
   size_t used = 0;
   CHECK_RESULT(cttp_h2_frame_next(bytes, len, CTTP_H2_MAX_FRAME_DEFAULT, &frame, &used), CTTP_OK);
   CHECK(used == 9);
@@ -79,60 +80,68 @@ TEST(parse, "h2") {
 
 TEST(writers, "h2") {
   char buf[256];
-  struct cttp_writer w;
+  cttp_writer w;
 
-  struct cttp_h2_setting settings[2] = {
+  cttp_h2_setting settings[2] = {
     {.id = CTTP_H2_SET_HEADER_TABLE_SIZE, .value = 4096},
     {.id = CTTP_H2_SET_ENABLE_PUSH, .value = 0},
   };
   cttp_writer_init(&w, buf, sizeof buf);
-  CHECK(cttp_h2_write_settings(&w, settings, 2));
+  cttp_h2_ctl ctl = {.type = CTTP_H2_SETTINGS, .settings = settings, .setting_count = 2};
+  CHECK(cttp_h2_put_ctl(&w, &ctl));
   expect_bytes(&w, "00000c040000000000000100001000000200000000");
 
   cttp_writer_init(&w, buf, sizeof buf);
-  CHECK(cttp_h2_write_settings_ack(&w));
+  ctl = (cttp_h2_ctl){.type = CTTP_H2_SETTINGS, .flags = CTTP_H2_FLAG_ACK};
+  CHECK(cttp_h2_put_ctl(&w, &ctl));
   expect_bytes(&w, "000000040100000000");
 
   cttp_writer_init(&w, buf, sizeof buf);
-  CHECK(cttp_h2_write_ping(&w, true, "12345678"));
+  ctl = (cttp_h2_ctl){.type = CTTP_H2_PING, .flags = CTTP_H2_FLAG_ACK, .tag = "12345678"};
+  CHECK(cttp_h2_put_ctl(&w, &ctl));
   expect_bytes(&w, "0000080601000000003132333435363738");
 
   cttp_writer_init(&w, buf, sizeof buf);
-  CHECK(cttp_h2_write_window_update(&w, 5, 1000));
+  ctl = (cttp_h2_ctl){.type = CTTP_H2_WINDOW_UPDATE, .stream_id = 5, .value = 1000};
+  CHECK(cttp_h2_put_ctl(&w, &ctl));
   expect_bytes(&w, "000004080000000005000003e8");
-  CHECK(!cttp_h2_write_window_update(&w, 5, 0));
+  ctl.value = 0;
+  CHECK(!cttp_h2_put_ctl(&w, &ctl));
 
   cttp_writer_init(&w, buf, sizeof buf);
-  CHECK(cttp_h2_write_rst_stream(&w, 3, CTTP_H2_CANCEL));
+  ctl = (cttp_h2_ctl){.type = CTTP_H2_RST_STREAM, .stream_id = 3, .value = CTTP_H2_CANCEL};
+  CHECK(cttp_h2_put_ctl(&w, &ctl));
   expect_bytes(&w, "00000403000000000300000008");
-  CHECK(!cttp_h2_write_rst_stream(&w, 0, CTTP_H2_CANCEL));
+  ctl.stream_id = 0;
+  CHECK(!cttp_h2_put_ctl(&w, &ctl));
 
   cttp_writer_init(&w, buf, sizeof buf);
-  CHECK(cttp_h2_write_goaway(&w, 5, CTTP_H2_NO_ERROR));
+  ctl = (cttp_h2_ctl){.type = CTTP_H2_GOAWAY, .value = 5, .stream_id = CTTP_H2_NO_ERROR};
+  CHECK(cttp_h2_put_ctl(&w, &ctl));
   expect_bytes(&w, "0000080700000000000000000500000000");
 
   cttp_writer_init(&w, buf, sizeof buf);
-  CHECK(cttp_h2_write_data_head(&w, 1, 32, true));
+  CHECK(cttp_h2_put_data(&w, 1, 32, true));
   expect_bytes(&w, "000020000100000001");
-  CHECK(!cttp_h2_write_data_head(&w, 1, CTTP_H2_MAX_FRAME_DEFAULT + 1, false));
+  CHECK(!cttp_h2_put_data(&w, 1, 0x1000000u, false));
 
   cttp_writer_init(&w, buf, sizeof buf);
-  struct cttp_h2_frame_at at;
-  CHECK(cttp_h2_frame_reserve(&w, &at, CTTP_H2_HEADERS, CTTP_H2_FLAG_END_HEADERS, 7));
-  CHECK(cttp_write_lit(&w, "abc"));
-  CHECK(cttp_h2_frame_commit(&w, &at));
+  cttp_h2_frame f = {.type = CTTP_H2_HEADERS, .flags = CTTP_H2_FLAG_END_HEADERS, .stream_id = 7};
+  CHECK(cttp_h2_frame_reserve(&w, &f));
+  CHECK(cttp_put(&w, "abc", 3));
+  CHECK(cttp_h2_frame_commit(&w, &f));
   expect_bytes(&w, "000003010400000007616263");
 }
-
 TEST(roundtrip, "h2") {
   char buf[256];
-  struct cttp_writer w;
-  struct cttp_h2_frame frame;
+  cttp_writer w;
+  cttp_h2_frame frame;
   size_t used = 0;
 
-  struct cttp_h2_setting settings[1] = {{.id = CTTP_H2_SET_MAX_FRAME_SIZE, .value = 16384}};
+  cttp_h2_setting settings[1] = {{.id = CTTP_H2_SET_MAX_FRAME_SIZE, .value = 16384}};
   cttp_writer_init(&w, buf, sizeof buf);
-  CHECK(cttp_h2_write_settings(&w, settings, 1));
+  cttp_h2_ctl one = {.type = CTTP_H2_SETTINGS, .settings = settings, .setting_count = 1};
+  CHECK(cttp_h2_put_ctl(&w, &one));
   CHECK_RESULT(
     cttp_h2_frame_next(buf, cttp_writer_len(&w), CTTP_H2_MAX_FRAME_DEFAULT, &frame, &used),
     CTTP_OK
@@ -144,7 +153,8 @@ TEST(roundtrip, "h2") {
   CHECK((unsigned char)frame.payload[2] == 0x00 && (unsigned char)frame.payload[5] == 0x00);
 
   cttp_writer_init(&w, buf, sizeof buf);
-  CHECK(cttp_h2_write_goaway(&w, 9, CTTP_H2_ENHANCE_YOUR_CALM));
+  cttp_h2_ctl away = {.type = CTTP_H2_GOAWAY, .value = 9, .stream_id = CTTP_H2_ENHANCE_YOUR_CALM};
+  CHECK(cttp_h2_put_ctl(&w, &away));
   CHECK_RESULT(
     cttp_h2_frame_next(buf, cttp_writer_len(&w), CTTP_H2_MAX_FRAME_DEFAULT, &frame, &used),
     CTTP_OK
@@ -168,9 +178,9 @@ TEST(fuzz, "h2,fuzz") {
   for (int round = 0; round < 20000; round++) {
     size_t len = xorshift() % sizeof bytes;
     for (size_t i = 0; i < len; i++) bytes[i] = (char)(xorshift() & 0xFF);
-    struct cttp_h2_frame frame;
+    cttp_h2_frame frame;
     size_t used = 0;
-    enum cttp_result r = cttp_h2_frame_next(bytes, len, CTTP_H2_MAX_FRAME_DEFAULT, &frame, &used);
+    cttp_result r = cttp_h2_frame_next(bytes, len, CTTP_H2_MAX_FRAME_DEFAULT, &frame, &used);
     CHECK(r == CTTP_OK || r == CTTP_NEED_MORE || r == CTTP_EPROTO);
     if (r == CTTP_OK) {
       CHECK(used <= len);

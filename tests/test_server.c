@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "../src/h2/cttp_h2_internal.h"
 #include "cttp/cttp_h2.h"
 #include "cttp/cttp_net.h"
 #include "cttp/cttp_server.h"
@@ -41,121 +42,132 @@ struct app {
 
 static struct app g_app;
 
-static void app_open(void* user, struct cttp_conn* c) {
+static void app_open(void* user, cttp_conn* c) {
   (void)user;
   (void)c;
 }
 
-static void app_request(void* user, struct cttp_stream* s) {
+static bool reply(cttp_stream* s, unsigned status, cttp_str type, cttp_str body, unsigned flags) {
+  cttp_reply r = {
+    .head = {.status = status, .content_type = type},
+    .body = body,
+    .flags = flags,
+  };
+  return cttp_stream_reply(s, &r);
+}
+
+/* A generated body: the handler owns the bytes as long as the connection needs
+   them, and never learns how much of it is in flight. */
+enum {
+  STREAM_BODY = 40000
+};
+
+static size_t g_stream_left;
+
+static size_t stream_read(void* ctx, char* dst, size_t cap) {
+  (void)ctx;
+  size_t n = g_stream_left < cap ? g_stream_left : cap;
+  memset(dst, 's', n);
+  g_stream_left -= n;
+  return n;
+}
+
+static void app_request(void* user, cttp_stream* s) {
   struct app* app = user;
-  struct cttp_request const* req = cttp_stream_request(s);
+  cttp_req const* req = cttp_stream_req(s);
   app->body_bytes = 0;
   app->alias_target = req->target.data;
   app->alias_body = nullptr;
   app->alias_len = 0;
-  if (cttp_str_eq_cstr(req->path, "/alias")) return;
+  if (cttp_eq(req->path, CTTP_LIT("/alias"))) return;
 
-  if (cttp_str_eq_cstr(req->path, "/text")) {
-    (void)cttp_stream_respond(s, 200, CTTP_SLIT("text/plain"), CTTP_SLIT("hello"));
+  if (cttp_eq(req->path, CTTP_LIT("/text"))) {
+    (void)reply(s, 200, CTTP_LIT("text/plain"), CTTP_LIT("hello"), 0);
     return;
   }
-  if (cttp_str_eq_cstr(req->path, "/text-copy")) {
-    /* a stack buffer: reply_copy has to own the bytes before it returns */
+  if (cttp_eq(req->path, CTTP_LIT("/text-copy"))) {
+    /* a stack buffer: the copy form has to own the bytes before it returns */
     char scratch[32];
     int n = snprintf(scratch, sizeof scratch, "copied %d", 42);
-    (void)cttp_stream_respond_copy(s, 200, CTTP_SLIT("text/plain"), scratch, n > 0 ? (size_t)n : 0);
+    (void)reply(
+      s,
+      200,
+      CTTP_LIT("text/plain"),
+      (cttp_str){scratch, n > 0 ? (size_t)n : 0},
+      CTTP_R_COPY
+    );
     return;
   }
-  if (cttp_str_eq_cstr(req->path, "/extra")) {
-    struct cttp_header extra[] = {
-      {.name = CTTP_SLIT("Set-Cookie"), .value = CTTP_SLIT("a=1")},
-      {.name = CTTP_SLIT("X-Test"), .value = CTTP_SLIT("yes")},
+  if (cttp_eq(req->path, CTTP_LIT("/extra"))) {
+    cttp_header extra[] = {
+      {CTTP_LIT("Set-Cookie"), CTTP_LIT("a=1")},
+      {CTTP_LIT("X-Test"), CTTP_LIT("yes")},
     };
-    (void)cttp_stream_respond_fields(
-      s,
-      200,
-      CTTP_SLIT("text/plain"),
-      CTTP_SLIT("ok"),
-      extra,
-      sizeof extra / sizeof extra[0]
-    );
+    cttp_reply r = {
+      .head =
+        {.status = 200,
+         .content_type = CTTP_LIT("text/plain"),
+         .fields = extra,
+         .field_count = sizeof extra / sizeof extra[0]},
+      .body = CTTP_LIT("ok"),
+    };
+    (void)cttp_stream_reply(s, &r);
     return;
   }
-  if (cttp_str_eq_cstr(req->path, "/big")) {
-    (void)cttp_stream_respond(
-      s,
-      200,
-      CTTP_SLIT("text/plain"),
-      (struct cttp_str){.data = g_big, .len = sizeof g_big}
-    );
+  if (cttp_eq(req->path, CTTP_LIT("/big"))) {
+    (void)reply(s, 200, CTTP_LIT("text/plain"), (cttp_str){g_big, sizeof g_big}, 0);
     return;
   }
-  if (cttp_str_eq_cstr(req->path, "/huge")) {
-    (void)cttp_stream_respond(
-      s,
-      200,
-      CTTP_SLIT("application/octet-stream"),
-      (struct cttp_str){.data = g_huge, .len = sizeof g_huge}
-    );
+  if (cttp_eq(req->path, CTTP_LIT("/huge"))) {
+    (void)reply(s, 200, CTTP_LIT("application/octet-stream"), (cttp_str){g_huge, sizeof g_huge}, 0);
     return;
   }
-  if (cttp_str_eq_cstr(req->path, "/echo")) return;    /* answered in app_end */
-  if (cttp_str_eq_cstr(req->path, "/nothing")) return; /* answered by nobody */
-  if (cttp_str_eq_cstr(req->path, "/manual")) {
-    struct cttp_writer* w = cttp_stream_writer(s);
-    bool keep = req->keep_alive;
-    if (
-      cttp_write_status_line(w, 200)
-      && cttp_write_field_lit(w, "X-Manual", CTTP_SLIT("yes"))
-      && cttp_write_connection(w, keep)
-      && cttp_write_content_length(w, 6)
-      && cttp_write_end_of_head(w)
-      && cttp_write_lit(w, "manual")
-    ) {
-      (void)cttp_stream_send(s, keep);
-    }
+  if (cttp_eq(req->path, CTTP_LIT("/stream"))) {
+    g_stream_left = STREAM_BODY;
+    cttp_reply r = {
+      .head =
+        {.status = 200, .content_type = CTTP_LIT("application/octet-stream"), .len = CTTP_LEN_NONE},
+      .source = {.ctx = nullptr, .read = stream_read},
+    };
+    (void)cttp_stream_reply(s, &r);
     return;
   }
-  (void)cttp_stream_respond(s, 404, CTTP_SLIT("text/plain"), CTTP_SLIT("not found"));
+  if (cttp_eq(req->path, CTTP_LIT("/echo"))) return;    /* answered on the last span */
+  if (cttp_eq(req->path, CTTP_LIT("/nothing"))) return; /* answered by nobody */
+  (void)reply(s, 404, CTTP_LIT("text/plain"), CTTP_LIT("not found"), 0);
 }
 
 /* finished: a second answer must be refused */
-static void app_finish(void* user, struct cttp_stream* s) {
+static void app_finish(void* user, cttp_stream* s) {
   struct app* app = user;
   app->finishes++;
   app->answered_after_finish =
-    cttp_stream_respond(s, 200, CTTP_STR_EMPTY, CTTP_SLIT("late")) || app->answered_after_finish;
+    reply(s, 200, CTTP_NIL, CTTP_LIT("late"), 0) || app->answered_after_finish;
 }
 
-static void app_body(void* user, struct cttp_stream* s, struct cttp_str chunk) {
-  (void)s;
+static void app_body(void* user, cttp_stream* s, cttp_str span, bool last) {
   struct app* app = user;
-  app->alias_body = chunk.data;
-  app->alias_len = chunk.len;
-  if (app->body_bytes + chunk.len <= sizeof app->body) {
-    memcpy(app->body + app->body_bytes, chunk.data, chunk.len);
+  if (span.len > 0) {
+    app->alias_body = span.data;
+    app->alias_len = span.len;
+    if (app->body_bytes + span.len <= sizeof app->body) {
+      memcpy(app->body + app->body_bytes, span.data, span.len);
+    }
+    app->body_bytes += span.len;
   }
-  app->body_bytes += chunk.len;
-}
+  if (!last) return;
 
-static void app_end(void* user, struct cttp_stream* s) {
-  struct app* app = user;
-  if (cttp_str_eq_cstr(cttp_stream_request(s)->path, "/alias")) {
-    (void)cttp_stream_respond(s, 200, CTTP_SLIT("text/plain"), CTTP_SLIT("aliased"));
+  cttp_req const* req = cttp_stream_req(s);
+  if (cttp_eq(req->path, CTTP_LIT("/alias"))) {
+    (void)reply(s, 200, CTTP_LIT("text/plain"), CTTP_LIT("aliased"), 0);
     return;
   }
-  if (!cttp_str_eq_cstr(cttp_stream_request(s)->path, "/echo")) return;
+  if (!cttp_eq(req->path, CTTP_LIT("/echo"))) return;
   size_t len = app->body_bytes < sizeof app->body ? app->body_bytes : sizeof app->body;
-  (void)cttp_stream_respond(
-    s,
-    200,
-    CTTP_SLIT("text/plain"),
-    (struct cttp_str){.data = app->body, .len = len}
-  );
+  (void)reply(s, 200, CTTP_LIT("text/plain"), (cttp_str){app->body, len}, 0);
 }
-
 struct client {
-  struct cttp_socket sock;
+  cttp_socket sock;
   char buf[16384];
   size_t len;
 };
@@ -171,48 +183,47 @@ struct reply {
   char body[4096];
 };
 
-static struct cttp_server_config test_cfg(void) {
-  return (struct cttp_server_config){
-    .host = "127.0.0.1",
-    .port = 0,
+static cttp_server_config test_cfg(void) {
+  return (cttp_server_config){
+    .addr = {.host = "127.0.0.1", .port = 0},
     .max_conns = 4,
     .max_body = 2048,
-    .idle_timeout_ms = 300,
-    .read_timeout_ms = 300,
+    .idle_ms = 300,
+    .read_ms = 300,
   };
 }
 
-static struct cttp_server* start_server(struct cttp_server_config cfg) {
-  struct cttp_server_handler handler = {
+static cttp_server* start_server(cttp_server_config cfg) {
+  cfg.handler = (cttp_handler){
     .user = &g_app,
     .on_open = app_open,
     .on_request = app_request,
     .on_body = app_body,
-    .on_end = app_end,
     .on_finish = app_finish,
   };
-  return cttp_server_create(&cfg, &handler);
+  cttp_server* srv = nullptr;
+  if (cttp_server_open(&srv, &cfg) != CTTP_OK) return nullptr;
+  return srv;
 }
-
-static bool client_open(struct cttp_server* srv, struct client* cl) {
+static bool client_open(cttp_server* srv, struct client* cl) {
   memset(cl, 0, sizeof *cl);
   cl->sock.handle = -1;
-  return cttp_net_connect(&cl->sock, "127.0.0.1", cttp_server_port(srv)) == CTTP_OK;
+  return cttp_net_connect(&cl->sock, (cttp_addr){"127.0.0.1", cttp_server_port(srv)}) == CTTP_OK;
 }
 
-static bool client_write(struct cttp_server* srv, struct client* cl, char const* data, size_t len) {
-  int64_t deadline = cttp_net_monotonic_ms() + 5000;
+static bool client_write(cttp_server* srv, struct client* cl, char const* data, size_t len) {
+  int64_t deadline = cttp_net_ms() + 5000;
   size_t sent = 0;
   while (sent < len) {
-    struct cttp_slice part = {.data = data + sent, .len = len - sent};
+    cttp_str part = {.data = data + sent, .len = len - sent};
     size_t n = 0;
-    enum cttp_result r = cttp_net_sendv(cl->sock, &part, 1, &n);
+    cttp_result r = cttp_net_send(cl->sock, &part, 1, &n);
     if (r == CTTP_OK) {
       sent += n;
       continue;
     }
     if (r != CTTP_NEED_MORE) return false;
-    if (cttp_net_monotonic_ms() > deadline) return false;
+    if (cttp_net_ms() > deadline) return false;
     (void)cttp_server_poll(srv, 5);
   }
   return true;
@@ -221,38 +232,40 @@ static bool client_write(struct cttp_server* srv, struct client* cl, char const*
 #define SEND(srv, cl, lit) client_write(srv, cl, lit, sizeof lit - 1)
 
 /* no_body is for HEAD */
-static bool
-client_next_ex(struct cttp_server* srv, struct client* cl, struct reply* out, bool no_body) {
-  int64_t deadline = cttp_net_monotonic_ms() + 5000;
+static bool client_next_ex(cttp_server* srv, struct client* cl, struct reply* out, bool no_body) {
+  int64_t deadline = cttp_net_ms() + 5000;
   for (;;) {
-    size_t head_len = 0;
-    if (cl->len > 0 && cttp_head_scan(cl->buf, cl->len, &head_len) == CTTP_OK) {
-      struct cttp_header fields[32];
-      struct cttp_response res;
-      if (cttp_response_parse(cl->buf, cl->len, &res, fields, 32) == CTTP_OK) {
-        bool framed = cttp_status_has_body(res.status) && !no_body;
-        size_t body_len = framed && res.body.kind == CTTP_BODY_LENGTH ? (size_t)res.body.length : 0;
+    if (cl->len > 0) {
+      cttp_header fields[32];
+      cttp_res res;
+      res.fields = fields;
+      res.field_cap = 32;
+      size_t head_len = 0;
+      if (cttp_res_parse(&res, cl->buf, cl->len) == CTTP_OK) {
+        head_len = res.head_len;
+        bool framed = cttp_status_body(res.status) && !no_body;
+        size_t body_len = framed && res.body.kind == CTTP_BODY_LENGTH ? (size_t)res.body.len : 0;
         size_t need = head_len + body_len;
         if (cl->len >= need) {
           out->status = res.status;
-          out->keep_alive = res.keep_alive;
+          out->keep_alive = (res.flags & CTTP_F_KEEP_ALIVE);
           out->content_length = 0;
           size_t cursor = 0;
-          struct cttp_str value;
+          cttp_str value;
           out->has_date =
-            cttp_header_next(fields, res.header_count, CTTP_SLIT("date"), &cursor, &value);
+            cttp_field_next(fields, res.field_count, CTTP_LIT("date"), &cursor, &value);
           if (
-            cttp_header_next(fields, res.header_count, CTTP_SLIT("content-length"), &cursor, &value)
+            cttp_field_next(fields, res.field_count, CTTP_LIT("content-length"), &cursor, &value)
           ) {
             uint64_t n = 0;
-            if (cttp_str_to_u64(value, &n) == CTTP_OK) out->content_length = (size_t)n;
+            if (cttp_u64(value, &n) == CTTP_OK) out->content_length = (size_t)n;
           }
           cursor = 0;
           out->has_cookie =
-            cttp_header_next(fields, res.header_count, CTTP_SLIT("set-cookie"), &cursor, &value);
+            cttp_field_next(fields, res.field_count, CTTP_LIT("set-cookie"), &cursor, &value);
           cursor = 0;
           out->has_xtest =
-            cttp_header_next(fields, res.header_count, CTTP_SLIT("x-test"), &cursor, &value);
+            cttp_field_next(fields, res.field_count, CTTP_LIT("x-test"), &cursor, &value);
           out->body_len = body_len < sizeof out->body ? body_len : sizeof out->body;
           if (out->body_len > 0) memcpy(out->body, cl->buf + head_len, out->body_len);
           size_t left = cl->len - need;
@@ -262,9 +275,9 @@ client_next_ex(struct cttp_server* srv, struct client* cl, struct reply* out, bo
         }
       }
     }
-    if (cttp_net_monotonic_ms() > deadline) return false;
+    if (cttp_net_ms() > deadline) return false;
     size_t got = 0;
-    enum cttp_result r = cttp_net_recv(cl->sock, cl->buf + cl->len, sizeof cl->buf - cl->len, &got);
+    cttp_result r = cttp_net_recv(cl->sock, cl->buf + cl->len, sizeof cl->buf - cl->len, &got);
     if (r == CTTP_OK) {
       cl->len += got;
       continue;
@@ -274,12 +287,12 @@ client_next_ex(struct cttp_server* srv, struct client* cl, struct reply* out, bo
   }
 }
 
-static bool client_next(struct cttp_server* srv, struct client* cl, struct reply* out) {
+static bool client_next(cttp_server* srv, struct client* cl, struct reply* out) {
   return client_next_ex(srv, cl, out, false);
 }
 
 TEST(get, "server,net") {
-  struct cttp_server* srv = start_server(test_cfg());
+  cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
 
@@ -293,7 +306,7 @@ TEST(get, "server,net") {
   CHECK(r.keep_alive);
   CHECK(r.content_length == 5);
   CHECK(r.body_len == 5 && memcmp(r.body, "hello", 5) == 0);
-  CHECK(cttp_server_conn_count(srv) == 1);
+  CHECK(cttp_server_conns(srv) == 1);
 
   CHECK(SEND(srv, &cl, "GET /text-copy HTTP/1.1\r\nHost: h\r\n\r\n"));
   CHECK(client_next(srv, &cl, &r));
@@ -303,12 +316,12 @@ TEST(get, "server,net") {
   CHECK(r.keep_alive);
 
   cttp_net_close(cl.sock);
-  cttp_server_destroy(srv);
+  cttp_server_close(srv);
 }
 
 TEST(finish_and_extra, "server,net") {
   memset(&g_app, 0, sizeof g_app);
-  struct cttp_server* srv = start_server(test_cfg());
+  cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
 
@@ -330,11 +343,11 @@ TEST(finish_and_extra, "server,net") {
   CHECK(g_app.finishes == 2);
 
   cttp_net_close(cl.sock);
-  cttp_server_destroy(srv);
+  cttp_server_close(srv);
 }
 
 TEST(keep_alive, "server,net") {
-  struct cttp_server* srv = start_server(test_cfg());
+  cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
 
@@ -349,11 +362,11 @@ TEST(keep_alive, "server,net") {
   CHECK(r.status == 200 && r.keep_alive);
 
   cttp_net_close(cl.sock);
-  cttp_server_destroy(srv);
+  cttp_server_close(srv);
 }
 
 TEST(pipelined, "server,net") {
-  struct cttp_server* srv = start_server(test_cfg());
+  cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
 
@@ -370,11 +383,11 @@ TEST(pipelined, "server,net") {
   CHECK(r.body_len == sizeof g_big && memcmp(r.body, g_big, 16) == 0);
 
   cttp_net_close(cl.sock);
-  cttp_server_destroy(srv);
+  cttp_server_close(srv);
 }
 
 TEST(post_body, "server,net") {
-  struct cttp_server* srv = start_server(test_cfg());
+  cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
 
@@ -388,11 +401,11 @@ TEST(post_body, "server,net") {
   CHECK(g_app.body_bytes == 5);
 
   cttp_net_close(cl.sock);
-  cttp_server_destroy(srv);
+  cttp_server_close(srv);
 }
 
 TEST(chunked_body, "server,net") {
-  struct cttp_server* srv = start_server(test_cfg());
+  cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
 
@@ -410,11 +423,11 @@ TEST(chunked_body, "server,net") {
   CHECK(r.body_len == 5 && memcmp(r.body, "abcde", 5) == 0);
 
   cttp_net_close(cl.sock);
-  cttp_server_destroy(srv);
+  cttp_server_close(srv);
 }
 
 TEST(continue, "server,net") {
-  struct cttp_server* srv = start_server(test_cfg());
+  cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
 
@@ -434,11 +447,11 @@ TEST(continue, "server,net") {
   CHECK(r.body_len == 5 && memcmp(r.body, "hello", 5) == 0);
 
   cttp_net_close(cl.sock);
-  cttp_server_destroy(srv);
+  cttp_server_close(srv);
 }
 
 TEST(head_request, "server,net") {
-  struct cttp_server* srv = start_server(test_cfg());
+  cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
 
@@ -458,28 +471,87 @@ TEST(head_request, "server,net") {
   CHECK(r.status == 200 && r.body_len == 5);
 
   cttp_net_close(cl.sock);
-  cttp_server_destroy(srv);
+  cttp_server_close(srv);
 }
 
-TEST(manual_writer, "server,net") {
-  struct cttp_server* srv = start_server(test_cfg());
+/* A generated body larger than the output buffer: chunked on h1, streamed over
+   as many poll iterations as it takes, in constant memory. */
+TEST(stream_source, "server,net,slow") {
+  cttp_server_config cfg = test_cfg();
+  cfg.read_ms = 5000;
+  cfg.idle_ms = 5000;
+  cttp_server* srv = start_server(cfg);
   CHECK(srv != nullptr);
   if (!srv) return;
 
   struct client cl;
-  struct reply r;
   CHECK(client_open(srv, &cl));
-  CHECK(SEND(srv, &cl, "GET /manual HTTP/1.1\r\nHost: h\r\n\r\n"));
+  CHECK(SEND(srv, &cl, "GET /stream HTTP/1.1\r\nHost: h\r\n\r\n"));
+
+  static char got[65536];
+  size_t len = 0;
+  bool finished = false;
+  int64_t deadline = cttp_net_ms() + 10000;
+  while (!finished && cttp_net_ms() < deadline) {
+    size_t want = sizeof got - len;
+    if (want == 0) break;
+    size_t n = 0;
+    cttp_result r = cttp_net_recv(cl.sock, got + len, want, &n);
+    if (r == CTTP_OK) {
+      len += n;
+      /* the body ends with the last chunk */
+      if (len >= 5 && memcmp(got + len - 5, "0\r\n\r\n", 5) == 0) finished = true;
+      continue;
+    }
+    if (r != CTTP_NEED_MORE) break;
+    if (!cttp_server_poll(srv, 5)) break;
+  }
+  CHECK(finished);
+
+  cttp_header fields[16];
+  cttp_res res;
+  res.fields = fields;
+  res.field_cap = 16;
+  CHECK_RESULT(cttp_res_parse(&res, got, len), CTTP_OK);
+  CHECK(res.status == 200);
+  CHECK(res.body.kind == CTTP_BODY_CHUNKED);
+  CHECK(res.body.len == 0); /* no declared length */
+
+  cttp_body_decoder dec;
+  cttp_body_init(&dec, &res.body);
+  size_t at = res.head_len;
+  size_t total = 0;
+  bool pattern_ok = true;
+  for (;;) {
+    cttp_str span;
+    size_t used = 0;
+    cttp_result r = cttp_body_next(&dec, got + at, len - at, &used, &span);
+    at += used;
+    if (r == CTTP_OK) {
+      for (size_t i = 0; i < span.len; i++) {
+        if (span.data[i] != 's') pattern_ok = false;
+      }
+      total += span.len;
+      continue;
+    }
+    if (r == CTTP_NEED_MORE) break;
+    if (r == CTTP_EDONE) break;
+    break;
+  }
+  CHECK(total == STREAM_BODY);
+  CHECK(pattern_ok);
+
+  /* the connection is still usable afterwards */
+  struct reply r;
+  CHECK(SEND(srv, &cl, "GET /text HTTP/1.1\r\nHost: h\r\n\r\n"));
   CHECK(client_next(srv, &cl, &r));
-  CHECK(r.status == 200);
-  CHECK(r.body_len == 6 && memcmp(r.body, "manual", 6) == 0);
+  CHECK(r.status == 200 && r.body_len == 5);
 
   cttp_net_close(cl.sock);
-  cttp_server_destroy(srv);
+  cttp_server_close(srv);
 }
-
 TEST(not_found, "server,net") {
-  struct cttp_server* srv = start_server(test_cfg());
+  cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
 
@@ -491,12 +563,12 @@ TEST(not_found, "server,net") {
   CHECK(r.status == 404);
 
   cttp_net_close(cl.sock);
-  cttp_server_destroy(srv);
+  cttp_server_close(srv);
 }
 
 /* a copy would break this offset */
 TEST(body_aliases_buffer, "server,net") {
-  struct cttp_server* srv = start_server(test_cfg());
+  cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
 
@@ -513,11 +585,11 @@ TEST(body_aliases_buffer, "server,net") {
   CHECK(g_app.alias_body == g_app.alias_target + (strlen(prefix) - strlen("POST ")));
 
   cttp_net_close(cl.sock);
-  cttp_server_destroy(srv);
+  cttp_server_close(srv);
 }
 
 TEST(no_response_is_500, "server,net") {
-  struct cttp_server* srv = start_server(test_cfg());
+  cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
 
@@ -529,11 +601,11 @@ TEST(no_response_is_500, "server,net") {
   CHECK(r.status == 500);
 
   cttp_net_close(cl.sock);
-  cttp_server_destroy(srv);
+  cttp_server_close(srv);
 }
 
 TEST(missing_host, "server,net") {
-  struct cttp_server* srv = start_server(test_cfg());
+  cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
 
@@ -546,11 +618,11 @@ TEST(missing_host, "server,net") {
   CHECK(!r.keep_alive);
 
   cttp_net_close(cl.sock);
-  cttp_server_destroy(srv);
+  cttp_server_close(srv);
 }
 
 TEST(http10, "server,net") {
-  struct cttp_server* srv = start_server(test_cfg());
+  cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
 
@@ -564,11 +636,11 @@ TEST(http10, "server,net") {
   CHECK(r.body_len == 5);
 
   cttp_net_close(cl.sock);
-  cttp_server_destroy(srv);
+  cttp_server_close(srv);
 }
 
 TEST(bad_version, "server,net") {
-  struct cttp_server* srv = start_server(test_cfg());
+  cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
 
@@ -580,11 +652,11 @@ TEST(bad_version, "server,net") {
   CHECK(r.status == 505);
 
   cttp_net_close(cl.sock);
-  cttp_server_destroy(srv);
+  cttp_server_close(srv);
 }
 
 TEST(oversized_head, "server,net") {
-  struct cttp_server* srv = start_server(test_cfg());
+  cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
 
@@ -607,11 +679,11 @@ TEST(oversized_head, "server,net") {
   CHECK(r.status == 431);
 
   cttp_net_close(cl.sock);
-  cttp_server_destroy(srv);
+  cttp_server_close(srv);
 }
 
 TEST(body_limit, "server,net") {
-  struct cttp_server* srv = start_server(test_cfg());
+  cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
 
@@ -635,11 +707,11 @@ TEST(body_limit, "server,net") {
   CHECK(r.status == 413);
 
   cttp_net_close(cl.sock);
-  cttp_server_destroy(srv);
+  cttp_server_close(srv);
 }
 
 TEST(unsupported_coding, "server,net") {
-  struct cttp_server* srv = start_server(test_cfg());
+  cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
 
@@ -655,15 +727,15 @@ TEST(unsupported_coding, "server,net") {
   CHECK(r.status == 501);
 
   cttp_net_close(cl.sock);
-  cttp_server_destroy(srv);
+  cttp_server_close(srv);
 }
 
 /* 256 KiB does not fit a socket buffer, so the send goes partial */
 TEST(slow_reader, "server,net,slow") {
-  struct cttp_server_config cfg = test_cfg();
-  cfg.read_timeout_ms = 5000;
-  cfg.idle_timeout_ms = 5000;
-  struct cttp_server* srv = start_server(cfg);
+  cttp_server_config cfg = test_cfg();
+  cfg.read_ms = 5000;
+  cfg.idle_ms = 5000;
+  cttp_server* srv = start_server(cfg);
   CHECK(srv != nullptr);
   if (!srv) return;
 
@@ -672,8 +744,8 @@ TEST(slow_reader, "server,net,slow") {
   char const req[] = "GET /huge HTTP/1.1\r\nHost: h\r\n\r\n";
   CHECK(client_write(srv, &cl, req, sizeof req - 1));
 
-  int64_t stalled = cttp_net_monotonic_ms() + 300;
-  while (cttp_net_monotonic_ms() < stalled) (void)cttp_server_poll(srv, 5);
+  int64_t stalled = cttp_net_ms() + 300;
+  while (cttp_net_ms() < stalled) (void)cttp_server_poll(srv, 5);
 
   char head[1024];
   size_t head_len = 0;
@@ -683,11 +755,11 @@ TEST(slow_reader, "server,net,slow") {
   unsigned status = 0;
   bool pattern_ok = true;
   char scratch[8192];
-  int64_t deadline = cttp_net_monotonic_ms() + 5000;
+  int64_t deadline = cttp_net_ms() + 5000;
 
-  while ((!have_head || body_got < HUGE_BODY) && cttp_net_monotonic_ms() < deadline) {
+  while ((!have_head || body_got < HUGE_BODY) && cttp_net_ms() < deadline) {
     size_t got = 0;
-    enum cttp_result r = cttp_net_recv(cl.sock, scratch, sizeof scratch, &got);
+    cttp_result r = cttp_net_recv(cl.sock, scratch, sizeof scratch, &got);
     if (r == CTTP_NEED_MORE) {
       (void)cttp_server_poll(srv, 2);
       continue;
@@ -704,14 +776,14 @@ TEST(slow_reader, "server,net,slow") {
       data += take;
       len -= take;
 
-      size_t hl = 0;
-      if (cttp_head_scan(head, head_len, &hl) != CTTP_OK) continue;
-
-      struct cttp_header fields[16];
-      struct cttp_response res;
-      if (cttp_response_parse(head, head_len, &res, fields, 16) != CTTP_OK) break;
+      cttp_header fields[16];
+      cttp_res res;
+      res.fields = fields;
+      res.field_cap = 16;
+      if (cttp_res_parse(&res, head, head_len) != CTTP_OK) continue;
+      size_t hl = res.head_len;
       status = res.status;
-      content_length = res.body.kind == CTTP_BODY_LENGTH ? (size_t)res.body.length : 0;
+      content_length = res.body.kind == CTTP_BODY_LENGTH ? (size_t)res.body.len : 0;
       have_head = true;
 
       size_t already = head_len - hl;
@@ -732,10 +804,10 @@ TEST(slow_reader, "server,net,slow") {
 
   /* nothing queued past the last byte */
   size_t extra = 0;
-  enum cttp_result tail = cttp_net_recv(cl.sock, scratch, sizeof scratch, &extra);
+  cttp_result tail = cttp_net_recv(cl.sock, scratch, sizeof scratch, &extra);
   CHECK(tail == CTTP_NEED_MORE && extra == 0);
 
-  CHECK(cttp_server_counters(srv).sendvs < 200);
+  CHECK(cttp_server_stats(srv).sends < 200);
 
   struct reply r;
   CHECK(SEND(srv, &cl, "GET /text HTTP/1.1\r\nHost: h\r\n\r\n"));
@@ -743,11 +815,11 @@ TEST(slow_reader, "server,net,slow") {
   CHECK(r.status == 200 && r.body_len == 5 && memcmp(r.body, "hello", 5) == 0);
 
   cttp_net_close(cl.sock);
-  cttp_server_destroy(srv);
+  cttp_server_close(srv);
 }
 
 TEST(idle_timeout, "server,net,slow") {
-  struct cttp_server* srv = start_server(test_cfg());
+  cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
 
@@ -759,13 +831,13 @@ TEST(idle_timeout, "server,net,slow") {
   CHECK(r.status == 408);
 
   cttp_net_close(cl.sock);
-  cttp_server_destroy(srv);
+  cttp_server_close(srv);
 }
 
 TEST(busy, "server,net") {
-  struct cttp_server_config cfg = test_cfg();
+  cttp_server_config cfg = test_cfg();
   cfg.max_conns = 1;
-  struct cttp_server* srv = start_server(cfg);
+  cttp_server* srv = start_server(cfg);
   CHECK(srv != nullptr);
   if (!srv) return;
 
@@ -780,13 +852,13 @@ TEST(busy, "server,net") {
 
   cttp_net_close(a.sock);
   cttp_net_close(b.sock);
-  cttp_server_destroy(srv);
+  cttp_server_close(srv);
 }
 
 static char g_h2_payload[16384];
 static char g_h2_arena[4096];
 static char g_h2_table[4096];
-static struct cttp_h2_hpack g_h2_hp;
+static cttp_h2_hpack g_h2_hp;
 
 struct h2_reply {
   unsigned status;
@@ -795,13 +867,12 @@ struct h2_reply {
   bool end;
 };
 
-static bool h2_frame(struct cttp_server* srv, struct client* cl, struct cttp_h2_frame* f) {
-  int64_t deadline = cttp_net_monotonic_ms() + 5000;
+static bool h2_frame(cttp_server* srv, struct client* cl, cttp_h2_frame* f) {
+  int64_t deadline = cttp_net_ms() + 5000;
   for (;;) {
     size_t used = 0;
     if (cl->len > 0) {
-      enum cttp_result r =
-        cttp_h2_frame_next(cl->buf, cl->len, CTTP_H2_MAX_FRAME_DEFAULT, f, &used);
+      cttp_result r = cttp_h2_frame_next(cl->buf, cl->len, CTTP_H2_MAX_FRAME_DEFAULT, f, &used);
       if (r == CTTP_OK) {
         if (f->length > sizeof g_h2_payload) return false;
         memcpy(g_h2_payload, f->payload, f->length);
@@ -813,9 +884,9 @@ static bool h2_frame(struct cttp_server* srv, struct client* cl, struct cttp_h2_
       }
       if (r != CTTP_NEED_MORE) return false;
     }
-    if (cttp_net_monotonic_ms() > deadline) return false;
+    if (cttp_net_ms() > deadline) return false;
     size_t got = 0;
-    enum cttp_result r = cttp_net_recv(cl->sock, cl->buf + cl->len, sizeof cl->buf - cl->len, &got);
+    cttp_result r = cttp_net_recv(cl->sock, cl->buf + cl->len, sizeof cl->buf - cl->len, &got);
     if (r == CTTP_OK) {
       cl->len += got;
       continue;
@@ -826,7 +897,7 @@ static bool h2_frame(struct cttp_server* srv, struct client* cl, struct cttp_h2_
 }
 
 static bool h2_write_frame(
-  struct cttp_server* srv,
+  cttp_server* srv,
   struct client* cl,
   unsigned char type,
   unsigned char flags,
@@ -835,18 +906,18 @@ static bool h2_write_frame(
   size_t len
 ) {
   char out[512];
-  struct cttp_writer w;
+  cttp_writer w;
   cttp_writer_init(&w, out, sizeof out);
-  struct cttp_h2_frame_at at;
-  if (!cttp_h2_frame_reserve(&w, &at, type, flags, stream_id)) return false;
-  if (len > 0 && !cttp_write(&w, payload, len)) return false;
-  if (!cttp_h2_frame_commit(&w, &at)) return false;
+  cttp_h2_frame f = {.type = type, .flags = flags, .stream_id = stream_id};
+  if (!cttp_h2_frame_reserve(&w, &f)) return false;
+  if (len > 0 && !cttp_put(&w, payload, len)) return false;
+  if (!cttp_h2_frame_commit(&w, &f)) return false;
   return client_write(srv, cl, out, cttp_writer_len(&w));
 }
 
-static bool h2_open(struct cttp_server* srv, struct client* cl) {
+static bool h2_open(cttp_server* srv, struct client* cl) {
   if (!client_open(srv, cl)) return false;
-  cttp_h2_hpack_init(&g_h2_hp, g_h2_table, sizeof g_h2_table, 4096);
+  cttp_h2_hpack_init(&g_h2_hp, g_h2_table, sizeof g_h2_table);
   char preface[32];
   memcpy(preface, "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n", 24);
   if (!client_write(srv, cl, preface, 24)) return false;
@@ -854,10 +925,10 @@ static bool h2_open(struct cttp_server* srv, struct client* cl) {
 }
 
 static bool
-h2_reply(struct cttp_server* srv, struct client* cl, uint32_t want_stream, struct h2_reply* out) {
+h2_reply(cttp_server* srv, struct client* cl, uint32_t want_stream, struct h2_reply* out) {
   memset(out, 0, sizeof *out);
   for (;;) {
-    struct cttp_h2_frame f;
+    cttp_h2_frame f;
     if (!h2_frame(srv, cl, &f)) return false;
     if (f.type == CTTP_H2_SETTINGS) {
       if ((f.flags & CTTP_H2_FLAG_ACK) == 0) {
@@ -868,28 +939,21 @@ h2_reply(struct cttp_server* srv, struct client* cl, uint32_t want_stream, struc
     }
     if (f.stream_id != want_stream) continue; /* another stream, or a control frame */
     if (f.type == CTTP_H2_HEADERS) {
-      struct cttp_header fields[16];
-      size_t count = 0;
-      size_t arena_used = 0;
-      if (
-        cttp_h2_hpack_decode(
-          &g_h2_hp,
-          (struct cttp_str){.data = f.payload, .len = f.length},
-          fields,
-          16,
-          &count,
-          g_h2_arena,
-          sizeof g_h2_arena,
-          &arena_used
-        )
-        != CTTP_OK
-      ) {
-        return false;
-      }
+      cttp_header fields[16];
+      cttp_h2_hpack_ctx ctx = {
+        .hp = &g_h2_hp,
+        .block = {.data = f.payload, .len = f.length},
+        .fields = fields,
+        .field_cap = 16,
+        .arena = g_h2_arena,
+        .arena_cap = sizeof g_h2_arena,
+      };
+      if (cttp_h2_hpack_get(&ctx) != CTTP_OK) return false;
+      size_t count = ctx.field_count;
       for (size_t i = 0; i < count; i++) {
         uint64_t status = 0;
-        if (!cttp_str_eq_cstr(fields[i].name, ":status")) continue;
-        if (cttp_str_to_u64(fields[i].value, &status) == CTTP_OK) out->status = (unsigned)status;
+        if (!cttp_eq(fields[i].name, CTTP_LIT(":status"))) continue;
+        if (cttp_u64(fields[i].value, &status) == CTTP_OK) out->status = (unsigned)status;
       }
     } else if (f.type == CTTP_H2_DATA) {
       if (out->body_len + f.length > sizeof out->body) return false;
@@ -912,19 +976,17 @@ static size_t h2_request_block(
   char const* path,
   char const* content_length
 ) {
-  struct cttp_writer w;
+  cttp_writer w;
   cttp_writer_init(&w, out, cap);
-  if (!cttp_h2_hpack_field(&w, CTTP_SLIT(":method"), (struct cttp_str){method, strlen(method)})) {
-    return 0;
-  }
-  if (!cttp_h2_hpack_field(&w, CTTP_SLIT(":scheme"), CTTP_SLIT("http"))) return 0;
-  if (!cttp_h2_hpack_field(&w, CTTP_SLIT(":path"), (struct cttp_str){path, strlen(path)})) return 0;
-  if (!cttp_h2_hpack_field(&w, CTTP_SLIT(":authority"), CTTP_SLIT("h"))) return 0;
+  if (!h2_encode_field(&w, CTTP_LIT(":method"), (cttp_str){method, strlen(method)})) { return 0; }
+  if (!h2_encode_field(&w, CTTP_LIT(":scheme"), CTTP_LIT("http"))) return 0;
+  if (!h2_encode_field(&w, CTTP_LIT(":path"), (cttp_str){path, strlen(path)})) return 0;
+  if (!h2_encode_field(&w, CTTP_LIT(":authority"), CTTP_LIT("h"))) return 0;
   if (content_length) {
-    if (!cttp_h2_hpack_field(
+    if (!h2_encode_field(
           &w,
-          CTTP_SLIT("content-length"),
-          (struct cttp_str){content_length, strlen(content_length)}
+          CTTP_LIT("content-length"),
+          (cttp_str){content_length, strlen(content_length)}
         )) {
       return 0;
     }
@@ -933,9 +995,9 @@ static size_t h2_request_block(
 }
 
 TEST(http2, "server,net,slow") {
-  struct cttp_server_config cfg = test_cfg();
+  cttp_server_config cfg = test_cfg();
   cfg.http2 = true;
-  struct cttp_server* srv = start_server(cfg);
+  cttp_server* srv = start_server(cfg);
   CHECK(srv != nullptr);
   if (!srv) return;
 
@@ -943,7 +1005,7 @@ TEST(http2, "server,net,slow") {
   CHECK(h2_open(srv, &cl));
   /* let the server accept before counting */
   CHECK(cttp_server_poll(srv, 20));
-  CHECK(cttp_server_conn_count(srv) == 1);
+  CHECK(cttp_server_conns(srv) == 1);
 
   char block[256];
   size_t block_len = h2_request_block(block, sizeof block, "GET", "/text", nullptr);
@@ -1018,9 +1080,8 @@ TEST(http2, "server,net,slow") {
   CHECK(r.end);
   CHECK(r.body_len == 9 && memcmp(r.body, "copied 42", 9) == 0);
 
-  /* the h1-only manual writer returns null here: the handler cannot answer, so the
-     server 500s it. What it must not do is fault. */
-  block_len = h2_request_block(block, sizeof block, "GET", "/manual", nullptr);
+  /* a handler that sets a capitalised field name must not need an h2 branch */
+  block_len = h2_request_block(block, sizeof block, "GET", "/extra", nullptr);
   CHECK(block_len > 0);
   CHECK(h2_write_frame(
     srv,
@@ -1032,12 +1093,14 @@ TEST(http2, "server,net,slow") {
     block_len
   ));
   CHECK(h2_reply(srv, &cl, 11, &r));
-  CHECK(r.status == 500);
+  CHECK(r.status == 200);
+  CHECK(r.end);
+  CHECK(r.body_len == 2 && memcmp(r.body, "ok", 2) == 0);
 
-  CHECK(cttp_server_conn_count(srv) == 1);
+  CHECK(cttp_server_conns(srv) == 1);
 
   cttp_net_close(cl.sock);
-  cttp_server_destroy(srv);
+  cttp_server_close(srv);
 }
 
 static void suite_setup(void) {

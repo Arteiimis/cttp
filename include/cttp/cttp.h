@@ -2,29 +2,37 @@
 #ifndef CTTP_CTTP_H
 #define CTTP_CTTP_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
 #define CTTP_VERSION_MAJOR 0
-#define CTTP_VERSION_MINOR 1
+#define CTTP_VERSION_MINOR 2
 #define CTTP_VERSION_PATCH 0
-#define CTTP_VERSION_STRING "0.1.0"
+#define CTTP_VERSION_STRING "0.2.0"
 
 constexpr size_t CTTP_HEADERS_DEFAULT = 32;
 constexpr size_t CTTP_HEAD_BYTES_DEFAULT = 16384;
 constexpr size_t CTTP_HTTP_DATE_LEN = 29;
 
+/* ---------------------------------------------------------------- values */
+
 /* Borrowed bytes, not NUL terminated, valid only while the source buffer is
    alive and has not moved. Nothing in this library ever copies into it. */
-struct cttp_str {
+typedef struct cttp_str {
   char const* data;
   size_t len;
-};
+} cttp_str;
 
-#define CTTP_SLIT(literal) ((struct cttp_str){.data = (literal), .len = sizeof(literal) - 1})
-#define CTTP_STR_EMPTY ((struct cttp_str){.data = nullptr, .len = 0})
+/* A literal: the compiler knows the length, so this costs nothing. */
+#define CTTP_LIT(lit) ((cttp_str){.data = (lit), .len = sizeof(lit) - 1})
 
-enum cttp_result : int {
+#define CTTP_NIL ((cttp_str){.data = nullptr, .len = 0})
+
+/* A runtime C string: one strlen, visible at the call site. */
+[[nodiscard]] cttp_str cttp_s(char const* cstr);
+
+typedef enum cttp_result : int {
   CTTP_OK = 0,
   CTTP_NEED_MORE = 1,
   CTTP_EDONE = 2,
@@ -33,12 +41,13 @@ enum cttp_result : int {
   CTTP_ELIMIT = 5,
   CTTP_EOVERFLOW = 6,
   CTTP_ENOSPC = 7,
-  CTTP_EINVAL = 8
-};
+  CTTP_EINVAL = 8,
+  CTTP_ECLOSED = 9
+} cttp_result;
 
-[[nodiscard]] struct cttp_str cttp_result_name(enum cttp_result r);
+[[nodiscard]] cttp_str cttp_result_name(cttp_result r);
 
-enum cttp_method : unsigned char {
+typedef enum cttp_method : unsigned char {
   CTTP_M_OTHER = 0,
   CTTP_M_GET,
   CTTP_M_HEAD,
@@ -49,124 +58,138 @@ enum cttp_method : unsigned char {
   CTTP_M_OPTIONS,
   CTTP_M_TRACE,
   CTTP_M_PATCH
-};
+} cttp_method;
 
-[[nodiscard]] struct cttp_str cttp_method_name(enum cttp_method m);
-[[nodiscard]] enum cttp_method cttp_method_from_str(struct cttp_str token);
-[[nodiscard]] bool cttp_method_is_idempotent(enum cttp_method m);
-[[nodiscard]] bool cttp_method_allows_body(enum cttp_method m);
+[[nodiscard]] cttp_str cttp_method_name(cttp_method m);
+[[nodiscard]] cttp_method cttp_method_of(cttp_str token);
+[[nodiscard]] bool cttp_method_is_idempotent(cttp_method m);
+[[nodiscard]] bool cttp_method_allows_body(cttp_method m);
 
-[[nodiscard]] bool cttp_str_eq(struct cttp_str a, struct cttp_str b);
-[[nodiscard]] bool cttp_str_eq_ci(struct cttp_str a, struct cttp_str b);
-[[nodiscard]] bool cttp_str_eq_cstr(struct cttp_str a, char const* b);
-[[nodiscard]] struct cttp_str cttp_str_trim(struct cttp_str s);
-[[nodiscard]] bool cttp_str_is_token(struct cttp_str s);
-[[nodiscard]] enum cttp_result cttp_str_to_u64(struct cttp_str s, uint64_t* out);
-
-[[nodiscard]] bool cttp_token_list_has(struct cttp_str list, struct cttp_str token);
-
-/* Split a comma separated list: *cursor starts at 0, OWS is trimmed off every
-   item, empty items are returned as empty views, and a trailing comma yields
-   one final empty item so "1," is not silently accepted. */
-[[nodiscard]] bool cttp_next_list_item(struct cttp_str list, size_t* cursor, struct cttp_str* item);
-
-enum cttp_body_kind : unsigned char {
+typedef enum cttp_body_kind : unsigned char {
   CTTP_BODY_NONE = 0,
   CTTP_BODY_LENGTH,
   CTTP_BODY_CHUNKED,
   CTTP_BODY_EOF
-};
+} cttp_body_kind;
 
-struct cttp_body_info {
-  enum cttp_body_kind kind;
-  uint64_t length;
-  /* "Transfer-Encoding: gzip, chunked": chunked is handled, gzip is left to you. */
-  bool has_other_coding;
-};
+typedef struct cttp_body {
+  cttp_body_kind kind;
+  uint64_t len;
+} cttp_body;
 
-struct cttp_header {
-  struct cttp_str name;
-  struct cttp_str value;
-};
+typedef struct cttp_header {
+  cttp_str name;
+  cttp_str value;
+} cttp_header;
+
+/* Something a socket connects to. A value, so the core header can carry it. */
+typedef struct cttp_addr {
+  char const* host; /* null or "" binds every interface */
+  unsigned short port;
+} cttp_addr;
+
+/* -------------------------------------------------------------- helpers */
+
+[[nodiscard]] bool cttp_eq(cttp_str a, cttp_str b);
+[[nodiscard]] bool cttp_eq_ci(cttp_str a, cttp_str b);
+[[nodiscard]] cttp_str cttp_trim(cttp_str s);
+[[nodiscard]] bool cttp_is_token(cttp_str s);
+/* True when every byte is legal in a field value or reason phrase
+   (HTAB, VCHAR, obs-text); the parser and the writer share this one rule. */
+[[nodiscard]] bool cttp_is_field(cttp_str s);
+/* True when every byte is legal in a request-target (printable, no SP/HTAB, no DEL). */
+[[nodiscard]] bool cttp_is_target(cttp_str s);
+[[nodiscard]] cttp_result cttp_u64(cttp_str s, uint64_t* out);
+[[nodiscard]] unsigned char cttp_lower(unsigned char c);
+
+/* Split a comma separated list: *cursor starts at 0, OWS is trimmed off every
+   item, empty items are returned as empty views, and a trailing comma yields
+   one final empty item so "1," is not silently accepted. */
+[[nodiscard]] bool cttp_list_next(cttp_str list, size_t* cursor, cttp_str* item);
+[[nodiscard]] bool cttp_list_has(cttp_str list, cttp_str token);
 
 /* Case-insensitive lookup, true when the field is there. A field present with
-   an empty value (*value.len == 0) is a hit, which cttp_header_get cannot say. */
-[[nodiscard]] bool cttp_header_find(
-  const struct cttp_header* fields,
-  size_t count,
-  struct cttp_str name,
-  struct cttp_str* value
-);
-
-[[nodiscard]] struct cttp_str
-cttp_header_get(const struct cttp_header* fields, size_t count, struct cttp_str name);
+   an empty value (*value.len == 0) is a hit, which a get would hide. */
+[[nodiscard]] bool
+cttp_field_find(cttp_header const* fields, size_t count, cttp_str name, cttp_str* value);
 
 /* *cursor starts at 0 and is advanced past each hit, so duplicates are reachable. */
-[[nodiscard]] bool cttp_header_next(
-  const struct cttp_header* fields,
+[[nodiscard]] bool cttp_field_next(
+  cttp_header const* fields,
   size_t count,
-  struct cttp_str name,
+  cttp_str name,
   size_t* cursor,
-  struct cttp_str* value
+  cttp_str* value
 );
 
-struct cttp_request {
-  enum cttp_method method;
+/* -------------------------------------------------------------- messages */
+
+/* Request flags. */
+enum : unsigned {
+  CTTP_F_KEEP_ALIVE = 1 << 0,
+  CTTP_F_UPGRADE = 1 << 1,
+  CTTP_F_CONTINUE = 1 << 2,
+  /* "Transfer-Encoding: gzip, chunked": chunked is handled, gzip is left to you. */
+  CTTP_F_OTHER_CODING = 1 << 3,
+  /* response direction: 1xx, the final response still follows */
+  CTTP_F_INFORMATIONAL = 1 << 4
+};
+
+/* The field storage lives in the message, so a parse needs no storage
+   arguments and a caller cannot pass a capacity that does not match. */
+typedef struct cttp_req {
+  cttp_header* fields; /* in: caller storage */
+  size_t field_cap;    /* in */
+  size_t field_count;  /* out */
+  cttp_method method;
   /* Raw token, so CTTP_M_OTHER keeps its original spelling. */
-  struct cttp_str method_token;
-  struct cttp_str target;
-  struct cttp_str path;
-  struct cttp_str query;
+  cttp_str token;
+  cttp_str target;
+  cttp_str path;
+  cttp_str query;
+  cttp_body body;
   unsigned minor;
-  struct cttp_body_info body;
-  bool keep_alive;
-  bool wants_upgrade;
-  bool expect_continue;
-  size_t head_len;
-  size_t header_count;
-};
+  unsigned flags;  /* CTTP_F_KEEP_ALIVE | CTTP_F_UPGRADE | CTTP_F_CONTINUE | ... */
+  size_t head_len; /* out */
+} cttp_req;
 
-/* Requires the complete head at `buf`; cttp_head_scan() finds its length while
-   reading. CTTP_ELIMIT means `fields` ran out of room. */
-[[nodiscard]] enum cttp_result cttp_request_parse(
-  char const* buf,
-  size_t len,
-  struct cttp_request* out,
-  struct cttp_header* fields,
-  size_t field_cap
-);
-
-struct cttp_response {
+typedef struct cttp_res {
+  cttp_header* fields;
+  size_t field_cap;
+  size_t field_count;
   unsigned status;
-  struct cttp_str reason;
+  cttp_str reason;
+  cttp_body body;
   unsigned minor;
-  struct cttp_body_info body;
-  bool keep_alive;
-  /* 1xx: the final response still follows on this connection. */
-  bool is_informational;
+  unsigned flags;
   size_t head_len;
-  size_t header_count;
-};
+} cttp_res;
 
-[[nodiscard]] enum cttp_result cttp_response_parse(
-  char const* buf,
-  size_t len,
-  struct cttp_response* out,
-  struct cttp_header* fields,
-  size_t field_cap
-);
-
-[[nodiscard]] bool cttp_status_has_body(unsigned status);
+/* Requires the complete head at `data`; CTTP_ELIMIT means the fields ran out of
+   room. Every parsed view borrows `data`. */
+[[nodiscard]] cttp_result cttp_req_parse(cttp_req* r, char const* data, size_t len);
+[[nodiscard]] cttp_result cttp_res_parse(cttp_res* r, char const* data, size_t len);
 
 /* For responses to HEAD, whose framing headers describe an absent body. */
-void cttp_response_skip_body(struct cttp_response* res);
+void cttp_res_skip_body(cttp_res* r);
 
-/* CTTP_OK with *head_len once CRLFCRLF appears, CTTP_NEED_MORE before that,
-   CTTP_EPROTO on a control byte that cannot occur in a head, CTTP_ELIMIT past
-   the head budget. */
-[[nodiscard]] enum cttp_result cttp_head_scan(char const* buf, size_t len, size_t* head_len);
+/* Fills method, token, target, path, query and body framing from a decoded field
+   list, and owns the pseudo-header rules: shared by h2, h3 and any other
+   transport that decodes a field list instead of text. r->fields and
+   r->field_count must be set first. */
+[[nodiscard]] cttp_result cttp_req_from_fields(cttp_req* r);
 
-enum cttp_chunk_state : unsigned char {
+/* --------------------------------------------------------------- status */
+
+[[nodiscard]] bool cttp_status_body(unsigned status);
+[[nodiscard]] cttp_str cttp_reason(unsigned status);
+
+/* Writes CTTP_HTTP_DATE_LEN bytes, uses integer math only: no clock, no locale. */
+[[nodiscard]] size_t cttp_date_format(int64_t unix_seconds, char out[CTTP_HTTP_DATE_LEN]);
+
+/* --------------------------------------------------------- body decoder */
+
+typedef enum cttp_chunk_state : unsigned char {
   CTTP_CH_SIZE_FIRST = 0,
   CTTP_CH_SIZE_HEX,
   CTTP_CH_SIZE_OWS,
@@ -177,117 +200,111 @@ enum cttp_chunk_state : unsigned char {
   CTTP_CH_DATA_LF,
   CTTP_CH_TRAILER,
   CTTP_CH_DONE
-};
+} cttp_chunk_state;
 
-struct cttp_body_decoder {
-  enum cttp_body_kind kind;
+typedef struct cttp_body_decoder {
+  cttp_body_kind kind;
   /* chunked only; the other kinds dispatch on kind and ignore it */
-  enum cttp_chunk_state chunk_state;
+  cttp_chunk_state chunk_state;
   uint64_t remaining;
   size_t trailer_bytes;
   bool at_line_start;
   bool done;
-};
+} cttp_body_decoder;
 
-void cttp_body_decoder_init(struct cttp_body_decoder* dec, const struct cttp_body_info* info);
+void cttp_body_init(cttp_body_decoder* d, cttp_body const* body);
 
 /* Yields slices of `data`, never a copy.
-   CTTP_OK: *slice is non-empty, *consumed covers framing plus that slice.
-   CTTP_NEED_MORE: *consumed tells how much framing was absorbed; keep
-     `data + *consumed` and append the next read to it.
-   CTTP_EDONE: *consumed stops where a pipelined message would begin. */
-[[nodiscard]] enum cttp_result cttp_body_next(
-  struct cttp_body_decoder* dec,
-  char const* data,
-  size_t len,
-  size_t* consumed,
-  struct cttp_str* slice
-);
+   CTTP_OK: *span is non-empty, *used covers framing plus that span.
+   CTTP_NEED_MORE: *used tells how much framing was absorbed; keep
+     `data + *used` and append the next read to it.
+   CTTP_EDONE: *used stops where a pipelined message would begin. */
+[[nodiscard]] cttp_result
+cttp_body_next(cttp_body_decoder* d, char const* data, size_t len, size_t* used, cttp_str* span);
 
-struct cttp_writer {
+/* ---------------------------------------------------------------- writer */
+
+typedef struct cttp_writer {
   char* data;
   size_t cap;
   size_t len;
-  /* Set when a write did not fit. A false return with this unset means the
-     argument was invalid, not that the buffer was too small. */
-  bool failed;
+  /* Why a write failed: CTTP_ENOSPC for a full buffer, CTTP_EINVAL for a
+     rejected argument. Every entry point tolerates a null writer. */
+  cttp_result err;
+} cttp_writer;
+
+void cttp_writer_init(cttp_writer* w, char* data, size_t cap);
+void cttp_writer_reset(cttp_writer* w);
+[[nodiscard]] size_t cttp_writer_len(cttp_writer const* w);
+/* Bytes still free; a failed writer reports zero. */
+[[nodiscard]] size_t cttp_writer_space(cttp_writer const* w);
+[[nodiscard]] cttp_result cttp_writer_err(cttp_writer const* w);
+
+[[nodiscard]] bool cttp_put(cttp_writer* w, void const* data, size_t len);
+[[nodiscard]] bool cttp_put_str(cttp_writer* w, cttp_str s);
+[[nodiscard]] bool cttp_put_u64(cttp_writer* w, uint64_t value);
+[[nodiscard]] bool cttp_put_hex(cttp_writer* w, uint64_t value);
+[[nodiscard]] bool cttp_put_field(cttp_writer* w, cttp_header f);
+[[nodiscard]] bool cttp_put_chunk(cttp_writer* w, cttp_str payload);
+[[nodiscard]] bool cttp_put_last_chunk(cttp_writer* w);
+
+/* ------------------------------------------------------------------ head */
+
+/* CTTP_LEN_NONE means "length not known": chunked on h1, no Content-Length on
+   h2 and h3. */
+#define CTTP_LEN_NONE UINT64_MAX
+
+enum : unsigned {
+  CTTP_H_KEEP_ALIVE = 1 << 0,
+  /* Response to a HEAD request: declare the length, send no body. */
+  CTTP_H_HEAD = 1 << 1,
+  CTTP_H_UPGRADE = 1 << 2
 };
 
-/* Every write function below tolerates a null writer and returns false, because
-   cttp_stream_writer() hands back null on an h2 stream. */
+/* One head, both directions: status != 0 writes a response, status == 0 writes
+   a request. Field order, the Date rule, the bodyless rule and the HEAD rule
+   live in cttp_head_put, so the h1 encoder is the only place that decides them. */
+typedef struct cttp_head {
+  unsigned status;           /* response; 0 in the request direction */
+  cttp_str reason;           /* response; empty -> the canonical phrase */
+  cttp_method method;        /* request direction */
+  cttp_str token;            /* request direction, method token when CTTP_M_OTHER */
+  cttp_str target;           /* request direction */
+  cttp_str content_type;     /* empty -> no field */
+  uint64_t len;              /* CTTP_LEN_NONE -> chunked (h1), no CL (h2/h3) */
+  cttp_header const* fields; /* extra fields, borrowed until sent */
+  size_t field_count;
+  int64_t date;              /* 0 -> no Date field */
+  unsigned flags;            /* CTTP_H_KEEP_ALIVE | CTTP_H_HEAD | CTTP_H_UPGRADE */
+} cttp_head;
 
-void cttp_writer_init(struct cttp_writer* w, char* data, size_t cap);
-void cttp_writer_reset(struct cttp_writer* w);
-[[nodiscard]] bool cttp_writer_failed(const struct cttp_writer* w);
-[[nodiscard]] size_t cttp_writer_len(const struct cttp_writer* w);
-/* Bytes still free; a failed writer reports zero. */
-[[nodiscard]] size_t cttp_writer_space(const struct cttp_writer* w);
+[[nodiscard]] bool cttp_head_put(cttp_writer* w, cttp_head const* h);
 
-[[nodiscard]] bool cttp_write(struct cttp_writer* w, void const* bytes, size_t len);
-[[nodiscard]] bool cttp_write_str(struct cttp_writer* w, struct cttp_str s);
-[[nodiscard]] bool cttp_write_lit(struct cttp_writer* w, char const* literal);
-[[nodiscard]] bool cttp_write_u64(struct cttp_writer* w, uint64_t value);
-[[nodiscard]] bool cttp_write_hex(struct cttp_writer* w, uint64_t value);
+/* ------------------------------------------------------------------ reply */
 
-[[nodiscard]] bool cttp_write_request_line(
-  struct cttp_writer* w,
-  enum cttp_method method,
-  struct cttp_str target,
-  unsigned minor
-);
+/* A body that is not in memory yet: read() fills dst with at most cap bytes and
+   returns how many it wrote, 0 means the body ended. It is called only while the
+   output buffer has room, so it never has to block or buffer the whole body. */
+typedef struct cttp_source {
+  void* ctx;
+  size_t (*read)(void* ctx, char* dst, size_t cap);
+} cttp_source;
 
-/* Same, for a method this library has no enum value for (CTTP_M_OTHER). */
-[[nodiscard]] bool cttp_write_request_line_tok(
-  struct cttp_writer* w,
-  struct cttp_str method,
-  struct cttp_str target,
-  unsigned minor
-);
-[[nodiscard]] bool cttp_write_status_line(struct cttp_writer* w, unsigned status);
-[[nodiscard]] bool
-cttp_write_status_line_ex(struct cttp_writer* w, unsigned status, struct cttp_str reason);
+enum : unsigned {
+  /* Copy body into the connection buffer now; borrowed otherwise. */
+  CTTP_R_COPY = 1 << 0
+};
 
-[[nodiscard]] bool
-cttp_write_field(struct cttp_writer* w, struct cttp_str name, struct cttp_str value);
-[[nodiscard]] bool
-cttp_write_field_lit(struct cttp_writer* w, char const* name, struct cttp_str value);
-[[nodiscard]] bool cttp_write_content_length(struct cttp_writer* w, uint64_t length);
-[[nodiscard]] bool cttp_write_connection(struct cttp_writer* w, bool keep_alive);
-[[nodiscard]] bool cttp_write_date(struct cttp_writer* w, int64_t unix_seconds);
-[[nodiscard]] bool cttp_write_end_of_head(struct cttp_writer* w);
-
-[[nodiscard]] bool cttp_write_chunk(struct cttp_writer* w, struct cttp_str payload);
-[[nodiscard]] bool cttp_write_last_chunk(struct cttp_writer* w);
-
-[[nodiscard]] bool cttp_write_response(
-  struct cttp_writer* w,
-  unsigned status,
-  struct cttp_str content_type,
-  struct cttp_str payload,
-  bool keep_alive
-);
-
-/* Response to a HEAD request: declares content_length, sends no body. */
-[[nodiscard]] bool cttp_write_head_only(
-  struct cttp_writer* w,
-  unsigned status,
-  struct cttp_str content_type,
-  uint64_t content_length,
-  bool keep_alive
-);
-
-[[nodiscard]] struct cttp_str cttp_status_reason(unsigned status);
-
-/* Writes CTTP_HTTP_DATE_LEN bytes, uses integer math only: no clock, no locale. */
-[[nodiscard]] size_t cttp_format_http_date(int64_t unix_seconds, char out[CTTP_HTTP_DATE_LEN]);
-
-[[nodiscard]] unsigned char cttp_ascii_lower(unsigned char c);
-
-/* True when every byte is legal in a field value or reason phrase
-   (HTAB, VCHAR, obs-text); the parser and the writer share this one rule. */
-[[nodiscard]] bool cttp_str_is_field_content(struct cttp_str s);
-
-/* True when every byte is legal in a request-target (printable, no SP/HTAB, no DEL). */
-[[nodiscard]] bool cttp_str_is_target(struct cttp_str s);
+/* One reply value, three body shapes: a borrowed view (the default), a copy
+   (CTTP_R_COPY) or a pull source. Transport neutral, so h1, h2 and h3 all
+   consume it. Length rule: leave head.len at 0 for a one-shot body and the
+   server fills it from body.len; for a source set head.len to CTTP_LEN_NONE
+   (chunked on h1, no Content-Length on h2) or to the exact total. */
+typedef struct cttp_reply {
+  cttp_head head;
+  cttp_str body;      /* one shot; borrowed unless CTTP_R_COPY */
+  cttp_source source; /* streaming; wins when read is set */
+  unsigned flags;     /* CTTP_R_COPY */
+} cttp_reply;
 
 #endif

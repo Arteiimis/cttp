@@ -52,6 +52,14 @@ static void build_big_request(void) {
 }
 
 static char CHUNKED[65536];
+/* The parser takes its storage from the message now; the bench keeps the old
+   call shape so the numbers stay comparable. */
+static cttp_result
+req_parse_bench(char const* raw, size_t len, cttp_req* req, cttp_header* fields, size_t cap) {
+  req->fields = fields;
+  req->field_cap = cap;
+  return cttp_req_parse(req, raw, len);
+}
 static size_t CHUNKED_LEN;
 static size_t CHUNKED_PAYLOAD;
 
@@ -76,52 +84,50 @@ static void build_chunked_body(void) {
   CHUNKED_PAYLOAD = payload;
 }
 
-static void bench_head_scan(void) {
-  size_t head = 0;
+static void bench_request_line(void) {
+  /* The smallest thing a caller can time: one line and the empty line behind it. */
+  static char const LINE[] = "GET /api/v1/items?page=2&limit=50 HTTP/1.1\r\n\r\n";
+  cttp_header fields[32];
+  cttp_req req;
   size_t iters = 2000000;
   double t0 = now_ns();
   for (size_t i = 0; i < iters; i++) {
-    if (cttp_head_scan(REQ_8, sizeof REQ_8 - 1, &head) != CTTP_OK) return;
+    req.fields = fields;
+    req.field_cap = 32;
+    if (cttp_req_parse(&req, LINE, sizeof LINE - 1) != CTTP_OK) return;
   }
-  report_ops("head_scan 8 headers (339 B)", iters, now_ns() - t0);
-
-  t0 = now_ns();
-  for (size_t i = 0; i < iters; i++) {
-    if (cttp_head_scan(REQ_32, REQ_32_LEN, &head) != CTTP_OK) return;
-  }
-  report_ops("head_scan 32 headers", iters, now_ns() - t0);
+  report_ops("request line only (46 B)", iters, now_ns() - t0);
 }
 
 static void bench_request_parse(void) {
-  struct cttp_header fields[32];
-  struct cttp_request req;
+  cttp_header fields[32];
+  cttp_req req;
   size_t iters = 500000;
 
   double t0 = now_ns();
   for (size_t i = 0; i < iters; i++) {
-    if (cttp_request_parse(REQ_8, sizeof REQ_8 - 1, &req, fields, 32) != CTTP_OK) return;
+    if (req_parse_bench(REQ_8, sizeof REQ_8 - 1, &req, fields, 32) != CTTP_OK) return;
   }
   report_ops("request_parse 8 headers", iters, now_ns() - t0);
-
   t0 = now_ns();
   for (size_t i = 0; i < iters; i++) {
-    if (cttp_request_parse(REQ_32, REQ_32_LEN, &req, fields, 32) != CTTP_OK) return;
+    if (req_parse_bench(REQ_32, REQ_32_LEN, &req, fields, 32) != CTTP_OK) return;
   }
   report_ops("request_parse 32 headers", iters, now_ns() - t0);
 }
 
 static void bench_header_lookup(void) {
-  struct cttp_header fields[32];
-  struct cttp_request req;
-  if (cttp_request_parse(REQ_32, REQ_32_LEN, &req, fields, 32) != CTTP_OK) return;
+  cttp_header fields[32];
+  cttp_req req;
+  if (req_parse_bench(REQ_32, REQ_32_LEN, &req, fields, 32) != CTTP_OK) return;
 
   size_t iters = 2000000;
   size_t sink = 0;
   double t0 = now_ns();
   for (size_t i = 0; i < iters; i++) {
     size_t cursor = 0;
-    struct cttp_str value;
-    if (cttp_header_next(fields, req.header_count, CTTP_SLIT("host"), &cursor, &value)) {
+    cttp_str value;
+    if (cttp_field_next(fields, req.field_count, CTTP_LIT("host"), &cursor, &value)) {
       sink += value.len;
     }
   }
@@ -130,19 +136,19 @@ static void bench_header_lookup(void) {
 }
 
 static void bench_body_decode(void) {
-  struct cttp_body_info info = {.kind = CTTP_BODY_CHUNKED};
-  struct cttp_body_decoder dec;
+  cttp_body info = {.kind = CTTP_BODY_CHUNKED};
+  cttp_body_decoder dec;
   size_t iters = 200000;
   size_t spans = 0;
 
   double t0 = now_ns();
   for (size_t i = 0; i < iters; i++) {
-    cttp_body_decoder_init(&dec, &info);
+    cttp_body_init(&dec, &info);
     size_t pos = 0;
     for (;;) {
       size_t used = 0;
-      struct cttp_str slice;
-      enum cttp_result r = cttp_body_next(&dec, CHUNKED + pos, CHUNKED_LEN - pos, &used, &slice);
+      cttp_str slice;
+      cttp_result r = cttp_body_next(&dec, CHUNKED + pos, CHUNKED_LEN - pos, &used, &slice);
       pos += used;
       if (r == CTTP_OK) {
         spans++;
@@ -157,17 +163,23 @@ static void bench_body_decode(void) {
 }
 
 static void bench_write(void) {
-  struct cttp_str payload = CTTP_SLIT("{\"ok\":true,\"items\":[],\"total\":0}");
+  cttp_str payload = CTTP_LIT("{\"ok\":true,\"items\":[],\"total\":0}");
   char out[512];
-  struct cttp_writer w;
+  cttp_writer w;
   size_t iters = 2000000;
 
   double t0 = now_ns();
   for (size_t i = 0; i < iters; i++) {
     cttp_writer_init(&w, out, sizeof out);
-    if (!cttp_write_response(&w, 200, CTTP_SLIT("application/json"), payload, true)) return;
+    cttp_head head = {
+      .status = 200,
+      .content_type = CTTP_LIT("application/json"),
+      .len = payload.len,
+      .flags = CTTP_H_KEEP_ALIVE,
+    };
+    if (!cttp_head_put(&w, &head) || !cttp_put_str(&w, payload)) return;
   }
-  report_ops("write_response 4 headers", iters, now_ns() - t0);
+  report_ops("head_put 200 application/json", iters, now_ns() - t0);
 }
 
 static void bench_date(void) {
@@ -177,7 +189,7 @@ static void bench_date(void) {
 
   double t0 = now_ns();
   for (size_t i = 0; i < iters; i++) {
-    sink += cttp_format_http_date(1767225600 + (int64_t)(i % 86400), out);
+    sink += cttp_date_format(1767225600 + (int64_t)(i % 86400), out);
   }
   report_ops("format_http_date", iters, now_ns() - t0);
   if (sink == 0) printf("  (no date)\n");
@@ -198,7 +210,7 @@ int main(void) {
     CHUNKED_LEN
   );
 
-  bench_head_scan();
+  bench_request_line();
   bench_request_parse();
   bench_header_lookup();
   bench_body_decode();

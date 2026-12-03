@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "../src/h2/cttp_h2_internal.h"
 #include "cttp/cttp_h2.h"
 
 SUITE("h2_hpack")
@@ -16,7 +17,7 @@ enum {
 static char g_table[TABLE_CAP];
 static char g_arena[ARENA_CAP];
 static char g_block[1024];
-static struct cttp_header g_fields[FIELD_CAP];
+static cttp_header g_fields[FIELD_CAP];
 
 static int hex_digit(char c) {
   if (c >= '0' && c <= '9') return c - '0';
@@ -36,15 +37,43 @@ static size_t from_hex(char const* hex, char* out, size_t cap) {
   return n;
 }
 
-static void reset(struct cttp_h2_hpack* hp, size_t limit) {
+static void reset(cttp_h2_hpack* hp, size_t limit) {
   memset(g_arena, 0, sizeof g_arena);
-  cttp_h2_hpack_init(hp, g_table, sizeof g_table, limit);
+  cttp_h2_hpack_init(hp, g_table, sizeof g_table);
+  hp->limit = limit;
+  if (hp->cap > limit) hp->cap = limit;
+}
+/* The old eight-argument shape, so the test cases stay readable; the context is
+   the public form. */
+static cttp_result decode_into(
+  cttp_h2_hpack* hp,
+  cttp_str block,
+  cttp_header* fields,
+  size_t cap,
+  size_t* count,
+  char* arena,
+  size_t arena_cap,
+  size_t* arena_used
+) {
+  cttp_h2_hpack_ctx ctx = {
+    .hp = hp,
+    .block = block,
+    .fields = fields,
+    .field_cap = cap,
+    .arena = arena,
+    .arena_cap = arena_cap,
+    .arena_used = *arena_used,
+  };
+  cttp_result r = cttp_h2_hpack_get(&ctx);
+  *count = ctx.field_count;
+  *arena_used = ctx.arena_used;
+  return r;
 }
 
-static enum cttp_result decode(
-  struct cttp_h2_hpack* hp,
+static cttp_result decode(
+  cttp_h2_hpack* hp,
   char const* hex,
-  struct cttp_header** fields,
+  cttp_header** fields,
   size_t* count,
   size_t arena_cap,
   size_t* arena_used
@@ -54,20 +83,22 @@ static enum cttp_result decode(
   *fields = g_fields;
   *count = 0;
   *arena_used = 0;
-  return cttp_h2_hpack_decode(
-    hp,
-    (struct cttp_str){.data = g_block, .len = len},
-    g_fields,
-    FIELD_CAP,
-    count,
-    g_arena,
-    arena_cap,
-    arena_used
-  );
+  cttp_h2_hpack_ctx ctx = {
+    .hp = hp,
+    .block = {.data = g_block, .len = len},
+    .fields = g_fields,
+    .field_cap = FIELD_CAP,
+    .arena = g_arena,
+    .arena_cap = arena_cap,
+    .arena_used = *arena_used,
+  };
+  cttp_result r = cttp_h2_hpack_get(&ctx);
+  *count = ctx.field_count;
+  *arena_used = ctx.arena_used;
+  return r;
 }
 
-static void
-expect_fields(struct cttp_header const* f, size_t n, char const* const* want, size_t pairs) {
+static void expect_fields(cttp_header const* f, size_t n, char const* const* want, size_t pairs) {
   CHECK(n == pairs);
   for (size_t i = 0; i < pairs && i < n; i++) {
     CHECK_STR(f[i].name, want[i * 2]);
@@ -139,8 +170,8 @@ static char const* const RES_THIRD[] =
 #define PAIRS(list) (sizeof list / sizeof list[0] / 2)
 
 TEST(literals, "h2") {
-  struct cttp_h2_hpack hp;
-  struct cttp_header* f = nullptr;
+  cttp_h2_hpack hp;
+  cttp_header* f = nullptr;
   size_t n = 0;
   size_t used = 0;
   reset(&hp, 4096);
@@ -177,8 +208,8 @@ TEST(literals, "h2") {
 }
 
 TEST(requests_plain, "h2") {
-  struct cttp_h2_hpack hp;
-  struct cttp_header* f = nullptr;
+  cttp_h2_hpack hp;
+  cttp_header* f = nullptr;
   size_t n = 0;
   size_t used = 0;
   reset(&hp, 4096);
@@ -207,8 +238,8 @@ TEST(requests_plain, "h2") {
 }
 
 TEST(requests_huffman, "h2") {
-  struct cttp_h2_hpack hp;
-  struct cttp_header* f = nullptr;
+  cttp_h2_hpack hp;
+  cttp_header* f = nullptr;
   size_t n = 0;
   size_t used = 0;
   reset(&hp, 4096);
@@ -233,8 +264,8 @@ TEST(requests_huffman, "h2") {
 }
 
 TEST(responses_plain, "h2") {
-  struct cttp_h2_hpack hp;
-  struct cttp_header* f = nullptr;
+  cttp_h2_hpack hp;
+  cttp_header* f = nullptr;
   size_t n = 0;
   size_t used = 0;
   reset(&hp, 256); /* peer's table size, C.5 */
@@ -274,8 +305,8 @@ TEST(responses_plain, "h2") {
 }
 
 TEST(responses_huffman, "h2") {
-  struct cttp_h2_hpack hp;
-  struct cttp_header* f = nullptr;
+  cttp_h2_hpack hp;
+  cttp_header* f = nullptr;
   size_t n = 0;
   size_t used = 0;
   reset(&hp, 256);
@@ -313,8 +344,8 @@ TEST(responses_huffman, "h2") {
 }
 
 TEST(table_size, "h2") {
-  struct cttp_h2_hpack hp;
-  struct cttp_header* f = nullptr;
+  cttp_h2_hpack hp;
+  cttp_header* f = nullptr;
   size_t n = 0;
   size_t used = 0;
   reset(&hp, 4096);
@@ -332,8 +363,8 @@ TEST(table_size, "h2") {
 }
 
 TEST(errors, "h2") {
-  struct cttp_h2_hpack hp;
-  struct cttp_header* f = nullptr;
+  cttp_h2_hpack hp;
+  cttp_header* f = nullptr;
   size_t n = 0;
   size_t used = 0;
   reset(&hp, 4096);
@@ -348,27 +379,28 @@ TEST(errors, "h2") {
   size_t len = from_hex("828684410f7777772e6578616d706c652e636f6d", g_block, sizeof g_block);
   size_t count = 0;
   used = 0;
+  /* a field cap of two cannot hold four fields */
   CHECK_RESULT(
-    cttp_h2_hpack_decode(
-      &hp,
-      (struct cttp_str){.data = g_block, .len = len},
-      g_fields,
-      2,
-      &count,
-      g_arena,
-      ARENA_CAP,
-      &used
-    ),
+    cttp_h2_hpack_get(&(cttp_h2_hpack_ctx){
+      .hp = &hp,
+      .block = {.data = g_block, .len = len},
+      .fields = g_fields,
+      .field_cap = 2,
+      .arena = g_arena,
+      .arena_cap = ARENA_CAP,
+    }),
     CTTP_ELIMIT
   );
+  (void)count;
+  (void)used;
 
   len = from_hex("828684418cf1e3c2e5f23a6ba0ab90f4ff", g_block, sizeof g_block);
   count = 0;
   used = 0;
   CHECK_RESULT(
-    cttp_h2_hpack_decode(
+    decode_into(
       &hp,
-      (struct cttp_str){.data = g_block, .len = len},
+      (cttp_str){.data = g_block, .len = len},
       g_fields,
       FIELD_CAP,
       &count,
@@ -381,23 +413,23 @@ TEST(errors, "h2") {
 }
 
 TEST(encoder, "h2") {
-  struct cttp_h2_hpack hp;
+  cttp_h2_hpack hp;
   size_t n = 0;
   size_t used = 0;
   char buf[256];
 
   /* 200 is static: one byte */
-  struct cttp_writer w;
+  cttp_writer w;
   cttp_writer_init(&w, buf, sizeof buf);
-  CHECK(cttp_h2_hpack_status(&w, 200));
+  CHECK(h2_encode_status(&w, 200));
   CHECK(cttp_writer_len(&w) == 1);
   CHECK((unsigned char)buf[0] == 0x88);
 
   reset(&hp, 4096);
   CHECK_RESULT(
-    cttp_h2_hpack_decode(
+    decode_into(
       &hp,
-      (struct cttp_str){.data = buf, .len = cttp_writer_len(&w)},
+      (cttp_str){.data = buf, .len = cttp_writer_len(&w)},
       g_fields,
       FIELD_CAP,
       &n,
@@ -411,16 +443,16 @@ TEST(encoder, "h2") {
   expect_fields(g_fields, n, status200, PAIRS(status200));
 
   cttp_writer_init(&w, buf, sizeof buf);
-  CHECK(cttp_h2_hpack_status(&w, 418));
-  CHECK(cttp_h2_hpack_field(&w, CTTP_SLIT("x-test"), CTTP_SLIT("yes")));
-  CHECK(cttp_h2_hpack_field(&w, CTTP_SLIT("cache-control"), CTTP_SLIT("no-cache")));
-  CHECK(!cttp_h2_hpack_field(&w, CTTP_STR_EMPTY, CTTP_SLIT("v")));
+  CHECK(h2_encode_status(&w, 418));
+  CHECK(h2_encode_field(&w, CTTP_LIT("x-test"), CTTP_LIT("yes")));
+  CHECK(h2_encode_field(&w, CTTP_LIT("cache-control"), CTTP_LIT("no-cache")));
+  CHECK(!h2_encode_field(&w, CTTP_NIL, CTTP_LIT("v")));
 
   reset(&hp, 4096);
   CHECK_RESULT(
-    cttp_h2_hpack_decode(
+    decode_into(
       &hp,
-      (struct cttp_str){.data = buf, .len = cttp_writer_len(&w)},
+      (cttp_str){.data = buf, .len = cttp_writer_len(&w)},
       g_fields,
       FIELD_CAP,
       &n,
@@ -447,16 +479,16 @@ static uint32_t xorshift(void) {
 }
 
 TEST(fuzz, "h2,fuzz") {
-  struct cttp_h2_hpack hp;
+  cttp_h2_hpack hp;
   for (int round = 0; round < 20000; round++) {
     reset(&hp, 4096);
     size_t len = xorshift() % 64;
     for (size_t i = 0; i < len; i++) g_block[i] = (char)(xorshift() & 0xFF);
     size_t count = 0;
     size_t used = 0;
-    enum cttp_result r = cttp_h2_hpack_decode(
+    cttp_result r = decode_into(
       &hp,
-      (struct cttp_str){.data = g_block, .len = len},
+      (cttp_str){.data = g_block, .len = len},
       g_fields,
       FIELD_CAP,
       &count,
