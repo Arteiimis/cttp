@@ -608,9 +608,19 @@ bool cttp_header_next(
   return false;
 }
 
+bool cttp_header_find(
+  struct cttp_header const* fields,
+  size_t count,
+  struct cttp_str name,
+  struct cttp_str* value
+) {
+  size_t cursor = 0;
+  return cttp_header_next(fields, count, name, &cursor, value);
+}
+
 struct cttp_str
 cttp_header_get(struct cttp_header const* fields, size_t count, struct cttp_str name) {
-  size_t cursor = 0;
-  struct cttp_str value;
-  return cttp_header_next(fields, count, name, &cursor, &value) ? value : CTTP_STR_EMPTY;
+  struct cttp_str value = CTTP_STR_EMPTY;
+  (void)cttp_header_find(fields, count, name, &value);
+  return value;
 }

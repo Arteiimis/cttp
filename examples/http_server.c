@@ -2,7 +2,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "cttp/cttp_net.h"
 #include "cttp/cttp_server.h"
 #include "cttp/cttp_tls.h"
 
@@ -33,22 +32,10 @@ static void fill_big(void) {
   for (size_t i = 0; i < sizeof g_big; i++) g_big[i] = (char)('a' + (int)(i % 26));
 }
 
-/* A response built in the connection buffer, for text formatted at runtime. */
+/* A body that only exists during the call, formatted at runtime: respond_copy
+   puts it in the connection buffer, so the same handler serves h1 and h2. */
 static void send_text(struct cttp_stream* s, unsigned status, char const* text, size_t len) {
-  struct cttp_writer* w = cttp_stream_writer(s);
-  bool keep = cttp_stream_request(s)->keep_alive;
-  if (
-    !cttp_write_status_line(w, status)
-    || !cttp_write_date(w, cttp_net_unix_seconds())
-    || !cttp_write_connection(w, keep)
-    || !cttp_write_field_lit(w, "Content-Type", CTTP_SLIT("text/plain"))
-    || !cttp_write_content_length(w, len)
-    || !cttp_write_end_of_head(w)
-    || !cttp_write(w, text, len)
-  ) {
-    return;
-  }
-  (void)cttp_stream_send(s, keep);
+  (void)cttp_stream_respond_copy(s, status, CTTP_SLIT("text/plain"), text, len);
 }
 
 static void on_open(void* user, struct cttp_conn* c) {

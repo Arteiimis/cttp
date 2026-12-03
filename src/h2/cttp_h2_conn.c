@@ -226,6 +226,78 @@ static struct cttp_str u64_str(char* scratch, size_t cap, uint64_t value) {
   return (struct cttp_str){.data = scratch, .len = cttp_writer_len(&w)};
 }
 
+/* Writes one HEADERS frame into `w`, which the caller has already positioned at
+   c->out + c->out_len. The END_STREAM bit is set here, so both response paths
+   decide it in one place. */
+static bool write_respond_head(
+  struct cttp_writer* w,
+  struct cttp_h2_stream* s,
+  unsigned status,
+  struct cttp_str content_type,
+  uint64_t content_length,
+  bool bodyless,
+  struct cttp_header const* extra,
+  size_t extra_count,
+  bool end_stream
+) {
+  struct cttp_h2_frame_at at;
+  if (!cttp_h2_frame_reserve(w, &at, CTTP_H2_HEADERS, CTTP_H2_FLAG_END_HEADERS, s->id)) {
+    return false;
+  }
+  if (!cttp_h2_hpack_status(w, status)) return false;
+  if (content_type.len > 0) {
+    if (!cttp_h2_hpack_field(w, CTTP_SLIT("content-type"), content_type)) return false;
+  }
+  char number[24];
+  if (!bodyless) {
+    struct cttp_str length = u64_str(number, sizeof number, content_length);
+    if (length.len == 0) return false;
+    if (!cttp_h2_hpack_field(w, CTTP_SLIT("content-length"), length)) return false;
+  }
+  for (size_t i = 0; i < extra_count; i++) {
+    if (!is_lower_field_name(extra[i].name)) return false;
+    if (!cttp_h2_hpack_field(w, extra[i].name, extra[i].value)) return false;
+  }
+  if (end_stream) w->data[at.at + 4] |= (char)CTTP_H2_FLAG_END_STREAM;
+  return cttp_h2_frame_commit(w, &at);
+}
+
+/* One response is one HEADERS frame plus, when it has a body, one DATA frame.
+   `bodyless` is what the status and the request method say, not what the caller
+   passed in. */
+static bool respond_start(
+  struct cttp_h2_conn* c,
+  struct cttp_h2_stream* s,
+  unsigned status,
+  struct cttp_str content_type,
+  uint64_t content_length,
+  bool bodyless,
+  struct cttp_header const* extra,
+  size_t extra_count,
+  bool end_stream,
+  struct cttp_writer* w,
+  size_t* start
+) {
+  if (!c || !s || s->responded || s->reset) return false;
+  if (s->state != CTTP_H2_ST_OPEN && s->state != CTTP_H2_ST_HALF_REMOTE) return false;
+  if (extra_count > 0 && !extra) return false;
+  if (c->out_count == CTTP_H2_OUT_SLOTS) return false;
+
+  *w = out_writer(c);
+  *start = c->out_len;
+  return write_respond_head(
+    w,
+    s,
+    status,
+    content_type,
+    content_length,
+    bodyless,
+    extra,
+    extra_count,
+    end_stream
+  );
+}
+
 bool cttp_h2_stream_respond(
   struct cttp_h2_conn* c,
   struct cttp_h2_stream* s,
@@ -235,37 +307,27 @@ bool cttp_h2_stream_respond(
   struct cttp_header const* extra,
   size_t extra_count
 ) {
-  if (!c || !s || s->responded || s->reset) return false;
-  if (s->state != CTTP_H2_ST_OPEN && s->state != CTTP_H2_ST_HALF_REMOTE) return false;
-  if (extra_count > 0 && !extra) return false;
-  if (c->out_count == CTTP_H2_OUT_SLOTS) return false;
-
-  bool bodyless = !cttp_status_has_body(status) || s->request.method == CTTP_M_HEAD;
+  bool bodyless = !cttp_status_has_body(status) || (s && s->request.method == CTTP_M_HEAD);
   if (bodyless) payload = CTTP_STR_EMPTY;
 
-  struct cttp_writer w = out_writer(c);
-  size_t start = c->out_len;
-  struct cttp_h2_frame_at at;
-  if (!cttp_h2_frame_reserve(&w, &at, CTTP_H2_HEADERS, CTTP_H2_FLAG_END_HEADERS, s->id)) {
+  bool end = payload.len == 0;
+  struct cttp_writer w;
+  size_t start = 0;
+  if (!respond_start(
+        c,
+        s,
+        status,
+        content_type,
+        payload.len,
+        bodyless,
+        extra,
+        extra_count,
+        end,
+        &w,
+        &start
+      )) {
     return false;
   }
-  if (!cttp_h2_hpack_status(&w, status)) return false;
-  if (content_type.len > 0) {
-    if (!cttp_h2_hpack_field(&w, CTTP_SLIT("content-type"), content_type)) return false;
-  }
-  char number[24];
-  if (!bodyless) {
-    struct cttp_str length = u64_str(number, sizeof number, payload.len);
-    if (length.len == 0) return false;
-    if (!cttp_h2_hpack_field(&w, CTTP_SLIT("content-length"), length)) return false;
-  }
-  for (size_t i = 0; i < extra_count; i++) {
-    if (!is_lower_field_name(extra[i].name)) return false;
-    if (!cttp_h2_hpack_field(&w, extra[i].name, extra[i].value)) return false;
-  }
-  bool end = payload.len == 0;
-  if (end) w.data[at.at + 4] |= (char)CTTP_H2_FLAG_END_STREAM;
-  if (!cttp_h2_frame_commit(&w, &at)) return false;
   if (!out_commit(c, start, cttp_writer_len(&w), s, CTTP_STR_EMPTY, end)) return false;
 
   s->responded = true;
@@ -274,6 +336,63 @@ bool cttp_h2_stream_respond(
   if (end) s->state = CTTP_H2_ST_HALF_LOCAL;
   pump_stream(c, s);
   return true;
+}
+
+/* The same answer, but the body is copied into the connection's output buffer, so
+   the caller may free it as soon as the call returns. A copy has to go out as one
+   DATA frame, so it is limited to the current flow-control window and the peer's
+   frame size; a larger body belongs on the borrowed path. */
+bool cttp_h2_stream_respond_copy(
+  struct cttp_h2_conn* c,
+  struct cttp_h2_stream* s,
+  unsigned status,
+  struct cttp_str content_type,
+  void const* data,
+  size_t len,
+  struct cttp_header const* extra,
+  size_t extra_count
+) {
+  if (!c || !s) return false;
+  bool bodyless = !cttp_status_has_body(status) || s->request.method == CTTP_M_HEAD;
+  size_t n = bodyless ? 0 : len;
+  if (n > 0) {
+    if (!data) return false;
+    int64_t window = s->send_window < c->send_window ? s->send_window : c->send_window;
+    if (window <= 0 || (uint64_t)n > (uint64_t)window) return false;
+    if (n > (size_t)c->peer_max_frame) return false;
+  }
+
+  struct cttp_writer w;
+  size_t start = 0;
+  if (
+    !respond_start(c, s, status, content_type, n, bodyless, extra, extra_count, n == 0, &w, &start)
+  ) {
+    return false;
+  }
+  /* Head and payload stay contiguous in `out`, so the copy needs no extra
+     slice: pending() hands out one run of bytes. */
+  if (n > 0) {
+    if (!cttp_h2_write_data_head(&w, s->id, n, true)) return false;
+    if (!cttp_write(&w, data, n)) return false;
+  }
+  if (!out_commit(c, start, cttp_writer_len(&w), s, CTTP_STR_EMPTY, true)) return false;
+
+  s->responded = true;
+  s->send_body = CTTP_STR_EMPTY;
+  s->send_pos = 0;
+  s->state = CTTP_H2_ST_HALF_LOCAL;
+  if (n > 0) {
+    s->send_window -= (int64_t)n;
+    c->send_window -= (int64_t)n;
+  }
+  return true;
+}
+
+/* Bytes a copied reply can use: one run of the output buffer, and only while a
+   slot is free. */
+size_t cttp_h2_out_space(struct cttp_h2_conn const* c) {
+  if (!c || !c->cfg.out || c->out_count >= CTTP_H2_OUT_SLOTS) return 0;
+  return c->cfg.out_cap - c->out_len;
 }
 
 /* ------------------------------------------------------------ receive paths */

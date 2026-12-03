@@ -36,9 +36,8 @@ struct cttp_header fields[32];
 struct cttp_request req;
 if (cttp_request_parse(buf, head_len, &req, fields, 32) != CTTP_OK) { /* 400 */ }
 
-size_t cursor = 0;
 struct cttp_str host;
-if (cttp_header_next(fields, req.header_count, CTTP_SLIT("host"), &cursor, &host)) { /* ... */ }
+if (cttp_header_find(fields, req.header_count, CTTP_SLIT("host"), &host)) { /* present, maybe empty */ }
 
 struct cttp_body_decoder dec;
 cttp_body_decoder_init(&dec, &req.body);
@@ -69,7 +68,26 @@ int main(void) {
 }
 ```
 
-The same handler serves h1 and h2: `cttp_stream_protocol` and `cttp_stream_id` say which exchange it is, and `cttp_stream_respond` dispatches to whichever layer owns the stream. Add `.tls = cttp_tls_create("cert.pem", "key.pem", true)` and ALPN decides h2 versus h1 on the same port; without it, `http2` means h2c by prior knowledge.
+The same handler serves h1 and h2: `cttp_stream_protocol` and `cttp_stream_id` say which exchange it is, and every reply function dispatches to whichever layer owns the stream. Add `.tls = cttp_tls_create("cert.pem", "key.pem", true)` and ALPN decides h2 versus h1 on the same port; without it, `http2` means h2c by prior knowledge.
+
+Two ways to answer, and both work on both protocols:
+
+| call | body lifetime | use for |
+| --- | --- | --- |
+| `cttp_stream_respond` | borrowed until `on_finish` | static, arena or mapped memory |
+| `cttp_stream_respond_copy` | copied now, free it on return | formatted text, stack buffers, scratch memory |
+
+```c
+static void on_end(void* user, struct cttp_stream* s) {
+  (void)user;
+  struct upload* up = cttp_stream_user(s); /* set in on_request */
+  char line[64];
+  int n = snprintf(line, sizeof line, "received %zu bytes\n", up->bytes);
+  (void)cttp_stream_respond_copy(s, 200, CTTP_SLIT("text/plain"), line, (size_t)n);
+}
+```
+
+A copied body has to fit the space `cttp_stream_out_space` reports; when it does not, the call returns false, queues nothing, and the handler may answer again smaller. A body larger than that buffer belongs on the borrowed path.
 
 Config fields, all optional (zero means the default):
 
@@ -79,7 +97,7 @@ Config fields, all optional (zero means the default):
 | `port` | free port | `cttp_server_port` reports the one in use |
 | `max_conns` | 64 | capped at 511, the size of one poll batch |
 | `max_body` | 64 KiB | bounds the accepted body and the receive buffer |
-| `out_cap` | 4 KiB | per-connection response head buffer |
+| `out_cap` | 4 KiB | per-connection response buffer: the head, and any body passed to `cttp_stream_respond_copy` |
 | `backlog` | 128 | listen backlog |
 | `idle_timeout_ms` | 60000 | close a silent connection |
 | `read_timeout_ms` | 10000 | answer `408` to a stalled request or reader |
@@ -92,9 +110,20 @@ Rules that matter:
 
 - Every view is borrowed. Keep the input buffer alive and unmoved while you use the message; nothing is copied and nothing is allocated.
 - Answer each request once: from `on_request` when it has no body, from `on_end` after `on_body` delivered the body. `on_body` spans are valid only inside the callback.
-- `cttp_stream_respond` sends the body straight from its own memory with scatter/gather, so hand over static, arena or mapped memory and keep it valid until the enclosing `cttp_server_poll` returns. Use `cttp_stream_writer` plus `cttp_stream_send` for generated h1 bodies.
+- `cttp_stream_respond` sends the body straight from its own memory with scatter/gather, so hand over static, arena or mapped memory and keep it valid until the enclosing `cttp_server_poll` returns. `cttp_stream_respond_copy` is the one that copies, for bytes you cannot keep that long.
 - `on_finish` fires when the response is fully written, or when the exchange was aborted: free per-exchange state there, not in `on_end`.
 - Replies are written in batches of up to 16 per `sendv`; replies on one connection are serialized, so a slow reader delays only its own pipeline.
+
+What this API does not do, so you do not look for it:
+
+| Not there | Why, and what to do instead |
+| --- | --- |
+| a response body streamed from the handler | A response body is one buffer, borrowed or copied. `cttp_stream_writer` + `cttp_stream_send` hand-writes a whole h1 reply, including a chunked one, but an h2 reply has no textual head to hand-write. |
+| a request body larger than `max_body` | The h1 receive buffer holds the message until `on_end`, so `max_body` also sizes memory per connection: 64 connections at 1 MiB is 64 MiB. |
+| trailers on an h2 response, server push, HTTP/3 | Out of scope; the layers above the core stay transport shaped. |
+| routing, cookies, multipart, compression, URL decoding | A handler is a function over a request; all of this is yours to add. |
+| an event loop of your own | `cttp_server_poll` owns `poll`; there is no "give me the fd and the per-connection step" entry point yet. |
+| threads | One thread owns one `cttp_server`. Nothing here locks, and nothing is safe to call from a second thread. |
 
 ## Build
 

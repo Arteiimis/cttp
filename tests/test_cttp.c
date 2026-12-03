@@ -149,6 +149,54 @@ TEST(duplicate_headers, "core") {
   CHECK(!cttp_header_next(fields, req.header_count, CTTP_SLIT("accept"), &cursor, &value));
 }
 
+TEST(header_find, "core") {
+  char const* raw = "GET / HTTP/1.1\r\nHost: h\r\nX-Empty:\r\nX-Pad:   \r\n\r\n";
+  struct cttp_header fields[8];
+  struct cttp_request req;
+  CHECK_RESULT(cttp_request_parse(raw, strlen(raw), &req, fields, 8), CTTP_OK);
+
+  struct cttp_str value;
+  CHECK(cttp_header_find(fields, req.header_count, CTTP_SLIT("x-empty"), &value));
+  CHECK(value.len == 0);
+  CHECK(cttp_header_find(fields, req.header_count, CTTP_SLIT("x-pad"), &value));
+  CHECK(value.len == 0);
+  CHECK(!cttp_header_find(fields, req.header_count, CTTP_SLIT("x-missing"), &value));
+  /* presence only, no out pointer */
+  CHECK(cttp_header_find(fields, req.header_count, CTTP_SLIT("host"), nullptr));
+  CHECK(!cttp_header_find(nullptr, 0, CTTP_SLIT("host"), &value));
+}
+
+TEST(writers_survive_null, "core") {
+  char buf[64];
+  CHECK(!cttp_write(nullptr, "x", 1));
+  CHECK(!cttp_write_lit(nullptr, "x"));
+  CHECK(!cttp_write_status_line(nullptr, 200));
+  CHECK(!cttp_write_field_lit(nullptr, "X", CTTP_SLIT("y")));
+  CHECK(!cttp_write_content_length(nullptr, 0));
+  CHECK(!cttp_write_response(nullptr, 200, CTTP_SLIT("text/plain"), CTTP_SLIT("hi"), true));
+  CHECK(!cttp_write_head_only(nullptr, 200, CTTP_SLIT("text/plain"), 2, true));
+  CHECK(!cttp_write_request_line(nullptr, CTTP_M_GET, CTTP_SLIT("/"), 1));
+  CHECK(!cttp_write_chunk(nullptr, CTTP_SLIT("x")));
+  CHECK(!cttp_write_last_chunk(nullptr));
+  CHECK(cttp_writer_failed(nullptr));
+  CHECK(cttp_writer_len(nullptr) == 0);
+  CHECK(cttp_writer_space(nullptr) == 0);
+  cttp_writer_reset(nullptr);
+  cttp_writer_init(nullptr, buf, sizeof buf);
+
+  /* a null data pointer with a capacity must not be written through */
+  struct cttp_writer w;
+  cttp_writer_init(&w, nullptr, 64);
+  CHECK(!cttp_write(&w, "x", 1));
+  CHECK(cttp_writer_failed(&w));
+
+  /* a non-empty view with no bytes behind it is invalid, not a short buffer */
+  cttp_writer_init(&w, buf, sizeof buf);
+  CHECK(!cttp_write_str(&w, (struct cttp_str){.data = nullptr, .len = 3}));
+  CHECK(cttp_writer_failed(&w));
+  CHECK(cttp_format_http_date(0, nullptr) == 0);
+}
+
 static size_t decode_all(
   struct cttp_body_decoder* dec,
   char const* body,

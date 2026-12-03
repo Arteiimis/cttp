@@ -36,6 +36,10 @@ static size_t g_body_len;
 static size_t g_ends;
 static size_t g_finishes;
 static bool g_respond_in_request;
+static bool g_copy_in_request;
+static bool g_copy_ok;
+static size_t g_copy_len;
+static char g_copy_text[200000];
 static struct cttp_str g_reply = {.data = "ok", .len = 2};
 
 static void on_request(void* user, struct cttp_h2_stream* s) {
@@ -44,6 +48,21 @@ static void on_request(void* user, struct cttp_h2_stream* s) {
   g_req = s->request;
   g_bodies = 0;
   g_body_len = 0;
+  if (g_copy_in_request) {
+    /* a stack buffer on purpose: the copy must not depend on it after the call */
+    char scratch[64];
+    memcpy(scratch, "copied", 6);
+    g_copy_ok = cttp_h2_stream_respond_copy(
+      &g_conn,
+      s,
+      200,
+      CTTP_SLIT("text/plain"),
+      g_copy_len > sizeof scratch ? g_copy_text : scratch,
+      g_copy_len,
+      nullptr,
+      0
+    );
+  }
   if (g_respond_in_request) {
     (void)cttp_h2_stream_respond(&g_conn, s, 200, CTTP_SLIT("text/plain"), g_reply, nullptr, 0);
   }
@@ -80,6 +99,9 @@ static bool start(void) {
   g_ends = 0;
   g_finishes = 0;
   g_respond_in_request = false;
+  g_copy_in_request = false;
+  g_copy_ok = false;
+  g_copy_len = 0;
   g_reply = (struct cttp_str){.data = "ok", .len = 2};
   memset(g_streams, 0, sizeof g_streams);
   memset(&g_req, 0, sizeof g_req);
@@ -262,6 +284,137 @@ TEST(request, "h2") {
   CHECK(f.length == 2 && memcmp(f.payload, "ok", 2) == 0);
   CHECK(g_finishes == 1);
   CHECK(g_streams[0].state == CTTP_H2_ST_CLOSED);
+}
+
+TEST(respond_copy, "h2") {
+  CHECK(start());
+  CHECK(handshake());
+  CHECK(cttp_h2_out_space(&g_conn) >= CTTP_H2_FRAME_HEAD);
+  CHECK(cttp_h2_out_space(nullptr) == 0);
+
+  g_copy_in_request = true;
+  g_copy_len = 6;
+
+  char buf[512];
+  size_t len = simple_request(buf, sizeof buf, "/copy", true);
+  CHECK_RESULT(feed(buf, len), CTTP_OK);
+  CHECK(g_requests == 1);
+  CHECK(g_copy_ok);
+
+  size_t total = drain();
+  bool headers = false;
+  bool data = false;
+  size_t at = 0;
+  while (at + CTTP_H2_FRAME_HEAD <= total) {
+    struct cttp_h2_frame f;
+    size_t used = 0;
+    if (
+      cttp_h2_frame_next(g_sink + at, total - at, CTTP_H2_MAX_FRAME_DEFAULT, &f, &used) != CTTP_OK
+    ) {
+      break;
+    }
+    at += used;
+    if (f.stream_id != 1) continue;
+    if (f.type == CTTP_H2_HEADERS) {
+      headers = true;
+      CHECK((f.flags & CTTP_H2_FLAG_END_STREAM) == 0);
+    }
+    if (f.type == CTTP_H2_DATA) {
+      data = true;
+      CHECK(f.length == 6);
+      CHECK(memcmp(f.payload, "copied", 6) == 0);
+      CHECK((f.flags & CTTP_H2_FLAG_END_STREAM) != 0);
+    }
+  }
+  CHECK(headers);
+  CHECK(data);
+  CHECK(g_finishes == 1);
+  g_copy_in_request = false;
+}
+
+TEST(respond_copy_too_large, "h2") {
+  CHECK(start());
+  CHECK(handshake());
+
+  g_copy_in_request = true;
+  g_copy_len = sizeof g_copy_text; /* past the 64 KiB initial window */
+
+  char buf[512];
+  size_t len = simple_request(buf, sizeof buf, "/huge", true);
+  CHECK_RESULT(feed(buf, len), CTTP_OK);
+  CHECK(g_requests == 1);
+  CHECK(!g_copy_ok);
+  /* a refused copy leaves the stream unanswered, so on_end may still answer */
+  CHECK(!g_conn.goaway);
+
+  size_t total = drain();
+  CHECK(total > 2 * CTTP_H2_FRAME_HEAD);
+  CHECK(g_finishes == 1);
+  struct cttp_h2_frame f;
+  size_t used = 0;
+  CHECK_RESULT(cttp_h2_frame_next(g_sink, total, CTTP_H2_MAX_FRAME_DEFAULT, &f, &used), CTTP_OK);
+  CHECK(f.type == CTTP_H2_HEADERS);
+  size_t first = used;
+  CHECK_RESULT(
+    cttp_h2_frame_next(g_sink + first, total - first, CTTP_H2_MAX_FRAME_DEFAULT, &f, &used),
+    CTTP_OK
+  );
+  CHECK(f.type == CTTP_H2_DATA);
+  CHECK(f.length == 2 && memcmp(f.payload, "ok", 2) == 0);
+  g_copy_in_request = false;
+}
+
+TEST(respond_copy_boundary, "h2") {
+  CHECK(start());
+  CHECK(handshake());
+
+  for (size_t i = 0; i < sizeof g_copy_text; i++) g_copy_text[i] = (char)(i & 0x7f);
+  g_copy_in_request = true;
+  g_copy_len = 8000;
+
+  char buf[512];
+  size_t len = simple_request(buf, sizeof buf, "/fill", true);
+  CHECK_RESULT(feed(buf, len), CTTP_OK);
+  CHECK(g_copy_ok);
+
+  size_t total = drain();
+  CHECK(sink_data_bytes(0) == 8000);
+  size_t seen = 0;
+  bool intact = true;
+  size_t at = 0;
+  while (at + CTTP_H2_FRAME_HEAD <= total) {
+    struct cttp_h2_frame f;
+    size_t used = 0;
+    if (
+      cttp_h2_frame_next(g_sink + at, total - at, CTTP_H2_MAX_FRAME_DEFAULT, &f, &used) != CTTP_OK
+    ) {
+      break;
+    }
+    at += used;
+    if (f.type == CTTP_H2_DATA) {
+      for (size_t i = 0; i < f.length; i++) {
+        if (f.payload[i] != (char)((seen + i) & 0x7f)) intact = false;
+      }
+      seen += f.length;
+    }
+  }
+  CHECK(seen == 8000);
+  CHECK(intact);
+  g_copy_in_request = false;
+
+  /* one byte past what the output buffer leaves after the head */
+  CHECK(start());
+  CHECK(handshake());
+  g_copy_in_request = true;
+  g_copy_len = OUT_CAP;
+  memset(buf, 0, sizeof buf);
+  len = simple_request(buf, sizeof buf, "/over", true);
+  CHECK_RESULT(feed(buf, len), CTTP_OK);
+  CHECK(!g_copy_ok);
+  CHECK(!g_conn.goaway);
+  total = drain();
+  CHECK(sink_data_bytes(0) == 2); /* the 500-free answer from on_end */
+  g_copy_in_request = false;
 }
 
 TEST(body, "h2") {

@@ -114,6 +114,25 @@ void cttp_stream_set_user(struct cttp_stream* s, void* user);
   size_t extra_count
 );
 
+/* The answer for a body that only exists during the call: a formatted message, a
+   stack buffer, a scratch arena. Bytes are copied behind the head in the
+   connection buffer, so `data` may be reused the moment this returns, and the
+   same call works on h1 and h2. Space is bounded by cttp_stream_out_space(); a
+   body that does not fit returns false and queues nothing, leaving the handler
+   free to answer again with something smaller. */
+[[nodiscard]] bool cttp_stream_respond_copy(
+  struct cttp_stream* s,
+  unsigned status,
+  struct cttp_str content_type,
+  void const* data,
+  size_t len
+);
+
+/* How many bytes a copied reply may use for head and body together. Zero means
+   nothing fits right now: the batch is full, or the h2 flow-control window is
+   shut, so use a borrowed payload and let the connection drain. */
+[[nodiscard]] size_t cttp_stream_out_space(struct cttp_stream const* s);
+
 /* Full manual control, for trailers or chunked output: write the whole
    response into this writer, then call cttp_stream_send. Bytes written here are
    copied into the connection buffer, so they may be stack temporaries. h1 only:

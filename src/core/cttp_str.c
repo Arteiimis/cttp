@@ -183,6 +183,7 @@ static char* put_two_digits(char* p, unsigned value) {
 }
 
 size_t cttp_format_http_date(int64_t unix_seconds, char out[CTTP_HTTP_DATE_LEN]) {
+  if (!out) return 0;
   int64_t days = unix_seconds / 86400;
   int64_t secs = unix_seconds % 86400;
   if (secs < 0) {

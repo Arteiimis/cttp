@@ -210,6 +210,30 @@ static bool conn_respond(
   return conn_queue(c, body);
 }
 
+/* The body is copied into the output buffer right behind its head, so the reply
+   is one run of bytes and the caller may drop its copy the moment this returns.
+   Both the head and the body must fit, or nothing is queued and the handler can
+   retry with a smaller answer. */
+static bool conn_respond_copy(
+  struct cttp_conn* c,
+  unsigned status,
+  struct cttp_str content_type,
+  void const* data,
+  size_t len
+) {
+  if (!c || c->state == CTTP_CONN_IDLE || !c->have_request || c->stream.responded) return false;
+  if (len > 0 && !data) return false;
+
+  bool keep = c->req.keep_alive && conn_body_complete(c);
+  bool sends_body = cttp_status_has_body(status) && !cttp_stream_is_head(&c->stream) && len > 0;
+  cttp_writer_init(&c->writer, c->out + c->out_len, c->out_cap - c->out_len);
+  if (!write_head(&c->writer, status, content_type, len, keep, nullptr, 0)) return false;
+  if (sends_body && !cttp_write(&c->writer, data, len)) return false;
+
+  c->keep_alive = keep;
+  return conn_queue(c, CTTP_STR_EMPTY);
+}
+
 bool cttp_stream_respond(
   struct cttp_stream* s,
   unsigned status,
@@ -240,6 +264,38 @@ bool cttp_stream_respond_fields(
     );
   }
   return conn_respond(s->conn, status, content_type, payload, extra, extra_count);
+}
+
+bool cttp_stream_respond_copy(
+  struct cttp_stream* s,
+  unsigned status,
+  struct cttp_str content_type,
+  void const* data,
+  size_t len
+) {
+  if (!s) return false;
+  if (s->h2) {
+    return cttp_h2_stream_respond_copy(
+      &s->conn->h2,
+      s->h2,
+      status,
+      content_type,
+      data,
+      len,
+      nullptr,
+      0
+    );
+  }
+  return conn_respond_copy(s->conn, status, content_type, data, len);
+}
+
+size_t cttp_stream_out_space(struct cttp_stream const* s) {
+  if (!s || !s->conn) return 0;
+  if (s->h2) return cttp_h2_out_space(&s->conn->h2);
+  struct cttp_conn const* c = s->conn;
+  if (c->state == CTTP_CONN_IDLE) return 0;
+  if (c->reply_count >= CTTP_REPLY_BATCH) return 0; /* the batch flushes on poll */
+  return c->out_cap - c->out_len;
 }
 
 /* Re-anchored on every call: a batch may have been flushed since the head was

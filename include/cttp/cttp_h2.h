@@ -299,6 +299,24 @@ void cttp_h2_conn_sent(struct cttp_h2_conn* c, size_t bytes);
   size_t extra_count
 );
 
+/* Same, but the body is copied into the connection's output buffer, so `data` may
+   be freed as soon as this returns. A copy has to be one DATA frame, so a body
+   larger than the current flow-control window or the peer's frame size fails;
+   use the borrowed form for those. */
+[[nodiscard]] bool cttp_h2_stream_respond_copy(
+  struct cttp_h2_conn* c,
+  struct cttp_h2_stream* s,
+  unsigned status,
+  struct cttp_str content_type,
+  void const* data,
+  size_t len,
+  struct cttp_header const* extra,
+  size_t extra_count
+);
+
+/* Bytes a copied reply may use: one free output slot's worth of cfg.out. */
+[[nodiscard]] size_t cttp_h2_out_space(struct cttp_h2_conn const* c);
+
 /* How much of the 24-byte client preface `data` carries: 24 means a match,
    anything else means it is still a prefix. */
 [[nodiscard]] size_t cttp_h2_preface_match(char const* data, size_t len);

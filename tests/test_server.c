@@ -59,6 +59,13 @@ static void app_request(void* user, struct cttp_stream* s) {
     (void)cttp_stream_respond(s, 200, CTTP_SLIT("text/plain"), CTTP_SLIT("hello"));
     return;
   }
+  if (cttp_str_eq_cstr(req->path, "/text-copy")) {
+    /* a stack buffer: reply_copy has to own the bytes before it returns */
+    char scratch[32];
+    int n = snprintf(scratch, sizeof scratch, "copied %d", 42);
+    (void)cttp_stream_respond_copy(s, 200, CTTP_SLIT("text/plain"), scratch, n > 0 ? (size_t)n : 0);
+    return;
+  }
   if (cttp_str_eq_cstr(req->path, "/extra")) {
     struct cttp_header extra[] = {
       {.name = CTTP_SLIT("Set-Cookie"), .value = CTTP_SLIT("a=1")},
@@ -287,6 +294,13 @@ TEST(get, "server,net") {
   CHECK(r.content_length == 5);
   CHECK(r.body_len == 5 && memcmp(r.body, "hello", 5) == 0);
   CHECK(cttp_server_conn_count(srv) == 1);
+
+  CHECK(SEND(srv, &cl, "GET /text-copy HTTP/1.1\r\nHost: h\r\n\r\n"));
+  CHECK(client_next(srv, &cl, &r));
+  CHECK(r.status == 200);
+  CHECK(r.content_length == 9);
+  CHECK(r.body_len == 9 && memcmp(r.body, "copied 42", 9) == 0);
+  CHECK(r.keep_alive);
 
   cttp_net_close(cl.sock);
   cttp_server_destroy(srv);
@@ -986,6 +1000,40 @@ TEST(http2, "server,net,slow") {
   ));
   CHECK(h2_reply(srv, &cl, 7, &r));
   CHECK(r.status == 404);
+
+  /* the regression this API exists for: a generated body on h2 */
+  block_len = h2_request_block(block, sizeof block, "GET", "/text-copy", nullptr);
+  CHECK(block_len > 0);
+  CHECK(h2_write_frame(
+    srv,
+    &cl,
+    CTTP_H2_HEADERS,
+    (unsigned char)(CTTP_H2_FLAG_END_HEADERS | CTTP_H2_FLAG_END_STREAM),
+    9,
+    block,
+    block_len
+  ));
+  CHECK(h2_reply(srv, &cl, 9, &r));
+  CHECK(r.status == 200);
+  CHECK(r.end);
+  CHECK(r.body_len == 9 && memcmp(r.body, "copied 42", 9) == 0);
+
+  /* the h1-only manual writer returns null here: the handler cannot answer, so the
+     server 500s it. What it must not do is fault. */
+  block_len = h2_request_block(block, sizeof block, "GET", "/manual", nullptr);
+  CHECK(block_len > 0);
+  CHECK(h2_write_frame(
+    srv,
+    &cl,
+    CTTP_H2_HEADERS,
+    (unsigned char)(CTTP_H2_FLAG_END_HEADERS | CTTP_H2_FLAG_END_STREAM),
+    11,
+    block,
+    block_len
+  ));
+  CHECK(h2_reply(srv, &cl, 11, &r));
+  CHECK(r.status == 500);
+
   CHECK(cttp_server_conn_count(srv) == 1);
 
   cttp_net_close(cl.sock);

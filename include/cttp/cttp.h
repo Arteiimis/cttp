@@ -89,6 +89,15 @@ struct cttp_header {
   struct cttp_str value;
 };
 
+/* Case-insensitive lookup, true when the field is there. A field present with
+   an empty value (*value.len == 0) is a hit, which cttp_header_get cannot say. */
+[[nodiscard]] bool cttp_header_find(
+  const struct cttp_header* fields,
+  size_t count,
+  struct cttp_str name,
+  struct cttp_str* value
+);
+
 [[nodiscard]] struct cttp_str
 cttp_header_get(const struct cttp_header* fields, size_t count, struct cttp_str name);
 
@@ -203,6 +212,9 @@ struct cttp_writer {
      argument was invalid, not that the buffer was too small. */
   bool failed;
 };
+
+/* Every write function below tolerates a null writer and returns false, because
+   cttp_stream_writer() hands back null on an h2 stream. */
 
 void cttp_writer_init(struct cttp_writer* w, char* data, size_t cap);
 void cttp_writer_reset(struct cttp_writer* w);

@@ -8,21 +8,27 @@ static size_t cstr_len(char const* s) {
   return n;
 }
 
+/* A writer is the one handle every write function takes, so a null writer is
+   the failure mode a caller hits first: cttp_stream_writer returns null on an
+   h2 stream, and every entry point has to survive that instead of faulting. */
+
 void cttp_writer_init(struct cttp_writer* w, char* data, size_t cap) {
-  *w = (struct cttp_writer){.data = data, .cap = cap};
+  if (!w) return;
+  *w = (struct cttp_writer){.data = data, .cap = data ? cap : 0};
 }
 
 void cttp_writer_reset(struct cttp_writer* w) {
+  if (!w) return;
   w->len = 0;
   w->failed = false;
 }
 
 bool cttp_writer_failed(const struct cttp_writer* w) {
-  return w->failed;
+  return !w || w->failed;
 }
 
 size_t cttp_writer_len(const struct cttp_writer* w) {
-  return w->len;
+  return w ? w->len : 0;
 }
 
 size_t cttp_writer_space(const struct cttp_writer* w) {
@@ -31,7 +37,11 @@ size_t cttp_writer_space(const struct cttp_writer* w) {
 }
 
 bool cttp_write(struct cttp_writer* w, void const* bytes, size_t len) {
-  if (w->failed) return false;
+  if (!w || w->failed) return false;
+  if (len > 0 && !bytes) {
+    w->failed = true;
+    return false;
+  }
   if (len > w->cap - w->len) {
     w->failed = true;
     return false;
@@ -85,6 +95,7 @@ bool cttp_write_request_line_tok(
   struct cttp_str target,
   unsigned minor
 ) {
+  if (!w) return false;
   if (!cttp_str_is_token(method) || target.len == 0 || !cttp_str_is_target(target)) return false;
   return cttp_write_str(w, method)
     && cttp_write_lit(w, " ")
@@ -103,6 +114,7 @@ bool cttp_write_request_line(
 }
 
 bool cttp_write_status_line_ex(struct cttp_writer* w, unsigned status, struct cttp_str reason) {
+  if (!w) return false;
   if (status < 100 || status > 599 || !cttp_str_is_field_content(reason)) return false;
   if (!cttp_write_lit(w, "HTTP/1.1 ") || !write_status_digits(w, status)) return false;
   if (reason.len > 0 && (!cttp_write_lit(w, " ") || !cttp_write_str(w, reason))) return false;
@@ -114,6 +126,7 @@ bool cttp_write_status_line(struct cttp_writer* w, unsigned status) {
 }
 
 bool cttp_write_field(struct cttp_writer* w, struct cttp_str name, struct cttp_str value) {
+  if (!w) return false;
   if (!cttp_str_is_token(name) || !cttp_str_is_field_content(value)) return false;
   return cttp_write_str(w, name)
     && cttp_write_lit(w, ": ")
@@ -146,7 +159,7 @@ bool cttp_write_end_of_head(struct cttp_writer* w) {
 }
 
 bool cttp_write_chunk(struct cttp_writer* w, struct cttp_str payload) {
-  if (payload.len == 0) return false;
+  if (!w || payload.len == 0) return false;
   return cttp_write_hex(w, payload.len)
     && cttp_write_lit(w, "\r\n")
     && cttp_write_str(w, payload)
@@ -164,6 +177,7 @@ bool cttp_write_response(
   struct cttp_str payload,
   bool keep_alive
 ) {
+  if (!w) return false;
   bool body = cttp_status_has_body(status);
   if (!cttp_write_status_line(w, status)) return false;
   if (!cttp_write_connection(w, keep_alive)) return false;
@@ -180,6 +194,7 @@ bool cttp_write_head_only(
   uint64_t content_length,
   bool keep_alive
 ) {
+  if (!w) return false;
   if (!cttp_write_status_line(w, status)) return false;
   if (!cttp_write_connection(w, keep_alive)) return false;
   if (content_type.len > 0 && !cttp_write_field_lit(w, "Content-Type", content_type)) return false;
