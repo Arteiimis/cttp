@@ -998,5 +998,3 @@ static void suite_setup(void) {
 }
 
 SETUP(suite_setup)
-
-int main(int argc, char* argv[]) { return harness_run(argc, argv); }

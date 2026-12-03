@@ -721,5 +721,3 @@ TEST(method_queries, "core") {
   CHECK(cttp_method_from_str(CTTP_SLIT("DELETE")) == CTTP_M_DELETE);
   CHECK_STR(cttp_result_name(CTTP_EPROTO), "CTTP_EPROTO");
 }
-
-int main(int argc, char* argv[]) { return harness_run(argc, argv); }

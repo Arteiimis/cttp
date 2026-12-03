@@ -499,5 +499,3 @@ TEST(rst, "h2") {
   CHECK(g_finishes == 1);
   CHECK(g_streams[0].state == CTTP_H2_ST_CLOSED);
 }
-
-int main(int argc, char* argv[]) { return harness_run(argc, argv); }

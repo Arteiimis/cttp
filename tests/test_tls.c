@@ -359,5 +359,3 @@ static void suite_teardown(void) {
 
 SETUP(suite_setup)
 TEARDOWN(suite_teardown)
-
-int main(int argc, char* argv[]) { return harness_run(argc, argv); }
