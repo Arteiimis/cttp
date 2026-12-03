@@ -65,13 +65,25 @@ target("cttp_net")
     add_files("src/net/cttp_net_posix.c")
   end
 
--- TLS: OpenSSL glue, optional. Point CTTP_OPENSSL at the install prefix when it
--- is not the default below; the runtime DLLs stay in that prefix.
+-- TLS: OpenSSL glue, optional. On Windows the prefix is the environment and
+-- nothing else: CTTP_OPENSSL must name an install with include/ and
+-- lib/VC/x64/MD/, and the runtime DLLs stay in that prefix.
+local cttp_openssl = os.getenv("CTTP_OPENSSL")
+
 cttp_library("cttp_tls", "src/tls", "cttp_net")
 target("cttp_tls")
   add_headerfiles("include/(cttp/cttp_tls.h)")
   if is_plat("windows") then
-    local prefix = os.getenv("CTTP_OPENSSL") or "D:/scoop/apps/openssl/current"
+    -- on_load rather than on_config: a configured build directory would
+    -- otherwise build against "/include" without ever asking.
+    on_load(function (target)
+      if not cttp_openssl then
+        raise("CTTP_OPENSSL is not set: point it at an OpenSSL prefix, for example\n"
+          .. "  setx CTTP_OPENSSL C:/OpenSSL-Win64\n"
+          .. "then open a new shell so xmake sees the variable.")
+      end
+    end)
+    local prefix = cttp_openssl or "" -- on_load above refuses the nil case
     add_includedirs(prefix .. "/include", {public = true})
     add_linkdirs(prefix .. "/lib/VC/x64/MD", {public = true})
     add_links("libssl", "libcrypto", {public = true})

@@ -12,7 +12,7 @@ xmake run tests --tag=tls            what the tag names
 xmake run tests --list-tags          the vocabulary, with counts
 ```
 
-The binary links every layer, TLS included, so the OpenSSL runtime DLLs must be reachable when *any* test runs, not just the TLS ones. `cttp_tls` supplies the link flags; the DLL directory comes from `CTTP_OPENSSL` (default `D:/scoop/apps/openssl/current`) and is added to `PATH` through `add_runenvs` on the `tests` target, because runenvs do not inherit from a dependency.
+The binary links every layer, TLS included, so the OpenSSL runtime DLLs must be reachable when *any* test runs, not just the TLS ones. `cttp_tls` supplies the link flags; the DLL directory comes from `CTTP_OPENSSL`, which has no default and must be set on Windows, and is added to `PATH` through `add_runenvs` on the `tests` target, because runenvs do not inherit from a dependency.
 
 ## 2. Registration
 
@@ -30,7 +30,7 @@ TEST(parse, "h2") {
 
 Registration order is link order, which is the compiler's choice, so `prepare()` sorts the registry by file and line before anything runs. A run therefore always executes, and prints, in source order.
 
-Tags are mandatory: `TEST(name, "")` compiles, but the run refuses it at startup. Silence would be worse — a tag selector that matches nothing looks like a passing suite.
+Tags are mandatory: `TEST(name, "")` compiles, but the run refuses it at startup. Silence would be worse - a tag selector that matches nothing looks like a passing suite.
 
 ## 3. Tags
 
@@ -46,7 +46,7 @@ The vocabulary is closed, seven tags, one bit each in `TAG_NAMES` (`tests/harnes
 | `fuzz` | randomised input against an invariant, tens of thousands of rounds | 3 |
 | `slow` | the clock advances the test, not the other way round | 3 |
 
-A tag outside this list is a usage error, and adding one is a one-line change to `TAG_NAMES`. That is deliberate: free-form tags rot into `misc` and `other` within a release or two. A test carries as many tags as apply — `TEST(fuzz, "h2,fuzz")`, `TEST(slow_reader, "server,net,slow")`.
+A tag outside this list is a usage error, and adding one is a one-line change to `TAG_NAMES`. That is deliberate: free-form tags rot into `misc` and `other` within a release or two. A test carries as many tags as apply: `TEST(fuzz, "h2,fuzz")`, `TEST(slow_reader, "server,net,slow")`.
 
 `--not-tag=net` is the useful one during development: no socket is opened and the run drops from about 2.4 s to 0.03 s, which is the fastest way to check the parsers.
 
@@ -80,6 +80,14 @@ Exit codes: `0` every selected test passed, `1` at least one check failed, `2` t
 
 Tests inside one file share that state, so they must not depend on each other's leftovers. Nothing else is shared: each test builds its own server or parses its own bytes.
 
+`tests/cert.pem` and `tests/key.pem` are fixtures of the same kind: a self-signed certificate for `DNS:localhost` and `IP:127.0.0.1`, valid until November 2036, committed with its private key so the TLS suite runs without a setup step. The key protects nothing and is good for nothing but this directory. When the dates start to matter, regenerate the pair and commit the result:
+
+```sh
+openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=localhost" \
+  -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
+  -keyout tests/key.pem -out tests/cert.pem
+```
+
 ## 6. Adding a test
 
 ```c
@@ -94,4 +102,4 @@ The file joins the build by existing. Three things to keep in mind: `SUITE` must
 
 ## 7. What the harness does not do
 
-No allocation: the registry is a static array of pointers, capped at `HARNESS_TESTS` (256), and exceeding it is a startup error, not a silent drop. No per-test isolation: a crash takes the run with it, which is what the old per-suite binaries did too, only wider — `--tag` narrows the blast radius. No parallelism, no reporter plugins, no config files: the exit code is the verdict and the printed lines are the report, as before.
+No allocation: the registry is a static array of pointers, capped at `HARNESS_TESTS` (256), and exceeding it is a startup error, not a silent drop. No per-test isolation: a crash takes the run with it, which is what the old per-suite binaries did too, only wider - `--tag` narrows the blast radius. No parallelism, no reporter plugins, no config files: the exit code is the verdict and the printed lines are the report, as before.

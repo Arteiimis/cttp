@@ -197,7 +197,7 @@ xmake run http_server 8099 tests/cert.pem tests/key.pem   # h1 and h2 over TLS
 xmake f -m release && xmake run bench_parse && xmake run bench_server
 ```
 
-POSIX builds from the same commands through `src/net/cttp_net_posix.c`; on Windows the platform layer links `ws2_32`. TLS is the only dependency outside the C library: set `CTTP_OPENSSL` to an OpenSSL prefix (`include/openssl`, `lib/VC/x64/MD/libssl.lib`); the default is `D:/scoop/apps/openssl/current`. The test binary links every layer, so it needs those DLLs on `PATH` even for a run that selects no TLS test.
+POSIX builds from the same commands through `src/net/cttp_net_posix.c`; on Windows the platform layer links `ws2_32`. TLS is the only dependency outside the C library. On POSIX it links the system `ssl` and `crypto`. On Windows there is no built-in OpenSSL path: `CTTP_OPENSSL` must name an install with `include/openssl` and `lib/VC/x64/MD/libssl.lib`, and the build refuses to configure without it, so run `setx CTTP_OPENSSL C:/OpenSSL-Win64` once and open a new shell. The test binary links every layer, so it needs those DLLs on `PATH` even for a run that selects no TLS test.
 
 ## License
 

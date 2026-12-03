@@ -1,2 +1,6 @@
 # Normalize line endings in the repository; check out with the platform default.
 * text=auto
+
+# A PEM is read by OpenSSL, not by an editor: keep the bytes of every checkout
+# identical to the byte sequence in the repository.
+*.pem text eol=lf

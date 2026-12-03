@@ -1,6 +1,6 @@
-# clang-format 配置文件
+# clang-format configuration
 
-# 基础配置
+# Base
 # BasedOnStyle: LLVM
 Language: Cpp
 ColumnLimit: 100
@@ -10,13 +10,13 @@ DisableFormat: false
 Standard: Latest
 InsertNewlineAtEOF: true
 
-# 访问说明符和命名空间
+# Access specifiers and namespaces
 NamespaceIndentation: None
 CompactNamespaces: true
 FixNamespaceComments: true
 WrapNamespaceBodyWithEmptyLines: Always
 
-# 对齐相关配置
+# Alignment
 AlignAfterOpenBracket: BlockIndent # [Align, DontAlign, AlwaysBreak, BlockIndent]
 AlignArrayOfStructures: None # [None, Left, Right]
 AlignOperands: DontAlign # [DontAlign, Align, AlignAfterOperator]
@@ -37,7 +37,7 @@ AlignTrailingComments:
   Kind: Always
   OverEmptyLines: 1
 
-# 短语句格式配置
+# Short statements
 AllowShortBlocksOnASingleLine: Always
 AllowShortCaseLabelsOnASingleLine: true
 AllowShortEnumsOnASingleLine: false
@@ -46,9 +46,9 @@ AllowShortIfStatementsOnASingleLine: AllIfsAndElse
 AllowShortLoopsOnASingleLine: true
 AllowShortLambdasOnASingleLine: All
 
-# 换行相关配置
-AllowAllArgumentsOnNextLine: false # 禁止将所有参数放在下一行
-AllowAllParametersOfDeclarationOnNextLine: false # 禁止将所有参数放在下一行
+# Line breaking
+AllowAllArgumentsOnNextLine: false # do not move every argument onto the next line
+AllowAllParametersOfDeclarationOnNextLine: false # do not move every parameter onto the next line
 AllowBreakBeforeNoexceptSpecifier: OnlyWithParen
 BreakBeforeBraces: Custom # Custom, Attach
 BreakBeforeBinaryOperators: NonAssignment # [None,NonAssignment,All]
@@ -67,7 +67,7 @@ BreakBeforeCloseBracketIf: true # clang-format >22
 BreakBeforeCloseBracketLoop: true # clang-format >22
 BreakAfterOpenBracketLoop: true
 
-# 空格相关配置
+# Spaces
 SpaceAfterCStyleCast: false
 SpaceAfterLogicalNot: false
 SpaceAfterTemplateKeyword: false
@@ -98,7 +98,7 @@ SpaceBeforeParensOptions:
 SpacesInParensOptions:
   InConditionalStatements: false
 
-# 缩进配置
+# Indentation
 ContinuationIndentWidth: 2
 ConstructorInitializerIndentWidth: 2
 IndentCaseLabels: true
@@ -112,10 +112,10 @@ RequiresExpressionIndentation: OuterScope
 RequiresClausePosition: OwnLineWithBrace
 IndentAccessModifiers: false
 
-# 其他格式化配置
+# Everything else
 AttributeMacros: ["NO_UNIQUE_ADDRESS"]
-BinPackArguments: false # 允许将参数打包到同一行
-BinPackParameters: false # 允许将参数打包到同一行
+BinPackArguments: false # a wrapped call gets one argument per line
+BinPackParameters: false # a wrapped declaration gets one parameter per line
 BinPackLongBracedList: true
 Cpp11BracedListStyle: FunctionCall
 DerivePointerAlignment: false
@@ -132,23 +132,23 @@ SortIncludes: false
 SortUsingDeclarations: LexicographicNumeric
 SeparateDefinitionBlocks: Leave # Always, Leave, Never
 
-# 惩罚值配置
+# Penalties: a higher number means the break is avoided more often
 # PenaltyExcessCharacter: 100
 # PenaltyBreakAssignment: 200
-PenaltyBreakBeforeFirstCallParameter: 100 # 降低在第一个参数之后换行的惩罚值
-PenaltyBreakOpenParenthesis: 20 # 提高在左括号后直接换行的惩罚值
+PenaltyBreakBeforeFirstCallParameter: 100 # cost of putting the first argument on its own line
+PenaltyBreakOpenParenthesis: 20 # cost of breaking straight after '('
 PenaltyBreakScopeResolution: 8000
 # PenaltyReturnTypeOnItsOwnLine: 20000000
 PenaltyBreakBeforeMemberAccess: 500
 
-# Include分类配置
+# Include grouping
 IncludeBlocks: Regroup
 IncludeCategories:
-  - Regex: '^".*"$' # 本地项目依赖
+  - Regex: '^".*"$' # project headers
     Priority: 1
-  - Regex: '^<(assert|ctype|errno|float|limits|locale|math|setjmp|signal|stdarg|stddef|stdio|stdlib|string|time|wchar|wctype|complex|fenv|inttypes|iso646|stdalign|stdatomic|stdbool|stdint|stdnoreturn|tgmath|threads|uchar)\.h>$' # C标准库
+  - Regex: '^<(assert|ctype|errno|float|limits|locale|math|setjmp|signal|stdarg|stddef|stdio|stdlib|string|time|wchar|wctype|complex|fenv|inttypes|iso646|stdalign|stdatomic|stdbool|stdint|stdnoreturn|tgmath|threads|uchar)\.h>$' # C standard library
     Priority: 2
-  - Regex: "^<[[:alnum:]_]+>$" # C++标准库(无后缀)
+  - Regex: "^<[[:alnum:]_]+>$" # C++ standard library, no suffix
     Priority: 3
-  - Regex: "^<.+>$" # 第三方依赖
+  - Regex: "^<.+>$" # third-party headers
     Priority: 4
