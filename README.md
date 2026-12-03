@@ -99,17 +99,18 @@ Rules that matter:
 ## Build
 
 ```sh
-xmake                     # clang, -std=c23: five libraries and the test binaries
+xmake                     # clang, -std=c23: five libraries and the test binary
 xmake --all               # add the examples and the benchmarks
-xmake run test_cttp       # one suite, with its own output
-xmake run test_tls        # needs OpenSSL on PATH for the runtime DLLs
+xmake run tests           # every test, in about 2.4 s
+xmake run tests --tag=tls # one tag out of the vocabulary, see docs/testing.md
+xmake run tests --list    # what a selector would run, without running it
 xmake nodeps              # the core archive names no platform symbol
 xmake run http_server 8099                        # h1 and h2c
 xmake run http_server 8099 tests/cert.pem tests/key.pem   # h1 and h2 over TLS
 xmake f -m release && xmake run bench_parse && xmake run bench_server
 ```
 
-POSIX builds from the same commands through `src/net/cttp_net_posix.c`; on Windows the platform layer links `ws2_32`. TLS is the only dependency outside the C library: set `CTTP_OPENSSL` to an OpenSSL prefix (`include/openssl`, `lib/VC/x64/MD/libssl.lib`); the default is `D:/scoop/apps/openssl/current`.
+POSIX builds from the same commands through `src/net/cttp_net_posix.c`; on Windows the platform layer links `ws2_32`. TLS is the only dependency outside the C library: set `CTTP_OPENSSL` to an OpenSSL prefix (`include/openssl`, `lib/VC/x64/MD/libssl.lib`); the default is `D:/scoop/apps/openssl/current`. The test binary links every layer, so it needs those DLLs on `PATH` even for a run that selects no TLS test.
 
 ## License
 
