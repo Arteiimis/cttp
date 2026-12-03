@@ -5,8 +5,7 @@
 
 #include "cttp/cttp_h2.h"
 
-/* RFC 7541 Appendix C, byte for byte: the vectors are the only proof that the
-   decoder, the Huffman table and the dynamic table agree with the spec. */
+SUITE("h2_hpack")
 
 enum {
   TABLE_CAP = 4096,
@@ -42,7 +41,6 @@ static void reset(struct cttp_h2_hpack* hp, size_t limit) {
   cttp_h2_hpack_init(hp, g_table, sizeof g_table, limit);
 }
 
-/* Decodes one hex block into g_fields, returning the result and the count. */
 static enum cttp_result decode(
   struct cttp_h2_hpack* hp,
   char const* hex,
@@ -76,8 +74,6 @@ expect_fields(struct cttp_header const* f, size_t n, char const* const* want, si
     CHECK_STR(f[i].value, want[i * 2 + 1]);
   }
 }
-
-/* ------------------------------------------------------------------ vectors */
 
 static char const* const REQ_FIRST[] =
   {":method", "GET", ":scheme", "http", ":path", "/", ":authority", "www.example.com"};
@@ -142,31 +138,30 @@ static char const* const RES_THIRD[] =
 
 #define PAIRS(list) (sizeof list / sizeof list[0] / 2)
 
-static void test_literals(void) {
-  harness_case("literals");
+TEST(literals, "h2") {
   struct cttp_h2_hpack hp;
   struct cttp_header* f = nullptr;
   size_t n = 0;
   size_t used = 0;
   reset(&hp, 4096);
 
-  /* C.2.1: incremental indexing, both strings literal. */
+  /* C.2.1 */
   CHECK_RESULT(
     decode(&hp, "400a637573746f6d2d6b65790d637573746f6d2d686561646572", &f, &n, ARENA_CAP, &used),
     CTTP_OK
   );
   char const* const c21[] = {"custom-key", "custom-header"};
   expect_fields(f, n, c21, PAIRS(c21));
-  /* A plain literal is a view into the block, not a copy into the arena. */
+  /* a plain literal is a view */
   CHECK(f[0].name.data >= g_block && f[0].name.data < g_block + sizeof g_block);
   CHECK(used == 0);
 
-  /* C.2.2: literal without indexing, name taken from the static table. */
+  /* C.2.2 */
   CHECK_RESULT(decode(&hp, "040c2f73616d706c652f70617468", &f, &n, ARENA_CAP, &used), CTTP_OK);
   char const* const c22[] = {":path", "/sample/path"};
   expect_fields(f, n, c22, PAIRS(c22));
 
-  /* C.2.3: never indexed. */
+  /* C.2.3 */
   CHECK_RESULT(
     decode(&hp, "100870617373776f726406736563726574", &f, &n, ARENA_CAP, &used),
     CTTP_OK
@@ -174,15 +169,14 @@ static void test_literals(void) {
   char const* const c23[] = {"password", "secret"};
   expect_fields(f, n, c23, PAIRS(c23));
 
-  /* C.2.4: two indexed fields, both from the static table. */
+  /* C.2.4 */
   CHECK_RESULT(decode(&hp, "8282", &f, &n, ARENA_CAP, &used), CTTP_OK);
   char const* const c24[] = {":method", "GET", ":method", "GET"};
   expect_fields(f, n, c24, PAIRS(c24));
   CHECK(used == 0);
 }
 
-static void test_requests_plain(void) {
-  harness_case("requests_plain");
+TEST(requests_plain, "h2") {
   struct cttp_h2_hpack hp;
   struct cttp_header* f = nullptr;
   size_t n = 0;
@@ -212,8 +206,7 @@ static void test_requests_plain(void) {
   expect_fields(f, n, REQ_THIRD, PAIRS(REQ_THIRD));
 }
 
-static void test_requests_huffman(void) {
-  harness_case("requests_huffman");
+TEST(requests_huffman, "h2") {
   struct cttp_h2_hpack hp;
   struct cttp_header* f = nullptr;
   size_t n = 0;
@@ -225,7 +218,7 @@ static void test_requests_huffman(void) {
     CTTP_OK
   );
   expect_fields(f, n, REQ_FIRST, PAIRS(REQ_FIRST));
-  /* Huffman coded strings cannot be views, so they land in the arena. */
+  /* Huffman strings land in the arena */
   CHECK(f[3].value.data >= g_arena && f[3].value.data < g_arena + ARENA_CAP);
   CHECK(used > 0);
 
@@ -239,13 +232,12 @@ static void test_requests_huffman(void) {
   expect_fields(f, n, REQ_THIRD, PAIRS(REQ_THIRD));
 }
 
-static void test_responses_plain(void) {
-  harness_case("responses_plain");
+TEST(responses_plain, "h2") {
   struct cttp_h2_hpack hp;
   struct cttp_header* f = nullptr;
   size_t n = 0;
   size_t used = 0;
-  reset(&hp, 256); /* the peer's SETTINGS_HEADER_TABLE_SIZE in Appendix C.5 */
+  reset(&hp, 256); /* peer's table size, C.5 */
 
   CHECK_RESULT(
     decode(
@@ -261,7 +253,7 @@ static void test_responses_plain(void) {
   );
   expect_fields(f, n, RES_FIRST, PAIRS(RES_FIRST));
 
-  /* Indexed entries that only exist in the dynamic table. */
+  /* dynamic table only */
   CHECK_RESULT(decode(&hp, "4803333037c1c0bf", &f, &n, ARENA_CAP, &used), CTTP_OK);
   expect_fields(f, n, RES_SECOND, PAIRS(RES_SECOND));
 
@@ -281,8 +273,7 @@ static void test_responses_plain(void) {
   expect_fields(f, n, RES_THIRD, PAIRS(RES_THIRD));
 }
 
-static void test_responses_huffman(void) {
-  harness_case("responses_huffman");
+TEST(responses_huffman, "h2") {
   struct cttp_h2_hpack hp;
   struct cttp_header* f = nullptr;
   size_t n = 0;
@@ -321,10 +312,7 @@ static void test_responses_huffman(void) {
   expect_fields(f, n, RES_THIRD, PAIRS(RES_THIRD));
 }
 
-/* ------------------------------------------------------------- table updates */
-
-static void test_table_size(void) {
-  harness_case("table_size");
+TEST(table_size, "h2") {
   struct cttp_h2_hpack hp;
   struct cttp_header* f = nullptr;
   size_t n = 0;
@@ -339,15 +327,11 @@ static void test_table_size(void) {
   CHECK_RESULT(decode(&hp, "3f61", &f, &n, ARENA_CAP, &used), CTTP_OK); /* 128 */
   CHECK(hp.cap == 128);
 
-  /* Above our SETTINGS_HEADER_TABLE_SIZE is a connection error. */
   CHECK_RESULT(decode(&hp, "3fe21f", &f, &n, ARENA_CAP, &used), CTTP_EPROTO); /* 4097 */
   CHECK(hp.cap == 128);
 }
 
-/* -------------------------------------------------------------------- errors */
-
-static void test_errors(void) {
-  harness_case("errors");
+TEST(errors, "h2") {
   struct cttp_h2_hpack hp;
   struct cttp_header* f = nullptr;
   size_t n = 0;
@@ -361,7 +345,6 @@ static void test_errors(void) {
   CHECK_RESULT(decode(&hp, "ffffffffff7f", &f, &n, ARENA_CAP, &used), CTTP_EOVERFLOW);
   CHECK_RESULT(decode(&hp, "828684410f777777", &f, &n, ARENA_CAP, &used), CTTP_EPROTO);
 
-  /* A fields array that cannot hold the block is a limit, not a protocol error. */
   size_t len = from_hex("828684410f7777772e6578616d706c652e636f6d", g_block, sizeof g_block);
   size_t count = 0;
   used = 0;
@@ -379,7 +362,6 @@ static void test_errors(void) {
     CTTP_ELIMIT
   );
 
-  /* So is an arena that cannot hold the Huffman output. */
   len = from_hex("828684418cf1e3c2e5f23a6ba0ab90f4ff", g_block, sizeof g_block);
   count = 0;
   used = 0;
@@ -398,16 +380,13 @@ static void test_errors(void) {
   );
 }
 
-/* -------------------------------------------------------------------- encode */
-
-static void test_encoder(void) {
-  harness_case("encoder");
+TEST(encoder, "h2") {
   struct cttp_h2_hpack hp;
   size_t n = 0;
   size_t used = 0;
   char buf[256];
 
-  /* 200 is a static entry, so it must be a single indexed byte. */
+  /* 200 is static: one byte */
   struct cttp_writer w;
   cttp_writer_init(&w, buf, sizeof buf);
   CHECK(cttp_h2_hpack_status(&w, 200));
@@ -431,7 +410,6 @@ static void test_encoder(void) {
   char const* const status200[] = {":status", "200"};
   expect_fields(g_fields, n, status200, PAIRS(status200));
 
-  /* Everything else: a status we have no index for, plus two fields. */
   cttp_writer_init(&w, buf, sizeof buf);
   CHECK(cttp_h2_hpack_status(&w, 418));
   CHECK(cttp_h2_hpack_field(&w, CTTP_SLIT("x-test"), CTTP_SLIT("yes")));
@@ -457,8 +435,6 @@ static void test_encoder(void) {
   CHECK(used == 0); /* literals without indexing stay views */
 }
 
-/* ---------------------------------------------------------------------- fuzz */
-
 static uint32_t g_seed = 12345;
 
 static uint32_t xorshift(void) {
@@ -470,8 +446,7 @@ static uint32_t xorshift(void) {
   return x;
 }
 
-static void test_fuzz(void) {
-  harness_case("fuzz");
+TEST(fuzz, "h2,fuzz") {
   struct cttp_h2_hpack hp;
   for (int round = 0; round < 20000; round++) {
     reset(&hp, 4096);
@@ -495,15 +470,4 @@ static void test_fuzz(void) {
   }
 }
 
-int main(void) {
-  test_literals();
-  test_requests_plain();
-  test_requests_huffman();
-  test_responses_plain();
-  test_responses_huffman();
-  test_table_size();
-  test_errors();
-  test_encoder();
-  test_fuzz();
-  return harness_report();
-}
+int main(int argc, char* argv[]) { return harness_run(argc, argv); }

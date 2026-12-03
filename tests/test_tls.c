@@ -7,9 +7,7 @@
 #include "cttp/cttp_tls.h"
 #include "harness.h"
 
-/* The TLS layer is driven from the server side, so the client half of these
-   tests is written directly against OpenSSL. That also keeps the library's
-   public surface honest: it only ever offers what a server needs. */
+SUITE("tls")
 
 struct app {
   char body[1024];
@@ -65,7 +63,7 @@ static bool client_open(struct cttp_server* srv, struct client* cl) {
   return cttp_net_connect(&cl->sock, "127.0.0.1", cttp_server_port(srv)) == CTTP_OK;
 }
 
-/* One poll step while waiting for the socket, so the server keeps running. */
+/* one poll step */
 static bool pump(struct cttp_server* srv) {
   return cttp_server_poll(srv, 5);
 }
@@ -106,7 +104,6 @@ static bool tls_send(struct cttp_server* srv, struct client* cl, char const* dat
   return true;
 }
 
-/* Reads until `needle` shows up in the accumulated bytes. */
 static bool tls_expect(struct cttp_server* srv, struct client* cl, char const* needle) {
   for (int i = 0; i < 2000; i++) {
     if (cl->len > 0) {
@@ -183,8 +180,7 @@ static struct cttp_server* start(struct cttp_tls* tls, struct app* app) {
   return cttp_server_create(&cfg, &handler);
 }
 
-static void test_tls_h1(void) {
-  harness_case("tls_h1");
+TEST(tls_h1, "tls,net") {
   struct cttp_tls* tls = cttp_tls_create(CTTP_TEST_CERT, CTTP_TEST_KEY, true);
   CHECK(tls != nullptr);
   if (!tls) return;
@@ -211,7 +207,7 @@ static void test_tls_h1(void) {
   CHECK(tls_expect(srv, &cl, "hello"));
   client_close(&cl);
 
-  /* A plain TCP client on the TLS port must not take the server down. */
+  /* a plain TCP client must not break it */
   struct client bad;
   CHECK(client_open(srv, &bad));
   char const* garbage = "GET / HTTP/1.1\r\nHost: x\r\n\r\n";
@@ -239,8 +235,7 @@ static void test_tls_h1(void) {
   cttp_tls_destroy(tls);
 }
 
-static void test_tls_h2(void) {
-  harness_case("tls_h2");
+TEST(tls_h2, "tls,net") {
   struct cttp_tls* tls = cttp_tls_create(CTTP_TEST_CERT, CTTP_TEST_KEY, true);
   CHECK(tls != nullptr);
   if (!tls) return;
@@ -349,16 +344,20 @@ static void test_tls_h2(void) {
   cttp_tls_destroy(tls);
 }
 
-int main(void) {
+/* opened only when a TLS test is selected */
+static void suite_setup(void) {
   CHECK(cttp_tls_init());
   g_client_ctx = SSL_CTX_new(TLS_client_method());
   CHECK(g_client_ctx != nullptr);
   if (g_client_ctx) SSL_CTX_set_verify(g_client_ctx, SSL_VERIFY_NONE, nullptr);
+}
 
-  test_tls_h1();
-  test_tls_h2();
-
+static void suite_teardown(void) {
   if (g_client_ctx) SSL_CTX_free(g_client_ctx);
   cttp_tls_shutdown();
-  return harness_report();
 }
+
+SETUP(suite_setup)
+TEARDOWN(suite_teardown)
+
+int main(int argc, char* argv[]) { return harness_run(argc, argv); }

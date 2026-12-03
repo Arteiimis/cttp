@@ -6,9 +6,7 @@
 #include "cttp/cttp_h2.h"
 #include "cttp/cttp_net.h"
 
-/* The connection state machine on its own: feed bytes, watch the callbacks, then
-   read what it wants to send. No socket anywhere, which is the point of keeping
-   this layer below the server. */
+SUITE("h2_conn")
 
 enum {
   STREAMS = 4,
@@ -29,7 +27,6 @@ static struct cttp_h2_conn g_conn;
 static char g_sink[SINK_CAP];
 static size_t g_sink_len;
 
-/* What the handler saw. */
 static struct cttp_request g_req;
 static size_t g_requests;
 static size_t g_bodies;
@@ -116,7 +113,6 @@ static enum cttp_result feed(char const* data, size_t len) {
   return cttp_h2_conn_feed(&g_conn, data, len, &used);
 }
 
-/* Takes everything the connection wants to send, the way a socket would. */
 static size_t drain(void) {
   struct cttp_slice parts[CTTP_NET_SLICES];
   g_sink_len = 0;
@@ -136,7 +132,6 @@ static size_t drain(void) {
   return g_sink_len;
 }
 
-/* DATA payload bytes in the sink from `from` onwards, parsed as frames. */
 static size_t sink_data_bytes(size_t from) {
   size_t at = from;
   size_t sum = 0;
@@ -178,8 +173,6 @@ static size_t frame(
   return cttp_writer_len(&w);
 }
 
-/* A request block built with the library's own encoder: literals without
-   indexing, which a client may legally send. */
 static size_t request_block(char* out, size_t cap, char const* method, char const* path) {
   struct cttp_writer w;
   cttp_writer_init(&w, out, cap);
@@ -199,7 +192,6 @@ static size_t opening(char* out, size_t cap) {
     + frame(out + PREFACE_LEN, cap - PREFACE_LEN, CTTP_H2_SETTINGS, 0, 0, nullptr, 0);
 }
 
-/* Feeds preface and SETTINGS, then clears the reply (our SETTINGS and the ack). */
 static bool handshake(void) {
   char buf[128];
   size_t len = opening(buf, sizeof buf);
@@ -217,10 +209,9 @@ static size_t simple_request(char* out, size_t cap, char const* path, bool end_s
   return frame(out, cap, CTTP_H2_HEADERS, flags, 1, block, block_len);
 }
 
-static void test_init(void) {
-  harness_case("init");
+TEST(init, "h2") {
   CHECK(start());
-  /* Our SETTINGS frame is the first thing on the wire. */
+  /* our SETTINGS go first */
   size_t total = drain();
   CHECK(total >= CTTP_H2_FRAME_HEAD);
   struct cttp_h2_frame f;
@@ -233,8 +224,7 @@ static void test_init(void) {
   CHECK(!cttp_h2_conn_want_write(&g_conn));
 }
 
-static void test_request(void) {
-  harness_case("request");
+TEST(request, "h2") {
   CHECK(start());
   CHECK(handshake());
 
@@ -251,7 +241,7 @@ static void test_request(void) {
   CHECK(g_req.body.kind == CTTP_BODY_NONE);
   CHECK(g_req.header_count == 0);
 
-  /* on_end answered: HEADERS, then a DATA frame carrying END_STREAM. */
+  /* HEADERS, then DATA with END_STREAM */
   size_t total = drain();
   CHECK(total > 2 * CTTP_H2_FRAME_HEAD);
   struct cttp_h2_frame f;
@@ -274,8 +264,7 @@ static void test_request(void) {
   CHECK(g_streams[0].state == CTTP_H2_ST_CLOSED);
 }
 
-static void test_body(void) {
-  harness_case("body");
+TEST(body, "h2") {
   CHECK(start());
   CHECK(handshake());
 
@@ -299,15 +288,13 @@ static void test_body(void) {
   CHECK(g_req.header_count == 1);
   CHECK(g_bodies == 1);
   CHECK(g_body_len == 5 && memcmp(g_body, "hello", 5) == 0);
-  /* The span is a view into the bytes that were fed, not a copy of them: it
-     starts right after the two frame heads that precede it. */
+
   CHECK(g_body_ptr == buf + 18 + block_len);
   CHECK(g_ends == 1);
   CHECK(g_finishes == 0); /* the response is queued, not on the wire yet */
   drain();
   CHECK(g_finishes == 1);
 
-  /* A body that does not match the declared length is a protocol error. */
   CHECK(start());
   CHECK(handshake());
   block_len = request_block(block, sizeof block, "POST", "/echo");
@@ -320,8 +307,7 @@ static void test_body(void) {
   CHECK_RESULT(feed(buf, len), CTTP_EPROTO);
 }
 
-static void test_ping(void) {
-  harness_case("ping");
+TEST(ping, "h2") {
   CHECK(start());
   CHECK(handshake());
   char buf[64];
@@ -336,8 +322,7 @@ static void test_ping(void) {
   CHECK(f.length == 8 && memcmp(f.payload, "12345678", 8) == 0);
 }
 
-static void test_continuation(void) {
-  harness_case("continuation");
+TEST(continuation, "h2") {
   CHECK(start());
   CHECK(handshake());
   char buf[512];
@@ -359,7 +344,6 @@ static void test_continuation(void) {
   CHECK_STR(g_req.path, "/split");
   CHECK(g_ends == 1);
 
-  /* A frame that is not CONTINUATION in the middle of a block is fatal. */
   CHECK(start());
   CHECK(handshake());
   len = frame(buf, sizeof buf, CTTP_H2_HEADERS, 0, 1, block, half);
@@ -367,8 +351,7 @@ static void test_continuation(void) {
   CHECK_RESULT(feed(buf, len), CTTP_EPROTO);
 }
 
-static void test_flow_control(void) {
-  harness_case("flow_control");
+TEST(flow_control, "h2") {
   static char big[100000];
   memset(big, 'z', sizeof big);
 
@@ -383,13 +366,12 @@ static void test_flow_control(void) {
 
   struct cttp_h2_stream* s = &g_streams[0];
   CHECK(s->responded);
-  /* The peer's window is the 65535 default, so that is all that may leave. */
+  /* the default peer window is 65535 */
   CHECK(s->send_pos == 65535);
   drain();
   CHECK(sink_data_bytes(0) == 65535);
   CHECK(g_finishes == 0);
 
-  /* Credit both windows and the rest follows without a copy anywhere. */
   len = frame(buf, sizeof buf, CTTP_H2_WINDOW_UPDATE, 0, 0, "\0\1\0\0", 4);
   len += frame(buf + len, sizeof buf - len, CTTP_H2_WINDOW_UPDATE, 0, 1, "\0\1\0\0", 4);
   CHECK_RESULT(feed(buf, len), CTTP_OK);
@@ -399,12 +381,10 @@ static void test_flow_control(void) {
   CHECK(g_finishes == 1);
 }
 
-static void test_settings_and_window(void) {
-  harness_case("settings_and_window");
+TEST(settings_and_window, "h2") {
   CHECK(start());
   CHECK(handshake());
 
-  /* INITIAL_WINDOW_SIZE applies to streams opened after it arrives. */
   struct cttp_h2_setting settings[1] = {{.id = CTTP_H2_SET_INITIAL_WINDOW_SIZE, .value = 1024}};
   char buf[128];
   struct cttp_writer w;
@@ -414,15 +394,12 @@ static void test_settings_and_window(void) {
   CHECK(g_conn.peer_initial_window == 1024);
   drain();
 
-  /* An empty reply keeps END_STREAM on the HEADERS frame, so the window stays
-     untouched and the check sees the setting itself. */
   g_reply = CTTP_STR_EMPTY;
   size_t len = simple_request(buf, sizeof buf, "/x", true);
   CHECK_RESULT(feed(buf, len), CTTP_OK);
   CHECK(g_requests == 1);
   CHECK(g_streams[0].send_window == 1024);
 
-  /* A MAX_FRAME_SIZE outside the legal range is a connection error. */
   CHECK(start());
   CHECK(handshake());
   settings[0] = (struct cttp_h2_setting){.id = CTTP_H2_SET_MAX_FRAME_SIZE, .value = 100};
@@ -431,22 +408,19 @@ static void test_settings_and_window(void) {
   CHECK_RESULT(feed(buf, cttp_writer_len(&w)), CTTP_EPROTO);
 }
 
-static void test_errors(void) {
-  harness_case("errors");
+TEST(errors, "h2") {
   char buf[512];
 
-  /* The preface has to match, byte for byte. */
   CHECK(start());
   CHECK_RESULT(feed("NOPE", 4), CTTP_EPROTO);
 
-  /* The first frame must be SETTINGS. */
   CHECK(start());
   size_t len = PREFACE_LEN;
   memcpy(buf, PREFACE, PREFACE_LEN);
   len += frame(buf + len, sizeof buf - len, CTTP_H2_PING, 0, 0, "12345678", 8);
   CHECK_RESULT(feed(buf, len), CTTP_EPROTO);
 
-  /* HEADERS on stream 0 and an even (server initiated) stream id. */
+  /* stream 0, and an even (server) id */
   CHECK(start());
   CHECK(handshake());
   len = frame(buf, sizeof buf, CTTP_H2_HEADERS, CTTP_H2_FLAG_END_HEADERS, 0, "x", 1);
@@ -457,7 +431,7 @@ static void test_errors(void) {
   len = frame(buf, sizeof buf, CTTP_H2_HEADERS, CTTP_H2_FLAG_END_HEADERS, 2, "x", 1);
   CHECK_RESULT(feed(buf, len), CTTP_EPROTO);
 
-  /* Uppercase field names, a banned connection header and a bad TE value. */
+  /* uppercase name, connection header, bad te */
   struct cttp_writer w;
   char block[256];
   struct {
@@ -492,7 +466,6 @@ static void test_errors(void) {
     CHECK_RESULT(feed(buf, len), CTTP_EPROTO);
   }
 
-  /* A missing :path is not a request at all. */
   CHECK(start());
   CHECK(handshake());
   cttp_writer_init(&w, block, sizeof block);
@@ -510,8 +483,7 @@ static void test_errors(void) {
   CHECK_RESULT(feed(buf, len), CTTP_EPROTO);
 }
 
-static void test_rst(void) {
-  harness_case("rst");
+TEST(rst, "h2") {
   CHECK(start());
   CHECK(handshake());
   char buf[256];
@@ -528,15 +500,4 @@ static void test_rst(void) {
   CHECK(g_streams[0].state == CTTP_H2_ST_CLOSED);
 }
 
-int main(void) {
-  test_init();
-  test_request();
-  test_body();
-  test_ping();
-  test_continuation();
-  test_flow_control();
-  test_settings_and_window();
-  test_errors();
-  test_rst();
-  return harness_report();
-}
+int main(int argc, char* argv[]) { return harness_run(argc, argv); }

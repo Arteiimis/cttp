@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 
+SUITE("core")
+
 static bool view_inside(struct cttp_str s, char const* base, size_t len) {
   if (s.len == 0) return true;
   uintptr_t b = (uintptr_t)base;
@@ -10,8 +12,7 @@ static bool view_inside(struct cttp_str s, char const* base, size_t len) {
   return p >= b && p + s.len <= b + len;
 }
 
-static void test_views_alias_source(void) {
-  harness_case("views_alias_source");
+TEST(views_alias_source, "core") {
   char raw[] = "POST /p?q=1 HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\nX-A: b\r\n\r\nhello";
   size_t len = strlen(raw);
 
@@ -45,15 +46,13 @@ static void test_views_alias_source(void) {
   CHECK(slice.data == raw + req.head_len);
   CHECK(view_inside(slice, raw, len));
 
-  /* editing the source changes what the views read: they borrow, they were not copied */
   raw[0] = 'X';
   raw[req.head_len] = 'H';
   CHECK(req.method_token.data[0] == 'X');
   CHECK(slice.data[0] == 'H');
 }
 
-static void test_head_scan(void) {
-  harness_case("head_scan");
+TEST(head_scan, "core") {
   size_t n = 0;
 
   CHECK_RESULT(cttp_head_scan("", 0, &n), CTTP_NEED_MORE);
@@ -68,8 +67,7 @@ static void test_head_scan(void) {
   CHECK_RESULT(cttp_head_scan(big, sizeof big, &n), CTTP_ELIMIT);
 }
 
-static void test_simple_request(void) {
-  harness_case("simple_request");
+TEST(simple_request, "core") {
   char const* raw = "GET /hello?x=1 HTTP/1.1\r\nHost: example.com\r\nUser-Agent: cttp\r\n\r\n";
   struct cttp_header fields[8];
   struct cttp_request req;
@@ -93,12 +91,10 @@ static void test_simple_request(void) {
   CHECK_STR(cttp_header_get(fields, req.header_count, CTTP_SLIT("USER-AGENT")), "cttp");
   CHECK(cttp_header_get(fields, req.header_count, CTTP_SLIT("missing")).len == 0);
 
-  /* views alias the source buffer, nothing was copied */
   CHECK(req.target.data >= raw && req.target.data < raw + strlen(raw));
 }
 
-static void test_request_variants(void) {
-  harness_case("request_variants");
+TEST(request_variants, "core") {
   struct cttp_header fields[8];
   struct cttp_request req;
   char const* raw;
@@ -138,8 +134,7 @@ static void test_request_variants(void) {
   CHECK_STR(req.method_token, "CUSTOM");
 }
 
-static void test_duplicate_headers(void) {
-  harness_case("duplicate_headers");
+TEST(duplicate_headers, "core") {
   char const* raw = "GET / HTTP/1.1\r\nHost: h\r\nAccept: a\r\nAccept: b\r\n\r\n";
   struct cttp_header fields[8];
   struct cttp_request req;
@@ -190,8 +185,7 @@ static size_t decode_all(
   return 3;
 }
 
-static void test_body_length(void) {
-  harness_case("body_length");
+TEST(body_length, "core") {
   char const* raw = "POST /e HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\n\r\nhello";
   struct cttp_header fields[8];
   struct cttp_request req;
@@ -211,8 +205,7 @@ static void test_body_length(void) {
   CHECK(used == 5);
 }
 
-static void test_chunked(void) {
-  harness_case("chunked");
+TEST(chunked, "core") {
   char const* raw = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
                     "4;ext=1\r\nWiki\r\n5\r\npedia\r\n0\r\n\r\n";
   struct cttp_header fields[8];
@@ -246,8 +239,7 @@ static void test_chunked(void) {
   CHECK(slice.data[4] == '\r');
 }
 
-static void test_chunked_trailer(void) {
-  harness_case("chunked_trailer");
+TEST(chunked_trailer, "core") {
   char const* raw = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
                     "2\r\nhi\r\n0\r\nX-Sum: 1\r\n\r\n";
   struct cttp_header fields[8];
@@ -264,8 +256,7 @@ static void test_chunked_trailer(void) {
   CHECK(used == strlen(body));
 }
 
-static void test_chunked_pipelined(void) {
-  harness_case("chunked_pipelined");
+TEST(chunked_pipelined, "core") {
   char const* raw = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
                     "1\r\na\r\n0\r\n\r\nNEXT";
   struct cttp_header fields[8];
@@ -283,8 +274,7 @@ static void test_chunked_pipelined(void) {
   CHECK(strncmp(body + used, "NEXT", 4) == 0);
 }
 
-static void test_response_rules(void) {
-  harness_case("response_rules");
+TEST(response_rules, "core") {
   struct cttp_header fields[8];
   struct cttp_response res;
   char const* raw;
@@ -318,8 +308,7 @@ static void test_response_rules(void) {
   CHECK(res.reason.len == 0);
 }
 
-static void test_errors(void) {
-  harness_case("errors");
+TEST(errors, "core") {
   struct cttp_header fields[8];
   struct cttp_request req;
   char const* raw;
@@ -382,8 +371,7 @@ static enum cttp_result chunk_drain(struct cttp_body_decoder* dec, char const* d
   return CTTP_EINVAL;
 }
 
-static void test_chunk_errors(void) {
-  harness_case("chunk_errors");
+TEST(chunk_errors, "core") {
   struct cttp_body_info info = {.kind = CTTP_BODY_CHUNKED, .length = 0};
   struct cttp_body_decoder dec;
 
@@ -403,8 +391,7 @@ static void test_chunk_errors(void) {
   CHECK_RESULT(chunk_drain(&dec, "fffffffffffffffff\r\n", 19), CTTP_EOVERFLOW);
 }
 
-static void test_writer(void) {
-  harness_case("writer");
+TEST(writer, "core") {
   char buf[256];
   struct cttp_writer w;
   cttp_writer_init(&w, buf, sizeof buf);
@@ -474,8 +461,7 @@ static void test_writer(void) {
   CHECK(!cttp_write_lit(&small, "x"));
 }
 
-static void test_date(void) {
-  harness_case("date");
+TEST(date, "core") {
   char buf[CTTP_HTTP_DATE_LEN];
 
   CHECK(cttp_format_http_date(0, buf) == 29);
@@ -498,8 +484,7 @@ static void test_date(void) {
   CHECK(strcmp(out, "Date: Thu, 01 Jan 1970 00:00:00 GMT\r\n") == 0);
 }
 
-static void test_truncation(void) {
-  harness_case("truncation");
+TEST(truncation, "core") {
   char const* raw = "POST /p?q=1 HTTP/1.1\r\nHost: h\r\nContent-Length: 3\r\nX-A: b\r\n\r\nabc";
   size_t len = strlen(raw);
   size_t head_len = 0;
@@ -526,8 +511,7 @@ static uint32_t rnd(void) {
   return (uint32_t)(g_rng >> 32);
 }
 
-static void test_fuzz(void) {
-  harness_case("fuzz");
+TEST(fuzz, "core,fuzz") {
   char const* seed = "POST /p?q=1 HTTP/1.1\r\nHost: h\r\nContent-Length: 3\r\nTransfer-Encoding: "
                      "identity\r\n\r\nabc";
   char buf[256];
@@ -581,8 +565,7 @@ static void test_fuzz(void) {
   }
 }
 
-static void test_protocol_fixes(void) {
-  harness_case("protocol_fixes");
+TEST(protocol_fixes, "core") {
   struct cttp_header fields[8];
   struct cttp_response res;
   char const* raw;
@@ -607,8 +590,7 @@ static void test_protocol_fixes(void) {
   CHECK(!res.body.has_other_coding);
 }
 
-static void test_body_decoder_init(void) {
-  harness_case("body_decoder_init");
+TEST(body_decoder_init, "core") {
   struct cttp_body_info info = {.kind = CTTP_BODY_CHUNKED, .length = 3};
   struct cttp_body_decoder dec;
   struct cttp_str slice;
@@ -625,8 +607,7 @@ static void test_body_decoder_init(void) {
   CHECK_RESULT(cttp_body_next(&dec, "hi", 0, &used, &slice), CTTP_EDONE);
 }
 
-static void test_list_items(void) {
-  harness_case("list_items");
+TEST(list_items, "core") {
   struct cttp_str item;
   size_t cursor = 0;
 
@@ -645,7 +626,6 @@ static void test_list_items(void) {
   CHECK_STR(item, "upgrade");
   CHECK(!cttp_next_list_item(list2, &cursor, &item));
 
-  /* a trailing comma leaves an empty item, so "3," cannot pass as one value */
   cursor = 0;
   struct cttp_str trailing = CTTP_SLIT("3,");
   CHECK(cttp_next_list_item(trailing, &cursor, &item));
@@ -658,8 +638,7 @@ static void test_list_items(void) {
   CHECK(!cttp_token_list_has(CTTP_SLIT("a, b"), CTTP_SLIT("c")));
 }
 
-static void test_byte_rules(void) {
-  harness_case("byte_rules");
+TEST(byte_rules, "core") {
   CHECK(cttp_str_is_field_content(CTTP_SLIT("plain text")));
   CHECK(cttp_str_is_field_content(CTTP_SLIT("tab\there")));
   CHECK(!cttp_str_is_field_content(CTTP_SLIT("cr\rhere")));
@@ -671,8 +650,7 @@ static void test_byte_rules(void) {
   CHECK(!cttp_str_is_target(CTTP_SLIT("/a\177")));
 }
 
-static void test_writer_validation(void) {
-  harness_case("writer_validation");
+TEST(writer_validation, "core") {
   char buf[128];
   struct cttp_writer w;
   cttp_writer_init(&w, buf, sizeof buf);
@@ -696,8 +674,7 @@ static void test_writer_validation(void) {
   CHECK(strcmp(buf, "PURGE /x HTTP/1.1\r\n") == 0);
 }
 
-static void test_custom_method_roundtrip(void) {
-  harness_case("custom_method_roundtrip");
+TEST(custom_method_roundtrip, "core") {
   char const* raw = "PURGE /cache HTTP/1.1\r\nHost: h\r\n\r\n";
   struct cttp_header fields[8];
   struct cttp_request req;
@@ -718,8 +695,7 @@ static void test_custom_method_roundtrip(void) {
   CHECK_STR(again.target, "/cache");
 }
 
-static void test_head_only(void) {
-  harness_case("head_only");
+TEST(head_only, "core") {
   char buf[256];
   struct cttp_writer w;
   cttp_writer_init(&w, buf, sizeof buf);
@@ -734,8 +710,7 @@ static void test_head_only(void) {
   CHECK(res.body.kind == CTTP_BODY_NONE);
 }
 
-static void test_method_queries(void) {
-  harness_case("method_queries");
+TEST(method_queries, "core") {
   CHECK(cttp_method_is_idempotent(CTTP_M_GET));
   CHECK(cttp_method_is_idempotent(CTTP_M_DELETE));
   CHECK(!cttp_method_is_idempotent(CTTP_M_POST));
@@ -747,31 +722,4 @@ static void test_method_queries(void) {
   CHECK_STR(cttp_result_name(CTTP_EPROTO), "CTTP_EPROTO");
 }
 
-int main(void) {
-  test_head_scan();
-  test_simple_request();
-  test_request_variants();
-  test_duplicate_headers();
-  test_body_length();
-  test_chunked();
-  test_views_alias_source();
-  test_chunked_trailer();
-  test_chunked_pipelined();
-  test_response_rules();
-  test_errors();
-  test_chunk_errors();
-  test_writer();
-  test_date();
-  test_truncation();
-  test_fuzz();
-  test_protocol_fixes();
-  test_body_decoder_init();
-  test_list_items();
-  test_byte_rules();
-  test_writer_validation();
-  test_custom_method_roundtrip();
-  test_head_only();
-  test_method_queries();
-
-  return harness_report();
-}
+int main(int argc, char* argv[]) { return harness_run(argc, argv); }

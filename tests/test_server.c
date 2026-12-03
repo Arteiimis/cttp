@@ -7,6 +7,8 @@
 #include "cttp/cttp_net.h"
 #include "cttp/cttp_server.h"
 
+SUITE("server")
+
 static char g_big[4096];
 
 enum {
@@ -15,7 +17,7 @@ enum {
 
 static char g_huge[HUGE_BODY];
 
-/* Position dependent, so a shifted or duplicated chunk cannot pass unnoticed. */
+/* position dependent */
 static unsigned char huge_byte(size_t i) {
   return (unsigned char)((i * 2654435761ull) >> 24);
 }
@@ -26,8 +28,6 @@ static bool huge_pattern_ok(size_t at, char const* data, size_t len) {
   }
   return true;
 }
-
-/* ------------------------------------------------------------- the handler */
 
 struct app {
   size_t body_bytes;
@@ -112,8 +112,7 @@ static void app_request(void* user, struct cttp_stream* s) {
   (void)cttp_stream_respond(s, 404, CTTP_SLIT("text/plain"), CTTP_SLIT("not found"));
 }
 
-/* The exchange is over: the response is on the wire, so a second answer must be
-   refused and a borrowed payload may be released here. */
+/* finished: a second answer must be refused */
 static void app_finish(void* user, struct cttp_stream* s) {
   struct app* app = user;
   app->finishes++;
@@ -147,8 +146,6 @@ static void app_end(void* user, struct cttp_stream* s) {
     (struct cttp_str){.data = app->body, .len = len}
   );
 }
-
-/* --------------------------------------------------------------- the client */
 
 struct client {
   struct cttp_socket sock;
@@ -216,7 +213,7 @@ static bool client_write(struct cttp_server* srv, struct client* cl, char const*
 
 #define SEND(srv, cl, lit) client_write(srv, cl, lit, sizeof lit - 1)
 
-/* Reads one response; no_body is for HEAD, whose body never arrives. */
+/* no_body is for HEAD */
 static bool
 client_next_ex(struct cttp_server* srv, struct client* cl, struct reply* out, bool no_body) {
   int64_t deadline = cttp_net_monotonic_ms() + 5000;
@@ -274,10 +271,7 @@ static bool client_next(struct cttp_server* srv, struct client* cl, struct reply
   return client_next_ex(srv, cl, out, false);
 }
 
-/* ------------------------------------------------------------------- tests */
-
-static void test_get(void) {
-  harness_case("get");
+TEST(get, "server,net") {
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -298,10 +292,7 @@ static void test_get(void) {
   cttp_server_destroy(srv);
 }
 
-/* M0: the stream API answers with fields of its own and reports the end of an
-   exchange, and a finished exchange cannot be answered again. */
-static void test_finish_and_extra(void) {
-  harness_case("finish_and_extra");
+TEST(finish_and_extra, "server,net") {
   memset(&g_app, 0, sizeof g_app);
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
@@ -319,7 +310,6 @@ static void test_finish_and_extra(void) {
   CHECK(g_app.finishes == 1);
   CHECK(!g_app.answered_after_finish);
 
-  /* The connection is still usable and the edge fires once per exchange. */
   CHECK(SEND(srv, &cl, "GET /text HTTP/1.1\r\nHost: h\r\n\r\n"));
   CHECK(client_next(srv, &cl, &r));
   CHECK(r.status == 200 && !r.has_cookie);
@@ -329,8 +319,7 @@ static void test_finish_and_extra(void) {
   cttp_server_destroy(srv);
 }
 
-static void test_keep_alive(void) {
-  harness_case("keep_alive");
+TEST(keep_alive, "server,net") {
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -349,8 +338,7 @@ static void test_keep_alive(void) {
   cttp_server_destroy(srv);
 }
 
-static void test_pipelined(void) {
-  harness_case("pipelined");
+TEST(pipelined, "server,net") {
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -371,8 +359,7 @@ static void test_pipelined(void) {
   cttp_server_destroy(srv);
 }
 
-static void test_post_body(void) {
-  harness_case("post_body");
+TEST(post_body, "server,net") {
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -390,8 +377,7 @@ static void test_post_body(void) {
   cttp_server_destroy(srv);
 }
 
-static void test_chunked_body(void) {
-  harness_case("chunked_body");
+TEST(chunked_body, "server,net") {
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -413,8 +399,7 @@ static void test_chunked_body(void) {
   cttp_server_destroy(srv);
 }
 
-static void test_continue(void) {
-  harness_case("continue");
+TEST(continue, "server,net") {
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -438,8 +423,7 @@ static void test_continue(void) {
   cttp_server_destroy(srv);
 }
 
-static void test_head_request(void) {
-  harness_case("head_request");
+TEST(head_request, "server,net") {
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -463,8 +447,7 @@ static void test_head_request(void) {
   cttp_server_destroy(srv);
 }
 
-static void test_manual_writer(void) {
-  harness_case("manual_writer");
+TEST(manual_writer, "server,net") {
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -481,8 +464,7 @@ static void test_manual_writer(void) {
   cttp_server_destroy(srv);
 }
 
-static void test_not_found(void) {
-  harness_case("not_found");
+TEST(not_found, "server,net") {
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -498,10 +480,8 @@ static void test_not_found(void) {
   cttp_server_destroy(srv);
 }
 
-/* The body span must sit inside the receive buffer, right after the head:
-   any copy would land somewhere else and break this offset. */
-static void test_body_aliases_buffer(void) {
-  harness_case("body_aliases");
+/* a copy would break this offset */
+TEST(body_aliases_buffer, "server,net") {
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -522,8 +502,7 @@ static void test_body_aliases_buffer(void) {
   cttp_server_destroy(srv);
 }
 
-static void test_no_response_is_500(void) {
-  harness_case("no_response");
+TEST(no_response_is_500, "server,net") {
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -539,8 +518,7 @@ static void test_no_response_is_500(void) {
   cttp_server_destroy(srv);
 }
 
-static void test_missing_host(void) {
-  harness_case("missing_host");
+TEST(missing_host, "server,net") {
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -557,8 +535,7 @@ static void test_missing_host(void) {
   cttp_server_destroy(srv);
 }
 
-static void test_http10(void) {
-  harness_case("http10");
+TEST(http10, "server,net") {
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -576,8 +553,7 @@ static void test_http10(void) {
   cttp_server_destroy(srv);
 }
 
-static void test_bad_version(void) {
-  harness_case("bad_version");
+TEST(bad_version, "server,net") {
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -593,8 +569,7 @@ static void test_bad_version(void) {
   cttp_server_destroy(srv);
 }
 
-static void test_oversized_head(void) {
-  harness_case("oversized_head");
+TEST(oversized_head, "server,net") {
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -621,8 +596,7 @@ static void test_oversized_head(void) {
   cttp_server_destroy(srv);
 }
 
-static void test_body_limit(void) {
-  harness_case("body_limit");
+TEST(body_limit, "server,net") {
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -650,8 +624,7 @@ static void test_body_limit(void) {
   cttp_server_destroy(srv);
 }
 
-static void test_unsupported_coding(void) {
-  harness_case("unsupported_coding");
+TEST(unsupported_coding, "server,net") {
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -671,11 +644,8 @@ static void test_unsupported_coding(void) {
   cttp_server_destroy(srv);
 }
 
-/* A reader that stalls mid-response must not make the server spin, duplicate
-   bytes or drop the tail. 256 KiB does not fit any socket buffer, so the send
-   goes partial and has to resume exactly where it stopped. */
-static void test_slow_reader(void) {
-  harness_case("slow_reader");
+/* 256 KiB does not fit a socket buffer, so the send goes partial */
+TEST(slow_reader, "server,net,slow") {
   struct cttp_server_config cfg = test_cfg();
   cfg.read_timeout_ms = 5000;
   cfg.idle_timeout_ms = 5000;
@@ -688,7 +658,6 @@ static void test_slow_reader(void) {
   char const req[] = "GET /huge HTTP/1.1\r\nHost: h\r\n\r\n";
   CHECK(client_write(srv, &cl, req, sizeof req - 1));
 
-  /* Stall: the server has to park on write interest and keep its place. */
   int64_t stalled = cttp_net_monotonic_ms() + 300;
   while (cttp_net_monotonic_ms() < stalled) (void)cttp_server_poll(srv, 5);
 
@@ -747,15 +716,13 @@ static void test_slow_reader(void) {
   CHECK(body_got == HUGE_BODY);
   CHECK(pattern_ok);
 
-  /* Nothing queued past the last body byte: no duplicate and no second reply. */
+  /* nothing queued past the last byte */
   size_t extra = 0;
   enum cttp_result tail = cttp_net_recv(cl.sock, scratch, sizeof scratch, &extra);
   CHECK(tail == CTTP_NEED_MORE && extra == 0);
-  /* A stalled reader must not turn into a syscall storm either. */
+
   CHECK(cttp_server_counters(srv).sendvs < 200);
 
-  /* Still readable afterwards: a connection left parked on write interest
-     never answers again, which is exactly the failure this guards. */
   struct reply r;
   CHECK(SEND(srv, &cl, "GET /text HTTP/1.1\r\nHost: h\r\n\r\n"));
   CHECK(client_next_ex(srv, &cl, &r, false));
@@ -765,8 +732,7 @@ static void test_slow_reader(void) {
   cttp_server_destroy(srv);
 }
 
-static void test_idle_timeout(void) {
-  harness_case("idle_timeout");
+TEST(idle_timeout, "server,net,slow") {
   struct cttp_server* srv = start_server(test_cfg());
   CHECK(srv != nullptr);
   if (!srv) return;
@@ -782,8 +748,7 @@ static void test_idle_timeout(void) {
   cttp_server_destroy(srv);
 }
 
-static void test_busy(void) {
-  harness_case("busy");
+TEST(busy, "server,net") {
   struct cttp_server_config cfg = test_cfg();
   cfg.max_conns = 1;
   struct cttp_server* srv = start_server(cfg);
@@ -804,10 +769,6 @@ static void test_busy(void) {
   cttp_server_destroy(srv);
 }
 
-/* ---------------------------------------------------------------- http/2 */
-
-/* A hand-rolled h2 client: the point is to exercise the real server over a real
-   socket with frames this repository built, not to be a general client. */
 static char g_h2_payload[16384];
 static char g_h2_arena[4096];
 static char g_h2_table[4096];
@@ -878,8 +839,6 @@ static bool h2_open(struct cttp_server* srv, struct client* cl) {
   return h2_write_frame(srv, cl, CTTP_H2_SETTINGS, 0, 0, nullptr, 0);
 }
 
-/* Reads until the response on want_stream ends, acking the server's SETTINGS on
-   the way. */
 static bool
 h2_reply(struct cttp_server* srv, struct client* cl, uint32_t want_stream, struct h2_reply* out) {
   memset(out, 0, sizeof *out);
@@ -959,8 +918,7 @@ static size_t h2_request_block(
   return cttp_writer_len(&w);
 }
 
-static void test_http2(void) {
-  harness_case("http2");
+TEST(http2, "server,net,slow") {
   struct cttp_server_config cfg = test_cfg();
   cfg.http2 = true;
   struct cttp_server* srv = start_server(cfg);
@@ -969,11 +927,10 @@ static void test_http2(void) {
 
   struct client cl;
   CHECK(h2_open(srv, &cl));
-  /* The preface fits in one send, so let the server accept before counting. */
+  /* let the server accept before counting */
   CHECK(cttp_server_poll(srv, 20));
   CHECK(cttp_server_conn_count(srv) == 1);
 
-  /* Two exchanges multiplexed on the one connection. */
   char block[256];
   size_t block_len = h2_request_block(block, sizeof block, "GET", "/text", nullptr);
   CHECK(block_len > 0);
@@ -1008,7 +965,6 @@ static void test_http2(void) {
   CHECK(r.status == 200);
   CHECK(r.body_len == sizeof g_big);
 
-  /* A request with a body, and a 404 for a path nobody serves. */
   block_len = h2_request_block(block, sizeof block, "POST", "/echo", "5");
   CHECK(block_len > 0);
   CHECK(h2_write_frame(srv, &cl, CTTP_H2_HEADERS, CTTP_H2_FLAG_END_HEADERS, 5, block, block_len));
@@ -1036,32 +992,11 @@ static void test_http2(void) {
   cttp_server_destroy(srv);
 }
 
-int main(void) {
+static void suite_setup(void) {
   memset(g_big, 'x', sizeof g_big);
   for (size_t i = 0; i < HUGE_BODY; i++) g_huge[i] = (char)huge_byte(i);
-
-  test_get();
-  test_finish_and_extra();
-  test_keep_alive();
-  test_pipelined();
-  test_post_body();
-  test_chunked_body();
-  test_continue();
-  test_head_request();
-  test_manual_writer();
-  test_not_found();
-  test_body_aliases_buffer();
-  test_no_response_is_500();
-  test_missing_host();
-  test_http10();
-  test_bad_version();
-  test_oversized_head();
-  test_body_limit();
-  test_unsupported_coding();
-  test_idle_timeout();
-  test_busy();
-  test_slow_reader();
-  test_http2();
-
-  return harness_report();
 }
+
+SETUP(suite_setup)
+
+int main(int argc, char* argv[]) { return harness_run(argc, argv); }

@@ -5,9 +5,7 @@
 
 #include "cttp/cttp_h2.h"
 
-/* Every frame head is nine bytes: a 24-bit length, a type, flags and a 31-bit
-   stream id. The writers are checked byte for byte, the parser against the same
-   bytes, and the two against each other. */
+SUITE("h2_frame")
 
 static int hex_digit(char c) {
   if (c >= '0' && c <= '9') return c - '0';
@@ -26,7 +24,6 @@ static size_t from_hex(char const* hex, char* out, size_t cap) {
   return n;
 }
 
-/* The bytes a writer produced must equal this hex string exactly. */
 static void expect_bytes(struct cttp_writer const* w, char const* hex) {
   char want[256];
   size_t want_len = from_hex(hex, want, sizeof want);
@@ -35,8 +32,7 @@ static void expect_bytes(struct cttp_writer const* w, char const* hex) {
   if (cttp_writer_len(w) == want_len) CHECK(memcmp(w->data, want, want_len) == 0);
 }
 
-static void test_parse(void) {
-  harness_case("parse");
+TEST(parse, "h2") {
   char bytes[64];
   size_t len = from_hex("000000040100000000", bytes, sizeof bytes); /* SETTINGS ack */
   CHECK(len == 9);
@@ -50,7 +46,6 @@ static void test_parse(void) {
   CHECK(frame.stream_id == 0);
   CHECK(frame.length == 0);
 
-  /* Eight bytes are not a head yet, and a declared payload must be there. */
   CHECK_RESULT(
     cttp_h2_frame_next(bytes, 8, CTTP_H2_MAX_FRAME_DEFAULT, &frame, &used),
     CTTP_NEED_MORE
@@ -68,7 +63,7 @@ static void test_parse(void) {
   CHECK(used == 13);
   CHECK(frame.payload == bytes + CTTP_H2_FRAME_HEAD);
 
-  /* A reserved stream id bit, and a frame above the negotiated size. */
+  /* reserved id bit, oversized frame */
   len = from_hex("000000000080000001", bytes, sizeof bytes);
   CHECK_RESULT(
     cttp_h2_frame_next(bytes, len, CTTP_H2_MAX_FRAME_DEFAULT, &frame, &used),
@@ -82,8 +77,7 @@ static void test_parse(void) {
   CHECK_RESULT(cttp_h2_frame_next(bytes, len, 0x4001, &frame, &used), CTTP_NEED_MORE);
 }
 
-static void test_writers(void) {
-  harness_case("writers");
+TEST(writers, "h2") {
   char buf[256];
   struct cttp_writer w;
 
@@ -117,13 +111,11 @@ static void test_writers(void) {
   CHECK(cttp_h2_write_goaway(&w, 5, CTTP_H2_NO_ERROR));
   expect_bytes(&w, "0000080700000000000000000500000000");
 
-  /* A DATA frame carries only its head here; the body is a borrowed slice. */
   cttp_writer_init(&w, buf, sizeof buf);
   CHECK(cttp_h2_write_data_head(&w, 1, 32, true));
   expect_bytes(&w, "000020000100000001");
   CHECK(!cttp_h2_write_data_head(&w, 1, CTTP_H2_MAX_FRAME_DEFAULT + 1, false));
 
-  /* Reserve, write the payload, then fill the length in. */
   cttp_writer_init(&w, buf, sizeof buf);
   struct cttp_h2_frame_at at;
   CHECK(cttp_h2_frame_reserve(&w, &at, CTTP_H2_HEADERS, CTTP_H2_FLAG_END_HEADERS, 7));
@@ -132,8 +124,7 @@ static void test_writers(void) {
   expect_bytes(&w, "000003010400000007616263");
 }
 
-static void test_roundtrip(void) {
-  harness_case("roundtrip");
+TEST(roundtrip, "h2") {
   char buf[256];
   struct cttp_writer w;
   struct cttp_h2_frame frame;
@@ -172,8 +163,7 @@ static uint32_t xorshift(void) {
   return x;
 }
 
-static void test_fuzz(void) {
-  harness_case("fuzz");
+TEST(fuzz, "h2,fuzz") {
   char bytes[64];
   for (int round = 0; round < 20000; round++) {
     size_t len = xorshift() % sizeof bytes;
@@ -189,10 +179,4 @@ static void test_fuzz(void) {
   }
 }
 
-int main(void) {
-  test_parse();
-  test_writers();
-  test_roundtrip();
-  test_fuzz();
-  return harness_report();
-}
+int main(int argc, char* argv[]) { return harness_run(argc, argv); }
