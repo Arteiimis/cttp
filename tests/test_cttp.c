@@ -1,4 +1,4 @@
-#include "harness.h"
+#include "support.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -568,6 +568,9 @@ TEST(date, "core") {
   CHECK(strstr(out, "Date: Thu, 01 Jan 1970 00:00:01 GMT\r\n") != CTTP_NULL);
 }
 
+/* Every n below the head length must be an exact "need more bytes", not one of
+   three acceptable outcomes: nothing else can be true of a prefix that stops
+   before the terminator. */
 TEST(truncation, "core") {
   char const* raw = "POST /p?q=1 HTTP/1.1\r\nHost: h\r\nContent-Length: 3\r\nX-A: b\r\n\r\nabc";
   size_t len = strlen(raw);
@@ -575,45 +578,40 @@ TEST(truncation, "core") {
   cttp_req probe;
   CHECK_RESULT(parse_request(raw, len, &probe, probe_fields, 8), CTTP_OK);
   size_t head_len = probe.head_len;
+  CHECK(head_len <= CTTP_HEAD_BYTES_DEFAULT);
 
   for (size_t n = 0; n < head_len; n++) {
     cttp_header fields[8];
     cttp_req req;
-    cttp_result r = parse_request(raw, n, &req, fields, 8);
-    CHECK(r == CTTP_NEED_MORE || r == CTTP_EPROTO || r == CTTP_ELIMIT);
+    CHECK_RESULT(parse_request(raw, n, &req, fields, 8), CTTP_NEED_MORE);
   }
 
   cttp_header fields[8];
   cttp_req req;
-  CHECK_RESULT(parse_request(raw, len, &req, fields, 8), CTTP_OK);
+  CHECK_RESULT(parse_request(raw, head_len, &req, fields, 8), CTTP_OK);
 }
 
-static uint64_t g_rng = 0x9E3779B97F4A7C15ull;
-
-static uint32_t rnd(void) {
-  g_rng ^= g_rng << 13;
-  g_rng ^= g_rng >> 7;
-  g_rng ^= g_rng << 17;
-  return (uint32_t)(g_rng >> 32);
-}
-
+/* 200k mutated requests, checking the properties a parser must keep on every
+   input it accepts rather than only "the enum is one of six". */
 TEST(fuzz, "core,fuzz") {
   char const* seed = "POST /p?q=1 HTTP/1.1\r\nHost: h\r\nContent-Length: 3\r\nTransfer-Encoding: "
                      "identity\r\n\r\nabc";
+  size_t seed_len = strlen(seed);
   char buf[256];
+  sup_rng_seed(0x9E3779B9u);
 
-  for (int iter = 0; iter < 20000; iter++) {
-    size_t len = strlen(seed);
-    memcpy(buf, seed, len);
+  for (int iter = 0; iter < 200000; iter++) {
+    memcpy(buf, seed, seed_len);
+    size_t len = seed_len;
 
-    uint32_t flips = rnd() % 6;
+    uint32_t flips = sup_rng() % 6;
     for (uint32_t f = 0; f < flips; f++) {
-      size_t idx = rnd() % len;
-      switch (rnd() % 4) {
+      size_t idx = sup_rng() % len;
+      switch (sup_rng() % 4) {
         case 0 : buf[idx] = (char)('\r'); break;
         case 1 : buf[idx] = (char)('\n'); break;
         case 2 : buf[idx] = (char)(':'); break;
-        default: buf[idx] = (char)(rnd() & 0xFF); break;
+        default: buf[idx] = (char)(sup_rng() & 0xFF); break;
       }
     }
 
@@ -630,6 +628,38 @@ TEST(fuzz, "core,fuzz") {
     );
     if (r != CTTP_OK) continue;
 
+    /* An accepted head sits inside the input and every view borrows it. */
+    CHECK(req.head_len > 0 && req.head_len <= len);
+    if (req.head_len == 0 || req.head_len > len) continue;
+    cttp_str views[4] = {req.token, req.target, req.path, req.query};
+    for (int k = 0; k < 4; k++) {
+      /* The one view that is not the caller's memory: an empty path is
+         normalized to the literal "/". */
+      bool synthesized = k == 2
+        && req.path.len == 1
+        && req.path.data[0] == '/'
+        && !(req.path.data >= buf && req.path.data < buf + len);
+      CHECK(view_inside(views[k], buf, len) || synthesized);
+    }
+    for (size_t i = 0; i < req.field_count; i++) {
+      CHECK(view_inside(fields[i].name, buf, len));
+      CHECK(view_inside(fields[i].value, buf, len));
+    }
+
+    /* The same bytes parse the same way: no state leaked between calls. */
+    cttp_header fields2[8];
+    cttp_req again;
+    CHECK_RESULT(parse_request(buf, len, &again, fields2, 8), CTTP_OK);
+    CHECK(again.method == req.method);
+    CHECK(again.head_len == req.head_len);
+    CHECK(again.field_count == req.field_count);
+    CHECK(again.body.kind == req.body.kind);
+    CHECK(again.body.len == req.body.len);
+    CHECK(again.path.len == req.path.len);
+    if (again.path.len == req.path.len && again.path.len > 0) {
+      CHECK(memcmp(again.path.data, req.path.data, req.path.len) == 0);
+    }
+
     cttp_body_decoder dec;
     cttp_body_init(&dec, &req.body);
     char const* body = buf + req.head_len;
@@ -640,6 +670,8 @@ TEST(fuzz, "core,fuzz") {
       cttp_result br = cttp_body_next(&dec, body, left, &used, &slice);
       if (br == CTTP_OK) {
         CHECK(slice.data >= body && slice.data + slice.len <= body + left);
+        CHECK(used > 0 && used <= left);
+        CHECK(slice.len > 0);
         body += used;
         left -= used;
         continue;
@@ -772,6 +804,38 @@ TEST(writer_validation, "core") {
   CHECK(cttp_head_put(&w, &purge));
   buf[cttp_writer_len(&w)] = '\0';
   CHECK(strcmp(buf, "PURGE /x HTTP/1.1\r\n\r\n") == 0);
+
+  /* A zero-length chunk would be the terminator, not a chunk. */
+  cttp_writer_reset(&w);
+  CHECK(!cttp_put_chunk(&w, CTTP_LIT("")));
+  CHECK(cttp_writer_err(&w) == CTTP_EINVAL);
+  CHECK(cttp_writer_len(&w) == 0);
+
+  /* A head is required, and counted fields need storage behind them. */
+  cttp_writer_reset(&w);
+  CHECK(!cttp_head_put(&w, CTTP_NULL));
+  CHECK(cttp_writer_err(&w) == CTTP_EINVAL);
+  cttp_head counted = {.status = 200, .field_count = 1};
+  CHECK(!cttp_head_put(&w, &counted));
+  CHECK(cttp_writer_err(&w) == CTTP_EINVAL);
+
+  /* A status is three digits in 100..599. */
+  cttp_writer_reset(&w);
+  cttp_head low = {.status = 99};
+  CHECK(!cttp_head_put(&w, &low));
+  CHECK(cttp_writer_err(&w) == CTTP_EINVAL);
+  cttp_head high = {.status = 600};
+  CHECK(!cttp_head_put(&w, &high));
+  CHECK(cttp_writer_err(&w) == CTTP_EINVAL);
+  CHECK(cttp_writer_len(&w) == 0);
+
+  /* A head that does not fit fails as a whole, half-way through the fields. */
+  char small[48];
+  cttp_writer tiny;
+  cttp_writer_init(&tiny, small, sizeof small);
+  cttp_head wide = {.status = 200, .content_type = CTTP_LIT("text/plain")};
+  CHECK(!cttp_head_put(&tiny, &wide));
+  CHECK(cttp_writer_err(&tiny) == CTTP_ENOSPC);
 }
 TEST(custom_method_roundtrip, "core") {
   char const* raw = "PURGE /cache HTTP/1.1\r\nHost: h\r\n\r\n";
@@ -819,4 +883,161 @@ TEST(method_queries, "core") {
   CHECK(cttp_method_of(CTTP_LIT("delete")) == CTTP_M_OTHER);
   CHECK(cttp_method_of(CTTP_LIT("DELETE")) == CTTP_M_DELETE);
   CHECK_STR(cttp_result_name(CTTP_EPROTO), "CTTP_EPROTO");
+}
+
+/* Every enum member has a usable name and the name maps back. A new member
+   without a row in the table fails here instead of quietly returning nothing. */
+TEST(error_names, "core") {
+  cttp_str names[10];
+  for (unsigned r = 0; r <= 9; r++) {
+    names[r] = cttp_result_name((cttp_result)r);
+    CHECK(names[r].len > 5);
+    CHECK(memcmp(names[r].data, "CTTP_", 5) == 0);
+    for (unsigned k = 0; k < r; k++) CHECK(!cttp_eq(names[r], names[k]));
+  }
+  CHECK(cttp_result_name((cttp_result)42).len > 0);
+
+  for (unsigned m = 1; m <= 9; m++) {
+    cttp_str name = cttp_method_name((cttp_method)m);
+    CHECK(name.len > 0);
+    CHECK(cttp_method_of(name) == (cttp_method)m);
+  }
+  /* the unknown method has no canonical spelling */
+  CHECK(cttp_method_name(CTTP_M_OTHER).len == 0);
+
+  CHECK_STR(cttp_reason(100), "Continue");
+  CHECK_STR(cttp_reason(200), "OK");
+  CHECK_STR(cttp_reason(204), "No Content");
+  CHECK_STR(cttp_reason(301), "Moved Permanently");
+  CHECK_STR(cttp_reason(400), "Bad Request");
+  CHECK_STR(cttp_reason(404), "Not Found");
+  CHECK_STR(cttp_reason(500), "Internal Server Error");
+  cttp_str unknown = cttp_reason(599);
+  CHECK(unknown.len == 0 && unknown.data == CTTP_NULL);
+
+  CHECK_STR(cttp_s("hello"), "hello");
+  CHECK(cttp_eq(CTTP_LIT("a"), CTTP_LIT("a")));
+  CHECK(!cttp_eq(CTTP_LIT("a"), CTTP_LIT("A")));
+  CHECK(cttp_eq_ci(CTTP_LIT("Host"), CTTP_LIT("host")));
+  CHECK(!cttp_eq_ci(CTTP_LIT("Host"), CTTP_LIT("hosu")));
+  CHECK_STR(cttp_trim(CTTP_LIT("  x \t")), "x");
+  CHECK(cttp_lower('A') == 'a');
+  CHECK(cttp_lower('z') == 'z');
+  CHECK(cttp_is_token(CTTP_LIT("X-Test")));
+  CHECK(!cttp_is_token(CTTP_LIT("X Test")));
+}
+
+/* The two body framings that only the server can finish: EOF ends at the close
+   and an explicit none is done before it starts. */
+TEST(body_eof_none, "core") {
+  cttp_body eof = {.kind = CTTP_BODY_EOF};
+  cttp_body_decoder dec;
+  cttp_str span;
+  size_t used = 0;
+
+  cttp_body_init(&dec, &eof);
+  CHECK_RESULT(cttp_body_next(&dec, "abc", 3, &used, &span), CTTP_OK);
+  CHECK(used == 3 && span.len == 3 && memcmp(span.data, "abc", 3) == 0);
+  CHECK_RESULT(cttp_body_next(&dec, "de", 2, &used, &span), CTTP_OK);
+  CHECK(used == 2 && span.len == 2 && memcmp(span.data, "de", 2) == 0);
+  /* a closed stream is the caller's news, not the decoder's */
+  CHECK_RESULT(cttp_body_next(&dec, "", 0, &used, &span), CTTP_NEED_MORE);
+  CHECK(used == 0);
+
+  cttp_body none = {.kind = CTTP_BODY_NONE};
+  cttp_body_init(&dec, &none);
+  CHECK_RESULT(cttp_body_next(&dec, "x", 1, &used, &span), CTTP_EDONE);
+  CHECK(used == 0 && span.len == 0);
+
+  /* the last chunk ends the body where the next message would begin */
+  cttp_body chunked = {.kind = CTTP_BODY_CHUNKED};
+  cttp_body_init(&dec, &chunked);
+  char const* body = "1\r\na\r\n0\r\n\r\nNEXT";
+  size_t at = 0;
+  CHECK_RESULT(cttp_body_next(&dec, body, strlen(body), &used, &span), CTTP_OK);
+  at += used;
+  CHECK(span.len == 1 && span.data[0] == 'a');
+  CHECK_RESULT(cttp_body_next(&dec, body + at, strlen(body) - at, &used, &span), CTTP_EDONE);
+  at += used;
+  CHECK(at == 11);
+  CHECK(strncmp(body + at, "NEXT", 4) == 0);
+  /* done stays done */
+  CHECK_RESULT(cttp_body_next(&dec, body + at, 4, &used, &span), CTTP_EDONE);
+  CHECK(used == 0);
+}
+
+/* The limits a start line enforces, including the version prefix that used to
+   be answered with NEED_MORE from an unreachable branch. */
+TEST(head_limits, "core") {
+  cttp_header fields[8];
+  cttp_req req;
+  char raw[128];
+
+  /* 32 method bytes is the cap; one more is a DoS guard, not a long method */
+  char const* tail = " / HTTP/1.1\r\n\r\n";
+  memset(raw, 'M', 32);
+  memcpy(raw + 32, tail, strlen(tail));
+  CHECK_RESULT(parse_request(raw, 32 + strlen(tail), &req, fields, 8), CTTP_OK);
+  CHECK(req.token.len == 32);
+  memset(raw, 'M', 33);
+  memcpy(raw + 33, tail, strlen(tail));
+  CHECK_RESULT(parse_request(raw, 33 + strlen(tail), &req, fields, 8), CTTP_EPROTO);
+
+  /* a one-byte method is a token like any other */
+  char const* one = "X / HTTP/1.1\r\n\r\n";
+  CHECK_RESULT(parse_request(one, strlen(one), &req, fields, 8), CTTP_OK);
+  CHECK(req.method == CTTP_M_OTHER);
+  CHECK_STR(req.token, "X");
+
+  /* the version must be HTTP/1.<digit>, and a short one is malformed */
+  char const* bad_minor = "GET / HTTP/1.x\r\n\r\n";
+  CHECK_RESULT(parse_request(bad_minor, strlen(bad_minor), &req, fields, 8), CTTP_EPROTO);
+  char const* short_version = "GET / HTTP/\r\n\r\n";
+  CHECK_RESULT(parse_request(short_version, strlen(short_version), &req, fields, 8), CTTP_EPROTO);
+  char const* http2 = "GET / HTTP/2.0\r\n\r\n";
+  CHECK_RESULT(parse_request(http2, strlen(http2), &req, fields, 8), CTTP_EUNSUPPORTED);
+
+  /* the head budget: one byte short asks for more, at the budget it is over */
+  static char big[CTTP_HEAD_BYTES_DEFAULT];
+  memset(big, 'a', sizeof big);
+  req.fields = fields;
+  req.field_cap = 8;
+  CHECK_RESULT(cttp_req_parse(&req, big, CTTP_HEAD_BYTES_DEFAULT - 1), CTTP_NEED_MORE);
+  CHECK_RESULT(cttp_req_parse(&req, big, CTTP_HEAD_BYTES_DEFAULT), CTTP_ELIMIT);
+}
+
+/* HTAB inside a value, and a CR that lands in the byte tail: the two places the
+   word-at-a-time scan has to fall back to a loop. */
+TEST(scan_edges, "core") {
+  for (size_t pad = 0; pad < 24; pad++) {
+    char raw[160];
+    size_t at = (size_t)snprintf(raw, sizeof raw, "GET / HTTP/1.1\r\nX-");
+    for (size_t i = 0; i < pad; i++) raw[at++] = 'p';
+    int tail = snprintf(raw + at, sizeof raw - at, ": a\tb\tc\r\n\r\n");
+    CHECK(tail > 0);
+    at += (size_t)tail;
+
+    cttp_header fields[8];
+    cttp_req req;
+    CHECK_RESULT(parse_request(raw, at, &req, fields, 8), CTTP_OK);
+    CHECK(req.field_count == 1);
+    CHECK(fields[0].value.len == 5);
+    if (fields[0].value.len == 5) CHECK(memcmp(fields[0].value.data, "a\tb\tc", 5) == 0);
+  }
+
+  /* short response heads put the CR of the status line in the tail */
+  char const* heads[] = {
+    "HTTP/1.1 200 OK\r\n\r\n",
+    "HTTP/1.1 200 \r\n\r\n",
+    "HTTP/1.1 204\r\n\r\n",
+    "HTTP/1.1 200 OK\r\nA: b\r\n\r\n",
+    "HTTP/1.0 200 OK\r\nA: b\r\n\r\n",
+  };
+  for (size_t i = 0; i < sizeof heads / sizeof heads[0]; i++) {
+    cttp_header fields[8];
+    cttp_res res;
+    CHECK_RESULT(parse_response(heads[i], strlen(heads[i]), &res, fields, 8), CTTP_OK);
+    CHECK(res.status == 200 || res.status == 204);
+    CHECK(res.head_len == strlen(heads[i]));
+  }
 }

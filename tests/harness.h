@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #include "cttp/cttp.h"
 
@@ -28,13 +29,29 @@ int harness_run(int argc, char* argv[]);
 
 void harness_case(char const* name);
 void harness_check(bool ok, char const* file, int line, char const* expr);
+/* Wide comparison: a size_t result never passes through int on the way in. */
+void harness_check_u64(
+  uint64_t actual,
+  uint64_t expected,
+  char const* file,
+  int line,
+  char const* expr
+);
 int harness_report(void);
 
 bool harness_str_is(cttp_str s, char const* lit);
 
 #define CHECK(cond) harness_check(!!(cond), __FILE__, __LINE__, #cond)
 #define CHECK_STR(actual, expected) CHECK(harness_str_is((actual), (expected)))
-#define CHECK_RESULT(actual, expected) CHECK((int)(actual) == (int)(expected))
+#define CHECK_U64(actual, expected) \
+  harness_check_u64(                \
+    (uint64_t)(actual),             \
+    (uint64_t)(expected),           \
+    __FILE__,                       \
+    __LINE__,                       \
+    #actual " == " #expected        \
+  )
+#define CHECK_RESULT(actual, expected) CHECK_U64((actual), (expected))
 
 #if defined(_MSC_VER) && !defined(__clang__)
   #pragma section(".CRT$XCU", read)

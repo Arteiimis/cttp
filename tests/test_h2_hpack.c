@@ -1,4 +1,4 @@
-#include "harness.h"
+#include "support.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -16,26 +16,12 @@ enum {
 
 static char g_table[TABLE_CAP];
 static char g_arena[ARENA_CAP];
-static char g_block[1024];
+static char g_block[2048];
 static cttp_header g_fields[FIELD_CAP];
-
-static int hex_digit(char c) {
-  if (c >= '0' && c <= '9') return c - '0';
-  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-  return -1;
-}
-
-static size_t from_hex(char const* hex, char* out, size_t cap) {
-  size_t n = 0;
-  for (size_t i = 0; hex[i] != '\0' && hex[i + 1] != '\0'; i += 2) {
-    int hi = hex_digit(hex[i]);
-    int lo = hex_digit(hex[i + 1]);
-    if (hi < 0 || lo < 0 || n == cap) return SIZE_MAX;
-    out[n++] = (char)((hi << 4) | lo);
-  }
-  return n;
-}
+static char g_table2[TABLE_CAP];
+static char g_arena2[ARENA_CAP];
+static char g_block2[4096];
+static cttp_header g_fields2[FIELD_CAP];
 
 static void reset(cttp_h2_hpack* hp, size_t limit) {
   memset(g_arena, 0, sizeof g_arena);
@@ -43,8 +29,8 @@ static void reset(cttp_h2_hpack* hp, size_t limit) {
   hp->limit = limit;
   if (hp->cap > limit) hp->cap = limit;
 }
-/* The old eight-argument shape, so the test cases stay readable; the context is
-   the public form. */
+
+/* The context shape the tests read best: decode one block into g_fields. */
 static cttp_result decode_into(
   cttp_h2_hpack* hp,
   cttp_str block,
@@ -78,24 +64,21 @@ static cttp_result decode(
   size_t arena_cap,
   size_t* arena_used
 ) {
-  size_t len = from_hex(hex, g_block, sizeof g_block);
+  size_t len = sup_hex(hex, g_block, sizeof g_block);
   if (len == SIZE_MAX) return CTTP_EINVAL;
   *fields = g_fields;
   *count = 0;
   *arena_used = 0;
-  cttp_h2_hpack_ctx ctx = {
-    .hp = hp,
-    .block = {.data = g_block, .len = len},
-    .fields = g_fields,
-    .field_cap = FIELD_CAP,
-    .arena = g_arena,
-    .arena_cap = arena_cap,
-    .arena_used = *arena_used,
-  };
-  cttp_result r = cttp_h2_hpack_get(&ctx);
-  *count = ctx.field_count;
-  *arena_used = ctx.arena_used;
-  return r;
+  return decode_into(
+    hp,
+    (cttp_str){.data = g_block, .len = len},
+    g_fields,
+    FIELD_CAP,
+    count,
+    g_arena,
+    arena_cap,
+    arena_used
+  );
 }
 
 static void expect_fields(cttp_header const* f, size_t n, char const* const* want, size_t pairs) {
@@ -376,9 +359,7 @@ TEST(errors, "h2") {
   CHECK_RESULT(decode(&hp, "ffffffffff7f", &f, &n, ARENA_CAP, &used), CTTP_EOVERFLOW);
   CHECK_RESULT(decode(&hp, "828684410f777777", &f, &n, ARENA_CAP, &used), CTTP_EPROTO);
 
-  size_t len = from_hex("828684410f7777772e6578616d706c652e636f6d", g_block, sizeof g_block);
-  size_t count = 0;
-  used = 0;
+  size_t len = sup_hex("828684410f7777772e6578616d706c652e636f6d", g_block, sizeof g_block);
   /* a field cap of two cannot hold four fields */
   CHECK_RESULT(
     cttp_h2_hpack_get(&(cttp_h2_hpack_ctx){
@@ -391,11 +372,9 @@ TEST(errors, "h2") {
     }),
     CTTP_ELIMIT
   );
-  (void)count;
-  (void)used;
 
-  len = from_hex("828684418cf1e3c2e5f23a6ba0ab90f4ff", g_block, sizeof g_block);
-  count = 0;
+  len = sup_hex("828684418cf1e3c2e5f23a6ba0ab90f4ff", g_block, sizeof g_block);
+  size_t count = 0;
   used = 0;
   CHECK_RESULT(
     decode_into(
@@ -467,23 +446,128 @@ TEST(encoder, "h2") {
   CHECK(used == 0); /* literals without indexing stay views */
 }
 
-static uint32_t g_seed = 12345;
+/* Every status the server can answer with crosses the encoder and comes back.
+   The static table is the only place a status can lose its value, so the exact
+   index byte is asserted for each one that has an entry. */
+TEST(status_codes, "h2") {
+  struct {
+    unsigned status;
+    unsigned char first;
+  } const cases[] = {
+    {200, 0x88},
+    {204, 0x89},
+    {206, 0x8a},
+    {304, 0x8b},
+    {400, 0x8c},
+    {404, 0x8d},
+    {500, 0x8e},
+    {418, 0x08}, /* not in the static table: literal, name index 8 */
+  };
 
-static uint32_t xorshift(void) {
-  uint32_t x = g_seed;
-  x ^= x << 13;
-  x ^= x >> 17;
-  x ^= x << 5;
-  g_seed = x;
-  return x;
+  for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+    char buf[64];
+    cttp_writer w;
+    cttp_writer_init(&w, buf, sizeof buf);
+    CHECK(h2_encode_status(&w, cases[i].status));
+    CHECK(cttp_writer_len(&w) > 0);
+    if (cttp_writer_len(&w) == 0) continue;
+    CHECK((unsigned char)buf[0] == cases[i].first);
+
+    cttp_h2_hpack hp;
+    reset(&hp, 4096);
+    size_t n = 0;
+    size_t used = 0;
+    CHECK_RESULT(
+      decode_into(
+        &hp,
+        (cttp_str){.data = buf, .len = cttp_writer_len(&w)},
+        g_fields,
+        FIELD_CAP,
+        &n,
+        g_arena,
+        ARENA_CAP,
+        &used
+      ),
+      CTTP_OK
+    );
+    CHECK(n == 1);
+    if (n == 1) {
+      CHECK_STR(g_fields[0].name, ":status");
+      uint64_t value = 0;
+      CHECK_RESULT(cttp_u64(g_fields[0].value, &value), CTTP_OK);
+      CHECK_U64(value, cases[i].status);
+    }
+  }
+
+  /* 999 is the last status the encoder accepts, 1000 is not a status at all. */
+  char buf[16];
+  cttp_writer w;
+  cttp_writer_init(&w, buf, sizeof buf);
+  CHECK(h2_encode_status(&w, 999));
+  cttp_writer_init(&w, buf, sizeof buf);
+  CHECK(!h2_encode_status(&w, 1000));
 }
 
+/* A value that does not fit the seven-bit string length prefix: 300 bytes take
+   three bytes of length, which is what exercises the multi-byte integer path on
+   both sides of the encoder. */
+TEST(long_literals, "h2") {
+  static char value[300];
+  for (size_t i = 0; i < sizeof value; i++) value[i] = (char)('a' + (i % 26));
+
+  char buf[512];
+  cttp_writer w;
+  cttp_writer_init(&w, buf, sizeof buf);
+  CHECK(h2_encode_field(&w, CTTP_LIT("x-long"), (cttp_str){value, sizeof value}));
+  /* 0x00 literal, 0x05 name length, "x-long", 0x7F 300 continues as 0xAD 0x01 */
+  CHECK(cttp_writer_len(&w) > 11);
+  CHECK((unsigned char)buf[8] == 0x7f);
+  CHECK((unsigned char)buf[9] == 0xad);
+  CHECK((unsigned char)buf[10] == 0x01);
+
+  cttp_h2_hpack hp;
+  reset(&hp, 4096);
+  size_t n = 0;
+  size_t used = 0;
+  CHECK_RESULT(
+    decode_into(
+      &hp,
+      (cttp_str){.data = buf, .len = cttp_writer_len(&w)},
+      g_fields,
+      FIELD_CAP,
+      &n,
+      g_arena,
+      ARENA_CAP,
+      &used
+    ),
+    CTTP_OK
+  );
+  CHECK(n == 1);
+  if (n != 1) return;
+  CHECK_STR(g_fields[0].name, "x-long");
+  CHECK_U64(g_fields[0].value.len, sizeof value);
+  CHECK(memcmp(g_fields[0].value.data, value, sizeof value) == 0);
+
+  /* The same header through the encoder one more time comes back identical. */
+  char again[512];
+  cttp_writer w2;
+  cttp_writer_init(&w2, again, sizeof again);
+  CHECK(h2_encode_field(&w2, g_fields[0].name, g_fields[0].value));
+  CHECK(cttp_writer_len(&w2) == cttp_writer_len(&w));
+  CHECK(memcmp(again, buf, cttp_writer_len(&w)) == 0);
+}
+
+/* Random blocks, with the invariants a decoder must keep regardless of input:
+   every view points into memory the caller owns, the arena stays inside its
+   budget, and a block that decodes re-encodes to the same fields. */
 TEST(fuzz, "h2,fuzz") {
   cttp_h2_hpack hp;
-  for (int round = 0; round < 20000; round++) {
+  sup_rng_seed(12345);
+  for (int round = 0; round < 200000; round++) {
     reset(&hp, 4096);
-    size_t len = xorshift() % 64;
-    for (size_t i = 0; i < len; i++) g_block[i] = (char)(xorshift() & 0xFF);
+    size_t len = sup_rng() % 64;
+    for (size_t i = 0; i < len; i++) g_block[i] = (char)(sup_rng() & 0xFF);
+
     size_t count = 0;
     size_t used = 0;
     cttp_result r = decode_into(
@@ -499,5 +583,53 @@ TEST(fuzz, "h2,fuzz") {
     CHECK(r == CTTP_OK || r == CTTP_EPROTO || r == CTTP_EOVERFLOW || r == CTTP_ELIMIT);
     CHECK(count <= FIELD_CAP);
     CHECK(used <= ARENA_CAP);
+    if (r != CTTP_OK) continue;
+
+    /* A view may point into the block, the arena, or the static table, but
+       never into the mutable dynamic table: a later field of the same block can
+       evict it, which is why the decoder copies those. */
+    for (size_t i = 0; i < count; i++) {
+      cttp_str pair[2] = {g_fields[i].name, g_fields[i].value};
+      for (int k = 0; k < 2; k++) {
+        bool in_block = pair[k].data >= g_block && pair[k].data + pair[k].len <= g_block + len;
+        bool in_arena =
+          pair[k].data >= g_arena && pair[k].data + pair[k].len <= g_arena + ARENA_CAP;
+        bool in_table = pair[k].data >= g_table && pair[k].data < g_table + sizeof g_table;
+        CHECK(pair[k].len == 0 || in_block || in_arena || !in_table);
+      }
+    }
+
+    /* Re-encoding then decoding yields the same field list. */
+    if (count == 0 || count > 8) continue;
+    cttp_writer w;
+    cttp_writer_init(&w, g_block2, sizeof g_block2);
+    bool encoded = true;
+    for (size_t i = 0; i < count && encoded; i++) {
+      encoded = h2_encode_field(&w, g_fields[i].name, g_fields[i].value);
+    }
+    if (!encoded) continue;
+
+    cttp_h2_hpack hp2;
+    cttp_h2_hpack_init(&hp2, g_table2, sizeof g_table2);
+    size_t count2 = 0;
+    size_t used2 = 0;
+    CHECK_RESULT(
+      decode_into(
+        &hp2,
+        (cttp_str){.data = g_block2, .len = cttp_writer_len(&w)},
+        g_fields2,
+        FIELD_CAP,
+        &count2,
+        g_arena2,
+        sizeof g_arena2,
+        &used2
+      ),
+      CTTP_OK
+    );
+    CHECK(count2 == count);
+    for (size_t i = 0; i < count && i < count2; i++) {
+      CHECK(cttp_eq(g_fields2[i].name, g_fields[i].name));
+      CHECK(cttp_eq(g_fields2[i].value, g_fields[i].value));
+    }
   }
 }

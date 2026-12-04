@@ -139,11 +139,9 @@ static bool put_request_line(cttp_writer* w, cttp_head const* h) {
 
 static bool put_date(cttp_writer* w, int64_t unix_seconds) {
   char buf[CTTP_HTTP_DATE_LEN];
+  /* The buffer is exactly the size the formatter declares, so this cannot be
+     short of room: the only failure it reports is a null buffer. */
   size_t len = cttp_date_format(unix_seconds, buf);
-  if (len == 0) {
-    w->err = CTTP_EINVAL;
-    return false;
-  }
   return cttp_put(w, "Date: ", 6) && cttp_put(w, buf, len) && cttp_put(w, "\r\n", 2);
 }
 

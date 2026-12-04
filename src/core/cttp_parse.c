@@ -118,10 +118,6 @@ inline static size_t low_hit(uint64_t hit) {
 
 /* A short buffer that ends before the head does is either incomplete or over the
    head budget, never a parse error: the caller feeds more bytes. */
-inline static cttp_result head_short(size_t len) {
-  return len >= CTTP_HEAD_BYTES_DEFAULT ? CTTP_ELIMIT : CTTP_NEED_MORE;
-}
-
 static cttp_result head_scan(char const* buf, size_t len, size_t* head_len) {
   if (!buf || !head_len) return CTTP_EINVAL;
   size_t limit = len < CTTP_HEAD_BYTES_DEFAULT ? len : CTTP_HEAD_BYTES_DEFAULT;
@@ -313,47 +309,31 @@ static cttp_result parse_version(cttp_str version, unsigned* minor) {
   return CTTP_OK;
 }
 
-/* METHOD SP TARGET SP HTTP/1.x CRLF, all in one pass. The version is checked
-   byte by byte when the buffer is short, so a complete but malformed start line
-   still reports EPROTO instead of asking for more bytes. */
+/* METHOD SP TARGET SP HTTP/1.x CRLF, all in one pass. head_scan() has already
+   established that the head is complete, so a start line that runs out of bytes
+   inside the head is malformed, never incomplete. */
 static cttp_result
-parse_start_line(char const* buf, char const* end, size_t len, cttp_req* out, char const** next) {
+parse_start_line(char const* buf, char const* end, cttp_req* out, char const** next) {
   char const* p = buf;
   char const* method = p;
   while (p < end && CTTP_TCHAR[(unsigned char)*p] != 0) p++;
   size_t method_len = (size_t)(p - method);
-  if (p == end) return head_short(len);
+  if (p == end) return CTTP_EPROTO;
   if (method_len == 0 || method_len > 32 || *p != ' ') return CTTP_EPROTO;
 
-  cttp_result err = CTTP_OK;
   char const* tstart = p + 1;
+  cttp_result err = CTTP_OK;
   char const* tstop = scan_region(tstart, end, SCAN_TARGET, SWAR_SP_ONES, SWAR_LOW21_ONES, &err);
-  if (!tstop) return err;
+  if (!tstop) return CTTP_EPROTO;
   if (tstop == tstart) return CTTP_EPROTO;
 
   p = tstop + 1;
-  if ((size_t)(end - p) < 10) {
-    static char const HTTP[] = "HTTP/";
-    for (size_t k = 0; k < 5; k++) {
-      if (p + k == end) return head_short(len);
-      if (p[k] != HTTP[k]) return CTTP_EPROTO;
-    }
-    if (p + 5 == end) return head_short(len);
-    if (p[5] != '1') return CTTP_EUNSUPPORTED;
-    if (p + 6 == end) return head_short(len);
-    if (p[6] != '.') return CTTP_EPROTO;
-    if (p + 7 == end) return head_short(len);
-    if (p[7] < '0' || p[7] > '9') return CTTP_EPROTO;
-    if (p + 8 == end) return head_short(len);
-    if (p[8] != '\r') return CTTP_EPROTO;
-    if (p + 9 == end) return head_short(len);
-    if (p[9] != '\n') return CTTP_EPROTO;
-  } else {
-    if (memcmp(p, "HTTP/", 5) != 0) return CTTP_EPROTO;
-    if (p[5] != '1') return CTTP_EUNSUPPORTED;
-    if (p[6] != '.' || p[7] < '0' || p[7] > '9') return CTTP_EPROTO;
-    if (p[8] != '\r' || p[9] != '\n') return CTTP_EPROTO;
-  }
+  /* The shortest well-formed start line puts exactly ten bytes here. */
+  if ((size_t)(end - p) < 10) return CTTP_EPROTO;
+  if (memcmp(p, "HTTP/", 5) != 0) return CTTP_EPROTO;
+  if (p[5] != '1') return CTTP_EUNSUPPORTED;
+  if (p[6] != '.' || p[7] < '0' || p[7] > '9') return CTTP_EPROTO;
+  if (p[8] != '\r' || p[9] != '\n') return CTTP_EPROTO;
 
   out->token = (cttp_str){.data = method, .len = method_len};
   out->method = cttp_method_of(out->token);
@@ -449,7 +429,6 @@ static cttp_result fram_add(struct framing* out, cttp_header const* h) {
 static cttp_result parse_fields(
   char const* p,
   char const* end,
-  size_t len,
   cttp_header* fields,
   size_t cap,
   struct framing* fr,
@@ -458,9 +437,9 @@ static cttp_result parse_fields(
 ) {
   size_t count = 0;
   for (;;) {
-    if (p == end) return head_short(len);
+    if (p == end) return CTTP_EPROTO;
     if (*p == '\r') {
-      if (p + 1 == end) return head_short(len);
+      if (p + 1 == end) return CTTP_EPROTO;
       if (p[1] != '\n') return CTTP_EPROTO;
       *out_count = count;
       *next = p + 2;
@@ -470,7 +449,7 @@ static cttp_result parse_fields(
 
     char const* name = p;
     while (p < end && CTTP_TCHAR[(unsigned char)*p] != 0) p++;
-    if (p == end) return head_short(len);
+    if (p == end) return CTTP_EPROTO;
     /* SP and HTAB are not token bytes, so a folded continuation line is
        rejected here like any other malformed field name. */
     if (p == name || *p != ':') return CTTP_EPROTO;
@@ -481,8 +460,8 @@ static cttp_result parse_fields(
 
     cttp_result err = CTTP_OK;
     char const* cr = scan_region(p, end, SCAN_VALUE, SWAR_CR_ONES, SWAR_LOW20_ONES, &err);
-    if (!cr) return err == CTTP_EPROTO ? CTTP_EPROTO : head_short(len);
-    if (cr + 1 == end) return head_short(len);
+    if (!cr) return CTTP_EPROTO;
+    if (cr + 1 == end) return CTTP_EPROTO;
     if (cr[1] != '\n') return CTTP_EPROTO;
 
     char const* vend = cr;
@@ -562,13 +541,13 @@ cttp_result cttp_req_parse(cttp_req* out, char const* buf, size_t len) {
 
   char const* const end = buf + len;
   char const* p = buf;
-  cttp_result r = parse_start_line(buf, end, len, out, &p);
+  cttp_result r = parse_start_line(buf, end, out, &p);
   if (r != CTTP_OK) return r;
 
   struct framing f = {};
   size_t count = 0;
   bool other_coding = false;
-  r = parse_fields(p, end, len, out->fields, out->field_cap, &f, &count, &p);
+  r = parse_fields(p, end, out->fields, out->field_cap, &f, &count, &p);
   if (r != CTTP_OK) return r;
 
   r = decide_body(&f, &out->body, true, &other_coding);
@@ -604,8 +583,8 @@ cttp_result cttp_res_parse(cttp_res* out, char const* buf, size_t len) {
   char const* const end = buf + len;
   cttp_result err = CTTP_OK;
   char const* cr = find_cr(buf, end, &err);
-  if (!cr) return head_short(len);
-  if (cr + 1 == end) return head_short(len);
+  if (!cr) return CTTP_EPROTO;
+  if (cr + 1 == end) return CTTP_EPROTO;
   if (cr[1] != '\n') return CTTP_EPROTO;
 
   cttp_result r = parse_status_line(out, (cttp_str){.data = buf, .len = (size_t)(cr - buf)});
@@ -615,7 +594,7 @@ cttp_result cttp_res_parse(cttp_res* out, char const* buf, size_t len) {
   size_t count = 0;
   bool other_coding = false;
   char const* p = cr + 2;
-  r = parse_fields(p, end, len, out->fields, out->field_cap, &f, &count, &p);
+  r = parse_fields(p, end, out->fields, out->field_cap, &f, &count, &p);
   if (r != CTTP_OK) return r;
 
   r = decide_body(&f, &out->body, false, &other_coding);

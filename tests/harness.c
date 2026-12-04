@@ -1,12 +1,13 @@
 #include "harness.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 enum {
   HARNESS_ROWS = 64,
-  HARNESS_TESTS = 256,
-  HARNESS_NAME = 96
+  HARNESS_TESTS = 320,
+  HARNESS_NAME = 128
 };
 
 struct row {
@@ -18,11 +19,13 @@ struct row {
 static int g_checks;
 static int g_failures;
 static int g_cases;
+static bool g_quiet;
 static char g_case[HARNESS_NAME] = "";
 static struct row g_rows[HARNESS_ROWS];
 static int g_row_count;
 
-/* The tag vocabulary, one bit each. */
+/* The tag vocabulary, one bit each. docs/testing.md explains the bits; this
+   table is the vocabulary itself. */
 static char const* const TAG_NAMES[] = {"core", "h2", "net", "tls", "server", "fuzz", "slow"};
 enum {
   TAG_COUNT = sizeof TAG_NAMES / sizeof TAG_NAMES[0]
@@ -35,9 +38,11 @@ static unsigned g_masks[HARNESS_TESTS];
 static size_t g_count;
 
 static void rows_flush(void) {
-  for (int i = 0; i < g_row_count; i++) {
-    if (g_rows[i].count == 1) printf("ok   %s: %s\n", g_case, g_rows[i].expr);
-    else printf("ok   %s: %s x%d\n", g_case, g_rows[i].expr, g_rows[i].count);
+  if (!g_quiet) {
+    for (int i = 0; i < g_row_count; i++) {
+      if (g_rows[i].count == 1) printf("ok   %s: %s\n", g_case, g_rows[i].expr);
+      else printf("ok   %s: %s x%d\n", g_case, g_rows[i].expr, g_rows[i].count);
+    }
   }
   g_row_count = 0;
 }
@@ -56,6 +61,7 @@ void harness_check(bool ok, char const* file, int line, char const* expr) {
     fprintf(stderr, "FAIL %s: %s:%d: %s\n", g_case, file, line, expr);
     return;
   }
+  if (g_quiet) return;
   for (int i = 0; i < g_row_count; i++) {
     if (g_rows[i].expr == expr && g_rows[i].line == line) {
       g_rows[i].count++;
@@ -64,6 +70,41 @@ void harness_check(bool ok, char const* file, int line, char const* expr) {
   }
   if (g_row_count == HARNESS_ROWS) rows_flush();
   g_rows[g_row_count++] = (struct row){.expr = expr, .line = line, .count = 1};
+}
+
+void harness_check_u64(
+  uint64_t actual,
+  uint64_t expected,
+  char const* file,
+  int line,
+  char const* expr
+) {
+  g_checks++;
+  if (actual == expected) {
+    if (g_quiet) return;
+    /* The values are not part of the row key, so a passing wide check prints
+       once per site like every other passing check. */
+    for (int i = 0; i < g_row_count; i++) {
+      if (g_rows[i].expr == expr && g_rows[i].line == line) {
+        g_rows[i].count++;
+        return;
+      }
+    }
+    if (g_row_count == HARNESS_ROWS) rows_flush();
+    g_rows[g_row_count++] = (struct row){.expr = expr, .line = line, .count = 1};
+    return;
+  }
+  g_failures++;
+  fprintf(
+    stderr,
+    "FAIL %s: %s:%d: %s (got %llu, want %llu)\n",
+    g_case,
+    file,
+    line,
+    expr,
+    (unsigned long long)actual,
+    (unsigned long long)expected
+  );
 }
 
 int harness_report(void) {
@@ -78,7 +119,7 @@ int harness_report(void) {
 
 bool harness_str_is(cttp_str s, char const* lit) {
   size_t n = strlen(lit);
-  return s.len == n && (n == 0 || memcmp(s.data, lit, n) == 0);
+  return s.len == n && (n == 0 || (s.data != CTTP_NULL && memcmp(s.data, lit, n) == 0));
 }
 
 void harness_register(struct cttp_test* t) {
@@ -116,12 +157,17 @@ static void usage(FILE* out) {
   fprintf(
     out,
     "usage: tests [--tag=list] [--not-tag=list] [--name=text] [--list] [--list-tags]\n"
+    "             [--quiet] [--expect=N] [--repeat=N]\n"
     "\n"
     "  --tag=a,b      run only the tests carrying one of these tags\n"
     "  --not-tag=a,b  drop the tests carrying one of these tags\n"
     "  --name=text    run only the tests whose suite/name contains text\n"
     "  --list         print the selected tests and their tags, run nothing\n"
     "  --list-tags    print the vocabulary and how many tests carry each tag\n"
+    "  --quiet        print failures and the final line only\n"
+    "  --expect=N     exit 2 unless exactly N tests were selected, so a suite\n"
+    "                 that silently loses tests is never green\n"
+    "  --repeat=N     run the selection N times, for hunting a flaky test\n"
     "\n"
     "With no selection every test runs. An unknown tag, or a selection that\n"
     "matches nothing, exits 2 rather than reporting a green run.\n"
@@ -187,9 +233,13 @@ struct selection {
   bool want_given;
   bool not_given;
   char const* name;
+  long expect;
+  int repeat;
+  bool expect_given;
   bool list;
   bool list_tags;
   bool help;
+  bool quiet;
 };
 
 /* --flag=value and --flag value both work. */
@@ -207,54 +257,86 @@ static bool flag_value(char const* arg, char const* flag, char const** value) {
   return false;
 }
 
+/* One value, either glued to the flag or in the next argument. */
+static bool take_value(int* i, int argc, char* argv[], char const* value, char const** out) {
+  char const* v = value;
+  if (v == CTTP_NULL) {
+    if (*i + 1 >= argc) return false;
+    *i += 1;
+    v = argv[*i];
+  }
+  if (v == CTTP_NULL || *v == '\0') return false;
+  *out = v;
+  return true;
+}
+
+static bool number(char const* text, long* out) {
+  char* end = CTTP_NULL;
+  long value = strtol(text, &end, 10);
+  if (end == text || *end != '\0' || value < 0) return false;
+  *out = value;
+  return true;
+}
+
 static int parse(int argc, char* argv[], struct selection* sel) {
+  sel->repeat = 1;
   for (int i = 1; i < argc; i++) {
     char const* value = CTTP_NULL;
+    char const* taken = CTTP_NULL;
     if (flag_value(argv[i], "--tag", &value)) {
-      if (value == CTTP_NULL) {
-        if (i + 1 >= argc) {
-          usage(stderr);
-          return 2;
-        }
-        value = argv[++i];
-      }
-      if (*value == '\0') {
+      if (!take_value(&i, argc, argv, value, &taken)) {
         usage(stderr);
         return 2;
       }
-      if (!tag_mask(value, &sel->want)) return 2;
+      if (!tag_mask(taken, &sel->want)) return 2;
       sel->want_given = true;
       continue;
     }
     if (flag_value(argv[i], "--not-tag", &value)) {
-      if (value == CTTP_NULL) {
-        if (i + 1 >= argc) {
-          usage(stderr);
-          return 2;
-        }
-        value = argv[++i];
-      }
-      if (*value == '\0') {
+      if (!take_value(&i, argc, argv, value, &taken)) {
         usage(stderr);
         return 2;
       }
-      if (!tag_mask(value, &sel->not_want)) return 2;
+      if (!tag_mask(taken, &sel->not_want)) return 2;
       sel->not_given = true;
       continue;
     }
     if (flag_value(argv[i], "--name", &value)) {
-      if (value == CTTP_NULL) {
-        if (i + 1 >= argc) {
-          usage(stderr);
-          return 2;
-        }
-        value = argv[++i];
-      }
-      if (*value == '\0') {
+      if (!take_value(&i, argc, argv, value, &taken)) {
         usage(stderr);
         return 2;
       }
-      sel->name = value;
+      sel->name = taken;
+      continue;
+    }
+    if (flag_value(argv[i], "--expect", &value)) {
+      if (!take_value(&i, argc, argv, value, &taken)) {
+        usage(stderr);
+        return 2;
+      }
+      if (!number(taken, &sel->expect)) {
+        fprintf(stderr, "tests: --expect wants a count, got '%s'\n", taken);
+        return 2;
+      }
+      sel->expect_given = true;
+      continue;
+    }
+    if (flag_value(argv[i], "--repeat", &value)) {
+      long repeat = 0;
+      if (
+        !take_value(&i, argc, argv, value, &taken)
+        || !number(taken, &repeat)
+        || repeat < 1
+        || repeat > 1000
+      ) {
+        fprintf(stderr, "tests: --repeat wants a count between 1 and 1000\n");
+        return 2;
+      }
+      sel->repeat = (int)repeat;
+      continue;
+    }
+    if (strcmp(argv[i], "--quiet") == 0) {
+      sel->quiet = true;
       continue;
     }
     if (strcmp(argv[i], "--list") == 0) {
@@ -298,32 +380,39 @@ int harness_run(int argc, char* argv[]) {
     return 0;
   }
 
+  g_quiet = sel.quiet;
   char full[HARNESS_NAME];
-  struct cttp_suite const* open = CTTP_NULL;
   int selected = 0;
-  for (size_t i = 0; i < g_count; i++) {
-    struct cttp_test const* t = g_order[i];
-    snprintf(full, sizeof full, "%s/%s", t->suite->name, t->name);
-    if (!selects(&sel, i, full)) continue;
-    selected++;
-    if (sel.list) {
-      printf("%-32s %s\n", full, t->tags);
-      continue;
+  for (int pass = 0; pass < sel.repeat; pass++) {
+    struct cttp_suite const* open = CTTP_NULL;
+    for (size_t i = 0; i < g_count; i++) {
+      struct cttp_test const* t = g_order[i];
+      snprintf(full, sizeof full, "%s/%s", t->suite->name, t->name);
+      if (!selects(&sel, i, full)) continue;
+      if (pass == 0) selected++;
+      if (sel.list) {
+        printf("%-40s %s\n", full, t->tags);
+        continue;
+      }
+      /* Fixtures follow the selection. */
+      if (open != t->suite) {
+        if (open != CTTP_NULL && open->teardown != CTTP_NULL) open->teardown();
+        open = t->suite;
+        if (open->setup != CTTP_NULL) open->setup();
+      }
+      harness_case(full);
+      t->fn();
     }
-    /* Fixtures follow the selection. */
-    if (open != t->suite) {
-      if (open != CTTP_NULL && open->teardown != CTTP_NULL) open->teardown();
-      open = t->suite;
-      if (open->setup != CTTP_NULL) open->setup();
-    }
-    harness_case(full);
-    t->fn();
+    if (open != CTTP_NULL && open->teardown != CTTP_NULL) open->teardown();
   }
-  if (open != CTTP_NULL && open->teardown != CTTP_NULL) open->teardown();
 
   if (sel.list) return 0;
   if (selected == 0) {
     fprintf(stderr, "tests: no test matched\n");
+    return 2;
+  }
+  if (sel.expect_given && selected != sel.expect) {
+    fprintf(stderr, "tests: --expect=%ld but %d tests were selected\n", sel.expect, selected);
     return 2;
   }
   return harness_report();
