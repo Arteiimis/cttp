@@ -131,7 +131,7 @@ The gate is three rules. Every layer's lines and branches are above a floor stor
 
 Two limits are deliberate. There is no per-test isolation: a crash takes the run with it, so CI runs the suite in two steps, `--not-tag=net` and then `--tag=net`, and a crash in the socket layer still reports the parser result. And nothing is parallel or forked for a timeout, because Windows has no fork and the whole run is under two seconds; `--tag` is the blast-radius tool when a test hangs.
 
-The clock is the one source of flake: `idle_timeout`, `slow_reader` and `stream_source` wait for real milliseconds. Their budgets are derived from the configured timeouts rather than written as magic numbers, and a nightly job runs `--tag=slow,net --repeat=20` to catch a test that only fails under load. `--repeat=N` runs the same selection N times and reports the accumulated checks, which is the cheapest way to reproduce that by hand.
+The clock is the one source of flake: `idle_timeout`, `slow_reader` and `stream_source` wait for real milliseconds. Their budgets are derived from the configured timeouts rather than written as magic numbers, and `--repeat=20` on the slow tags is how a test that only fails under load is found by hand: `xmake run tests --tag=slow --repeat=20` runs the same selection twenty times and reports the accumulated checks.
 
 ## 8. What the harness does not do
 
