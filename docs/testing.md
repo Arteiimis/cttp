@@ -36,15 +36,15 @@ Tags are mandatory: `TEST(name, "")` compiles, but the run refuses it at startup
 
 The vocabulary is closed, seven tags, one bit each in `TAG_NAMES` (`tests/harness.c`):
 
-| tag | meaning | tests |
-| --- | --- | ---: |
-| `core` | the h1 parser, writers and body decoder: bytes in, bytes out | 24 |
-| `h2` | frames, HPACK and the connection state machine, no socket | 22 |
-| `server` | the h1/h2 server loop, keep-alive, pipelining, timeouts | 22 |
-| `tls` | OpenSSL behind the transport table, ALPN | 2 |
-| `net` | the test binds a socket, so it needs a network stack | 24 |
-| `fuzz` | randomised input against an invariant, tens of thousands of rounds | 3 |
-| `slow` | the clock advances the test, not the other way round | 3 |
+| tag | meaning |
+| --- | --- |
+| `core` | the h1 parser, writers and body decoder: bytes in, bytes out |
+| `h2` | frames, HPACK and the connection state machine, no socket |
+| `server` | the h1/h2 server loop, keep-alive, pipelining, timeouts |
+| `tls` | OpenSSL behind the transport table, ALPN |
+| `net` | the test binds a socket, so it needs a network stack |
+| `fuzz` | randomised input against an invariant, tens of thousands of rounds |
+| `slow` | the clock advances the test, not the other way round |
 
 A tag outside this list is a usage error, and adding one is a one-line change to `TAG_NAMES`. That is deliberate: free-form tags rot into `misc` and `other` within a release or two. A test carries as many tags as apply: `TEST(fuzz, "h2,fuzz")`, `TEST(slow_reader, "server,net,slow")`.
 

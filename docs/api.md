@@ -1,9 +1,6 @@
 # API cheat sheet
 
-One page per layer: what to include, what to call, and whose memory you are
-touching. The rule that runs through all five layers is the same one: a `cttp_str`
-is borrowed bytes, valid until the owner says otherwise, and nothing is copied
-unless a call name says `COPY`.
+One page per layer: what to include, what to call, and whose memory you are touching. The rule that runs through all five layers is the same one: a `cttp_str` is borrowed bytes, valid until the owner says otherwise, and nothing is copied unless a call name says `COPY`.
 
 | layer | archive | header | include when |
 | --- | --- | --- | --- |
@@ -13,8 +10,7 @@ unless a call name says `COPY`.
 | tls | `cttp_tls` | `cttp/cttp_tls.h` | TLS under the socket layer |
 | server | `cttp_server` | `cttp/cttp_server.h` | you want a server, not a layer |
 
-Each header includes `cttp/cttp.h` and nothing else from the library, so
-including two headers never pulls in a third.
+Each header includes `cttp/cttp.h` and nothing else from the library, so including two headers never pulls in a third.
 
 ## core
 
@@ -34,14 +30,10 @@ bool       cttp_field_next(cttp_header const*, size_t, cttp_str, size_t*, cttp_s
 | you get | it lives until |
 | --- | --- |
 | `cttp_str` inside `cttp_req` / `cttp_res` | the input buffer moves or dies |
-| `cttp_body_next` span | the input buffer moves or dies |
+| `cttp_body_next` span | the input buffer moves or dies, and the callback returns |
 | `cttp_head.fields` | the head is encoded |
 
-Storage lives in the message: fill `req.fields` and `req.field_cap` before
-parsing, and read `req.field_count` after. `cttp_writer.err` says why a write
-failed: `CTTP_ENOSPC` for a full buffer, `CTTP_EINVAL` for a rejected argument.
-A length of `CTTP_LEN_NONE` means "not known": chunked on h1, no `Content-Length`
-on h2.
+Storage lives in the message: fill `req.fields` and `req.field_cap` before parsing, and read `req.field_count` after. `cttp_writer.err` says why a write failed: `CTTP_ENOSPC` for a full buffer, `CTTP_EINVAL` for a rejected argument. A length of `CTTP_LEN_NONE` means "not known": chunked on h1, no `Content-Length` on h2.
 
 ## platform
 
@@ -57,10 +49,7 @@ int64_t   cttp_net_now(void);   int64_t cttp_net_ms(void);
 void      cttp_net_set_transport(cttp_transport const*);
 ```
 
-Sockets are non-blocking: `CTTP_NEED_MORE` means "ask poll", `CTTP_ECLOSED` means
-the peer closed in order. `cttp_net_send` takes up to `CTTP_NET_SLICES` borrowed
-views. The transport table is the seam a TLS context plugs into; `cttp_transport`
-is the only global state in the library, installed once per process.
+Sockets are non-blocking: `CTTP_NEED_MORE` means "ask poll", `CTTP_ECLOSED` means the peer closed in order. `cttp_net_send` takes up to `CTTP_NET_SLICES` borrowed views. The transport table is the seam a TLS context plugs into; `cttp_transport` is the only global state in the library, installed once per process.
 
 ## h2
 
@@ -77,10 +66,7 @@ bool       cttp_h2_hpack_get(cttp_h2_hpack_ctx*);
 cttp_req const* cttp_h2_stream_req(cttp_h2_stream const*);
 ```
 
-`cttp_h2_conn` and `cttp_h2_stream` are opaque: `cttp_h2_size()` and
-`cttp_h2_mem_size()` place them, the accessors are what you may read. `feed`
-consumes whole frames and leaves a partial one for the next call. A reply's
-`source` is read as the output buffer drains, one DATA frame per read.
+`cttp_h2_conn` and `cttp_h2_stream` are opaque: `cttp_h2_size()` and `cttp_h2_mem_size()` place them, the accessors are what you may read. `feed` consumes whole frames and leaves a partial one for the next call. A reply's `source` is read as the output buffer drains, one DATA frame per read.
 
 ## tls
 
@@ -90,10 +76,7 @@ void        cttp_tls_close(cttp_tls*);
 void        cttp_tls_attach(void);
 ```
 
-`cttp_tls_attach` installs the transport table once per process; `cttp_tls_open`
-loads certificates and builds the ALPN list from `cttp_tls_config.alpn`. A
-context is a value plus hidden state: certificate reload, SNI and ticket policy
-arrive as new fields, never as new functions.
+`cttp_tls_attach` installs the transport table once per process; `cttp_tls_open` loads certificates and builds the ALPN list from `cttp_tls_config.alpn`. A context is a value plus hidden state: certificate reload, SNI and ticket policy arrive as new fields, never as new functions.
 
 ## server
 
@@ -114,10 +97,61 @@ void        cttp_server_close(cttp_server*);
 | copied | `reply.body` + `CTTP_R_COPY` | the call returns |
 | streamed | `reply.source.read` | it returns 0, or the exchange dies |
 
-A streamed body declares no length on h1 (`head.len` must be `CTTP_LEN_NONE`,
-which means chunked); h2 takes an exact total and resets the stream when the
-source produces a different number of bytes.
+A streamed body declares no length on h1 (`head.len` must be `CTTP_LEN_NONE`, which means chunked); h2 takes an exact total and resets the stream when the source produces a different number of bytes.
 
-Answer once: from `on_request` when there is no body, otherwise from the
-`on_body` call whose `last` is true. `on_finish` is the only place that releases
-per-exchange state, because it also fires for aborted exchanges.
+A copied body has to fit the space `cttp_stream_space` reports: when it does not, the call returns false, queues nothing, and the handler may answer again smaller. A body of any size belongs on the `source` path, which is pulled one output buffer at a time.
+
+```c
+/* copied: the bytes may go away when the call returns */
+  cttp_reply r = {
+    .head = {.status = 200, .content_type = CTTP_LIT("text/plain")},
+    .body = {line, (size_t)n},
+    .flags = CTTP_R_COPY,
+  };
+  (void)cttp_stream_reply(s, &r);
+
+/* streamed: the handler keeps its state in cttp_stream_user(s) */
+static size_t read_body(void* ctx, char* dst, size_t cap) { /* 0 ends the body */ }
+
+static void on_request_streaming(void* user, cttp_stream* s) {
+  cttp_reply r = {
+    .head = {.status = 200, .content_type = CTTP_LIT("application/octet-stream"),
+             .len = CTTP_LEN_NONE},          /* chunked on h1, no length on h2 */
+    .source = {.ctx = nullptr, .read = read_body},
+  };
+  (void)cttp_stream_reply(s, &r);
+}
+```
+
+Answer once: from `on_request` when there is no body, otherwise from the `on_body` call whose `last` is true. `on_finish` is the only place that releases per-exchange state, because it also fires for aborted exchanges.
+
+Replies are written in batches of up to 16 per `send`, and replies on one connection are serialized, so a slow reader delays only its own pipeline. A streamed reply owns the connection until its last chunk is queued: pipelining pauses behind a source and resumes with the next request.
+
+### cttp_server_config
+
+Every field is optional; zero means the default.
+
+| field | default | meaning |
+| --- | --- | --- |
+| `handler` | required | the five callbacks and their `user` pointer |
+| `addr` | all interfaces, free port | bind address; `cttp_server_port` reports the one in use |
+| `max_conns` | 64 | capped at 511, the size of one poll batch |
+| `max_body` | 64 KiB | bounds the accepted body and the receive buffer |
+| `out_cap` | 4 KiB | per-connection response buffer: heads, copied bodies, one chunk of a stream |
+| `backlog` | 128 | listen backlog |
+| `idle_ms` | 60000 | close a silent connection |
+| `read_ms` | 10000 | answer `408` to a stalled request or reader |
+| `tls` | null | a `cttp_tls*`; every connection handshakes first |
+| `http2` | false | accept h2c by sniffing the client preface |
+| `max_streams` | 16 | concurrent h2 streams per connection |
+| `max_header` | 8 KiB | header list per h2 stream, and the block reassembly buffer |
+
+### Not there
+
+| absent | why, and what to do instead |
+| --- | --- |
+| a request body larger than `max_body` | the h1 receive buffer holds the message until the body ends, so `max_body` also sizes memory per connection: 64 connections at 1 MiB is 64 MiB |
+| trailers on a response, server push, HTTP/3 | out of scope; `reply.head.fields` is the seam a trailer flag would use |
+| routing, cookies, multipart, compression, URL decoding | a handler is a function over a request; all of this is yours to add |
+| an event loop of your own | `cttp_server_poll` owns `poll`; there is no "give me the fd and the per-connection step" entry point yet |
+| threads | one thread owns one `cttp_server`; nothing here locks, and nothing is safe to call from a second thread |
