@@ -18,11 +18,19 @@
 task("mutate")
   set_category("plugin")
   set_menu {
-    usage = "xmake mutate",
+    usage = "xmake mutate [--only=a,b]",
     description = "Mutate the source one row at a time and report which rows the suite kills.",
-    options = {}
+    options = {
+      {nil, "only", "v", nil, "Run only these rows, e.g. --only=window-conn,reply-500-body."}
+    }
   }
   on_run(function ()
+    import("core.base.option")
+    local only = option.get("only")
+    local wanted = {}
+    if only then
+      for name in only:gmatch("[^,]+") do wanted[name] = true end
+    end
     local function in_path(name)
       local exts = is_host("windows") and {".exe", ""} or {""}
       for dir in (os.getenv("PATH") or ""):gmatch(is_host("windows") and "[^;]+" or "[^:]+") do
@@ -138,19 +146,21 @@ task("mutate")
     local count = 0
     for _, row in ipairs(MUTATIONS) do
       local label, file, line, old, new = row[1], row[2], row[3], row[4], row[5]
-      apply(file, line, old, new)
-      -- A mutation that does not compile is a kill too: the compiler saw it.
-      local built = succeeds({"-y"})
-      local noticed = built and not succeeds({"run", "tests", "--quiet"})
-      os.execv(git, {"checkout", "--", file})
-      count = count + 1
-      if not built then
-        print(string.format("killed    %s (does not compile)", label))
-      elseif noticed then
-        print(string.format("killed    %s", label))
-      else
-        print(string.format("SURVIVED  %s (%s:%d)", label, file, line))
-        table.insert(survivors, label)
+      if not only or wanted[label] then
+        apply(file, line, old, new)
+        -- A mutation that does not compile is a kill too: the compiler saw it.
+        local built = succeeds({"-y"})
+        local noticed = built and not succeeds({"run", "tests", "--quiet"})
+        os.execv(git, {"checkout", "--", file})
+        count = count + 1
+        if not built then
+          print(string.format("killed    %s (does not compile)", label))
+        elseif noticed then
+          print(string.format("killed    %s", label))
+        else
+          print(string.format("SURVIVED  %s (%s:%d)", label, file, line))
+          table.insert(survivors, label)
+        end
       end
     end
 

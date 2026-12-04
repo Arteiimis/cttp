@@ -1159,6 +1159,17 @@ TEST(framing_errors, "server,net") {
   sup_close(&cl);
   cttp_server_close(srv);
 
+  /* one byte past the limit, so the check cannot pass by being lenient */
+  srv = start_server(test_cfg());
+  CHECK(srv != CTTP_NULL);
+  if (!srv) return;
+  CHECK(sup_connect(srv, &cl));
+  CHECK(SEND(srv, &cl, "POST /echo HTTP/1.1\r\nHost: h\r\nContent-Length: 2049\r\n\r\n"));
+  CHECK(client_next(srv, &cl, &r));
+  CHECK(r.status == 413);
+  sup_close(&cl);
+  cttp_server_close(srv);
+
   /* a body nobody answers is a 500, not a stalled exchange */
   srv = start_server(test_cfg());
   CHECK(srv != CTTP_NULL);
