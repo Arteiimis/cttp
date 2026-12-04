@@ -48,6 +48,10 @@ static struct app g_app;
    would just repeat the same checks. */
 static bool g_check_stream;
 
+/* The stream id of the last request the handler saw, so a test can tell an h1
+   stream (always 0) from an h2 one without asserting inside every callback. */
+static uint64_t g_last_stream_id;
+
 static void app_open(void* user, cttp_conn* c) {
   struct app* app = user;
   if (!g_check_stream) return;
@@ -93,6 +97,7 @@ static size_t stream_read(void* ctx, char* dst, size_t cap) {
 static void app_request(void* user, cttp_stream* s) {
   struct app* app = user;
   cttp_req const* req = cttp_stream_req(s);
+  g_last_stream_id = cttp_stream_id(s);
   app->body_bytes = 0;
   app->alias_target = req->target.data;
   app->alias_body = CTTP_NULL;
@@ -1143,6 +1148,17 @@ TEST(framing_errors, "server,net") {
   sup_close(&cl);
   cttp_server_close(srv);
 
+  /* a declared length the server will not buffer */
+  srv = start_server(test_cfg());
+  CHECK(srv != CTTP_NULL);
+  if (!srv) return;
+  CHECK(sup_connect(srv, &cl));
+  CHECK(SEND(srv, &cl, "POST /echo HTTP/1.1\r\nHost: h\r\nContent-Length: 100000\r\n\r\n"));
+  CHECK(client_next(srv, &cl, &r));
+  CHECK(r.status == 413);
+  sup_close(&cl);
+  cttp_server_close(srv);
+
   /* a body nobody answers is a 500, not a stalled exchange */
   srv = start_server(test_cfg());
   CHECK(srv != CTTP_NULL);
@@ -1226,6 +1242,7 @@ TEST(h2c_h1, "server,net") {
   CHECK(SEND(srv, &cl, "GET /text HTTP/1.1\r\nHost: h\r\n\r\n"));
   CHECK(client_next(srv, &cl, &r));
   CHECK(r.status == 200 && r.body_len == 5 && memcmp(r.body, "hello", 5) == 0);
+  CHECK_U64(g_last_stream_id, 0); /* h1 has one implicit stream */
   sup_close(&cl);
 
   sup_client h2;
@@ -1247,6 +1264,8 @@ TEST(h2c_h1, "server,net") {
   CHECK(h2_reply(srv, &h2, 1, &hr));
   CHECK(hr.status == 200);
   CHECK(hr.body_len == 5 && memcmp(hr.body, "hello", 5) == 0);
+  /* the handler sees the h2 stream, not the h1 implicit stream that came first */
+  CHECK_U64(g_last_stream_id, 1);
 
   sup_close(&h2);
   cttp_server_close(srv);

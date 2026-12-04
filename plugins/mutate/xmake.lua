@@ -53,7 +53,7 @@ task("mutate")
       {"chunk-empty", "src/core/cttp_write.c", 92, "if (payload.len == 0) {", "if (payload.len == 0 && 0) {"},
       {"window-conn", "src/h2/cttp_h2_conn.c", 277, ">= 32768", ">= 32768 * 1000"},
       {"window-stream", "src/h2/cttp_h2_conn.c", 284, "initial_window / 2", "initial_window * 1000"},
-      {"headers-pad", "src/h2/cttp_h2_conn.c", 618, "pad > len", "pad > len + 4096"},
+      {"headers-pad", "src/h2/cttp_h2_conn.c", 619, "len -= pad;", "len -= 0;"},
       {"headers-priority", "src/h2/cttp_h2_conn.c", 623, "payload += 5;", "payload += 0;"},
       {"goaway-stream", "src/h2/cttp_h2_conn.c", 586, "f->stream_id != 0 || f->length < 8", "f->length < 8"},
       {"reply-500-body", "src/h2/cttp_h2_conn.c", 659, "\"no response\\n\"", "\"no response!\""},
@@ -68,13 +68,15 @@ task("mutate")
       {"on-close", "src/server/cttp_server.c", 799, "if (srv->cfg.handler.on_close)", "if (srv->cfg.handler.on_close && 0)"},
       {"framing-status", "src/server/cttp_server.c", 534, "? 413u : 400u", "? 400u : 400u"},
       {"head-body-limit", "src/server/cttp_server.c", 474, "> srv->cfg.max_body", "> srv->cfg.max_body * 8"},
-      {"h2c-sniff", "src/server/cttp_server.c", 708, "c->sniff = SNIFF_H1;", "c->sniff = SNIFF_H2;"},
-      {"tls-sniff", "src/server/cttp_server.c", 694, "c->sniff = SNIFF_H1;", "c->sniff = SNIFF_H2;"},
-      {"alpn-no-list", "src/tls/cttp_tls.c", 41, "SSL_TLSEXT_ERR_NOACK", "SSL_TLSEXT_ERR_ALERT_FATAL"},
+      {"alpn-select", "src/tls/cttp_tls.c", 52, "return SSL_TLSEXT_ERR_OK;", "return SSL_TLSEXT_ERR_NOACK;"},
       {"alpn-mismatch", "src/tls/cttp_tls.c", 60, "SSL_TLSEXT_ERR_NOACK", "SSL_TLSEXT_ERR_ALERT_FATAL"},
       {"client-cert", "src/tls/cttp_tls.c", 107, " | SSL_VERIFY_FAIL_IF_NO_PEER_CERT", ""},
-      {"tls-close", "src/tls/cttp_tls.c", 205, "return CTTP_ECLOSED;", "return CTTP_EPROTO;"},
     }
+
+    -- Rows that were here and cannot be: H1-versus-H2 in conn.sniff decides
+    -- nothing once set (the dispatch reads h2_mode), and SSL_ERROR_ZERO_RETURN
+    -- versus EPROTO from the TLS recv both close the connection, so no test can
+    -- see the difference. Both are notes about the source, not about the suite.
 
     -- A row with line 0 is placed by a unique search; every other row is pinned.
     local function locate(file, line, old)

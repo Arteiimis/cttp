@@ -1143,6 +1143,21 @@ TEST(settings_peer, "h2") {
   CHECK_U64(sup_data_bytes(g_sink, g_sink_len), sizeof big);
   CHECK_U64(count_type(CTTP_H2_DATA), 2);
 
+  /* the cap has to be a legal frame size: below the minimum, above the maximum */
+  CHECK(start());
+  CHECK(handshake());
+  settings[0] = (cttp_h2_setting){.id = CTTP_H2_SET_MAX_FRAME_SIZE, .value = 16383};
+  cttp_writer_init(&w, buf, sizeof buf);
+  CHECK(cttp_h2_put_ctl(&w, &ctl));
+  CHECK_RESULT(feed(buf, cttp_writer_len(&w)), CTTP_EPROTO);
+
+  CHECK(start());
+  CHECK(handshake());
+  settings[0] = (cttp_h2_setting){.id = CTTP_H2_SET_MAX_FRAME_SIZE, .value = 0x1000000};
+  cttp_writer_init(&w, buf, sizeof buf);
+  CHECK(cttp_h2_put_ctl(&w, &ctl));
+  CHECK_RESULT(feed(buf, cttp_writer_len(&w)), CTTP_EPROTO);
+
   /* ENABLE_PUSH only has two values, and this server never pushes */
   CHECK(start());
   CHECK(handshake());
