@@ -884,6 +884,36 @@ TEST(padded_headers, "h2") {
   CHECK_RESULT(feed(buf, len), CTTP_OK);
   CHECK(g_requests == 1);
 
+  /* PADDED on a DATA frame: the pad length byte and the padding go too */
+  CHECK(start());
+  CHECK(handshake());
+  char heads[512];
+  size_t heads_len = sup_h2_frame(
+    heads,
+    sizeof heads,
+    CTTP_H2_HEADERS,
+    (unsigned char)CTTP_H2_FLAG_END_HEADERS,
+    1,
+    block,
+    block_len
+  );
+  payload[0] = 3;
+  memcpy(payload + 1, "hi", 2);
+  memset(payload + 3, 0, 3);
+  size_t data_len = sup_h2_frame(
+    heads + heads_len,
+    sizeof heads - heads_len,
+    CTTP_H2_DATA,
+    (unsigned char)(CTTP_H2_FLAG_PADDED | CTTP_H2_FLAG_END_STREAM),
+    1,
+    payload,
+    6
+  );
+  CHECK(data_len > 0);
+  CHECK_RESULT(feed(heads, heads_len + data_len), CTTP_OK);
+  CHECK(g_requests == 1);
+  CHECK_U64(g_body_len, 2);
+
   /* :status belongs to a response, never to a request */
   cttp_writer w;
   cttp_writer_init(&w, block, sizeof block);
@@ -941,6 +971,18 @@ TEST(goaway, "h2") {
   CHECK(g_requests == 0);
   CHECK(count_type(CTTP_H2_RST_STREAM) == 0);
   CHECK(drain() == 0);
+
+  /* PRIORITY is a per-stream frame and always five bytes long */
+  CHECK(start());
+  CHECK(handshake());
+  len = sup_h2_frame(buf, sizeof buf, CTTP_H2_PRIORITY, 0, 0, payload, 5);
+  CHECK_RESULT(feed(buf, len), CTTP_EPROTO);
+
+  /* PUSH_PROMISE is refused outright: this server never enables push */
+  CHECK(start());
+  CHECK(handshake());
+  len = sup_h2_frame(buf, sizeof buf, CTTP_H2_PUSH_PROMISE, 0, 1, payload, 4);
+  CHECK_RESULT(feed(buf, len), CTTP_EPROTO);
 }
 
 /* The answer a handler never gave: 500 with a fixed body, once. */
