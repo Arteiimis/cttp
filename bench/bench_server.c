@@ -122,8 +122,8 @@ static cttp_server* start_server(size_t max_conns, bool big) {
     .read_ms = 30000,
   };
   cfg.handler = (cttp_handler){.on_request = big ? on_request_big : on_request};
-  cttp_server* srv = nullptr;
-  if (cttp_server_open(&srv, &cfg) != CTTP_OK) return nullptr;
+  cttp_server* srv = CTTP_NULL;
+  if (cttp_server_open(&srv, &cfg) != CTTP_OK) return CTTP_NULL;
   return srv;
 }
 

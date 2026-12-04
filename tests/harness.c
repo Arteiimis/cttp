@@ -92,7 +92,7 @@ static bool tag_mask(char const* list, unsigned* out) {
   char const* at = list;
   for (;;) {
     char const* comma = strchr(at, ',');
-    size_t len = comma != nullptr ? (size_t)(comma - at) : strlen(at);
+    size_t len = comma != CTTP_NULL ? (size_t)(comma - at) : strlen(at);
     size_t tag = 0;
     while (
       tag < TAG_COUNT && !(strlen(TAG_NAMES[tag]) == len && memcmp(TAG_NAMES[tag], at, len) == 0)
@@ -105,7 +105,7 @@ static bool tag_mask(char const* list, unsigned* out) {
       return false;
     }
     mask |= (unsigned)1 << tag;
-    if (comma == nullptr) break;
+    if (comma == CTTP_NULL) break;
     at = comma + 1;
   }
   *out = mask;
@@ -138,7 +138,7 @@ static void list_tags(void) {
 }
 
 static int prepare(void) {
-  for (struct cttp_test* t = g_head; t != nullptr; t = t->next) {
+  for (struct cttp_test* t = g_head; t != CTTP_NULL; t = t->next) {
     if (g_count == HARNESS_TESTS) {
       fprintf(stderr, "tests: more than %d tests registered\n", HARNESS_TESTS);
       return 2;
@@ -201,7 +201,7 @@ static bool flag_value(char const* arg, char const* flag, char const** value) {
     return true;
   }
   if (arg[len] == '\0') {
-    *value = nullptr;
+    *value = CTTP_NULL;
     return true;
   }
   return false;
@@ -209,9 +209,9 @@ static bool flag_value(char const* arg, char const* flag, char const** value) {
 
 static int parse(int argc, char* argv[], struct selection* sel) {
   for (int i = 1; i < argc; i++) {
-    char const* value = nullptr;
+    char const* value = CTTP_NULL;
     if (flag_value(argv[i], "--tag", &value)) {
-      if (value == nullptr) {
+      if (value == CTTP_NULL) {
         if (i + 1 >= argc) {
           usage(stderr);
           return 2;
@@ -227,7 +227,7 @@ static int parse(int argc, char* argv[], struct selection* sel) {
       continue;
     }
     if (flag_value(argv[i], "--not-tag", &value)) {
-      if (value == nullptr) {
+      if (value == CTTP_NULL) {
         if (i + 1 >= argc) {
           usage(stderr);
           return 2;
@@ -243,7 +243,7 @@ static int parse(int argc, char* argv[], struct selection* sel) {
       continue;
     }
     if (flag_value(argv[i], "--name", &value)) {
-      if (value == nullptr) {
+      if (value == CTTP_NULL) {
         if (i + 1 >= argc) {
           usage(stderr);
           return 2;
@@ -280,7 +280,7 @@ static int parse(int argc, char* argv[], struct selection* sel) {
 static bool selects(struct selection const* sel, size_t at, char const* full) {
   if (sel->want_given && (g_masks[at] & sel->want) == 0) return false;
   if (sel->not_given && (g_masks[at] & sel->not_want) != 0) return false;
-  if (sel->name != nullptr && strstr(full, sel->name) == nullptr) return false;
+  if (sel->name != CTTP_NULL && strstr(full, sel->name) == CTTP_NULL) return false;
   return true;
 }
 
@@ -299,7 +299,7 @@ int harness_run(int argc, char* argv[]) {
   }
 
   char full[HARNESS_NAME];
-  struct cttp_suite const* open = nullptr;
+  struct cttp_suite const* open = CTTP_NULL;
   int selected = 0;
   for (size_t i = 0; i < g_count; i++) {
     struct cttp_test const* t = g_order[i];
@@ -312,14 +312,14 @@ int harness_run(int argc, char* argv[]) {
     }
     /* Fixtures follow the selection. */
     if (open != t->suite) {
-      if (open != nullptr && open->teardown != nullptr) open->teardown();
+      if (open != CTTP_NULL && open->teardown != CTTP_NULL) open->teardown();
       open = t->suite;
-      if (open->setup != nullptr) open->setup();
+      if (open->setup != CTTP_NULL) open->setup();
     }
     harness_case(full);
     t->fn();
   }
-  if (open != nullptr && open->teardown != nullptr) open->teardown();
+  if (open != CTTP_NULL && open->teardown != CTTP_NULL) open->teardown();
 
   if (sel.list) return 0;
   if (selected == 0) {

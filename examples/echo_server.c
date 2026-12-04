@@ -18,7 +18,7 @@ static bool send_all(cttp_socket sock, cttp_str const* parts, size_t count) {
     }
     if (i >= count) return true;
 
-    cttp_str batch[2] = {{parts[i].data + off, parts[i].len - off}, {nullptr, 0}};
+    cttp_str batch[2] = {{parts[i].data + off, parts[i].len - off}, {CTTP_NULL, 0}};
     size_t n = 1;
     if (i + 1 < count) {
       batch[1] = parts[i + 1];

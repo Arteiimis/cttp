@@ -82,7 +82,7 @@ bool cttp_h2_frame_reserve(cttp_writer* w, cttp_h2_frame* f) {
   if (cttp_writer_space(w) < CTTP_H2_FRAME_HEAD) return false;
   f->at = w->len;
   if (!write_head(w, f, 0)) return false;
-  f->payload = nullptr;
+  f->payload = CTTP_NULL;
   f->length = 0;
   return true;
 }

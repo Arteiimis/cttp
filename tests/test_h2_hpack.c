@@ -171,7 +171,7 @@ static char const* const RES_THIRD[] =
 
 TEST(literals, "h2") {
   cttp_h2_hpack hp;
-  cttp_header* f = nullptr;
+  cttp_header* f = CTTP_NULL;
   size_t n = 0;
   size_t used = 0;
   reset(&hp, 4096);
@@ -209,7 +209,7 @@ TEST(literals, "h2") {
 
 TEST(requests_plain, "h2") {
   cttp_h2_hpack hp;
-  cttp_header* f = nullptr;
+  cttp_header* f = CTTP_NULL;
   size_t n = 0;
   size_t used = 0;
   reset(&hp, 4096);
@@ -239,7 +239,7 @@ TEST(requests_plain, "h2") {
 
 TEST(requests_huffman, "h2") {
   cttp_h2_hpack hp;
-  cttp_header* f = nullptr;
+  cttp_header* f = CTTP_NULL;
   size_t n = 0;
   size_t used = 0;
   reset(&hp, 4096);
@@ -265,7 +265,7 @@ TEST(requests_huffman, "h2") {
 
 TEST(responses_plain, "h2") {
   cttp_h2_hpack hp;
-  cttp_header* f = nullptr;
+  cttp_header* f = CTTP_NULL;
   size_t n = 0;
   size_t used = 0;
   reset(&hp, 256); /* peer's table size, C.5 */
@@ -306,7 +306,7 @@ TEST(responses_plain, "h2") {
 
 TEST(responses_huffman, "h2") {
   cttp_h2_hpack hp;
-  cttp_header* f = nullptr;
+  cttp_header* f = CTTP_NULL;
   size_t n = 0;
   size_t used = 0;
   reset(&hp, 256);
@@ -345,7 +345,7 @@ TEST(responses_huffman, "h2") {
 
 TEST(table_size, "h2") {
   cttp_h2_hpack hp;
-  cttp_header* f = nullptr;
+  cttp_header* f = CTTP_NULL;
   size_t n = 0;
   size_t used = 0;
   reset(&hp, 4096);
@@ -364,7 +364,7 @@ TEST(table_size, "h2") {
 
 TEST(errors, "h2") {
   cttp_h2_hpack hp;
-  cttp_header* f = nullptr;
+  cttp_header* f = CTTP_NULL;
   size_t n = 0;
   size_t used = 0;
   reset(&hp, 4096);

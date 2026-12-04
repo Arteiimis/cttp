@@ -73,7 +73,7 @@ static void on_request(void* user, cttp_h2_stream* s) {
     cttp_reply r = {
       .head =
         {.status = 200, .content_type = CTTP_LIT("application/octet-stream"), .len = CTTP_LEN_NONE},
-      .source = {.ctx = nullptr, .read = src_read},
+      .source = {.ctx = CTTP_NULL, .read = src_read},
     };
     g_source_ok = cttp_h2_reply(g_conn, s, &r);
   }
@@ -231,7 +231,7 @@ static size_t opening(char* out, size_t cap) {
   if (cap < PREFACE_LEN + CTTP_H2_FRAME_HEAD) return 0;
   memcpy(out, PREFACE, PREFACE_LEN);
   return PREFACE_LEN
-    + frame(out + PREFACE_LEN, cap - PREFACE_LEN, CTTP_H2_SETTINGS, 0, 0, nullptr, 0);
+    + frame(out + PREFACE_LEN, cap - PREFACE_LEN, CTTP_H2_SETTINGS, 0, 0, CTTP_NULL, 0);
 }
 
 static bool handshake(void) {
@@ -263,7 +263,7 @@ TEST(init, "h2") {
       .table_cap = TABLE_CAP,
       .out_cap = OUT_CAP})
   );
-  CHECK(cttp_h2_mem_size(nullptr) == 0);
+  CHECK(cttp_h2_mem_size(CTTP_NULL) == 0);
 
   /* our SETTINGS go first */
   size_t total = drain();
@@ -321,7 +321,7 @@ TEST(respond_copy, "h2") {
   CHECK(start());
   CHECK(handshake());
   CHECK(cttp_h2_space(g_conn) >= CTTP_H2_FRAME_HEAD);
-  CHECK(cttp_h2_space(nullptr) == 0);
+  CHECK(cttp_h2_space(CTTP_NULL) == 0);
 
   g_copy_in_request = true;
   g_copy_len = 6;
@@ -495,7 +495,7 @@ TEST(body, "h2") {
   size_t len =
     frame(buf, sizeof buf, CTTP_H2_HEADERS, CTTP_H2_FLAG_END_HEADERS, 1, block, block_len);
   len += frame(buf + len, sizeof buf - len, CTTP_H2_DATA, 0, 1, "hello", 5);
-  len += frame(buf + len, sizeof buf - len, CTTP_H2_DATA, CTTP_H2_FLAG_END_STREAM, 1, nullptr, 0);
+  len += frame(buf + len, sizeof buf - len, CTTP_H2_DATA, CTTP_H2_FLAG_END_STREAM, 1, CTTP_NULL, 0);
   CHECK_RESULT(feed(buf, len), CTTP_OK);
 
   CHECK(g_requests == 1);
@@ -723,13 +723,13 @@ TEST(stream_accessors, "h2") {
   size_t len = simple_request(buf, sizeof buf, "/acc", true);
   CHECK_RESULT(feed(buf, len), CTTP_OK);
 
-  cttp_h2_stream* s = nullptr;
+  cttp_h2_stream* s = CTTP_NULL;
   /* find the stream through the header the handler saw */
   CHECK(g_requests == 1);
-  CHECK(cttp_h2_stream_id(nullptr) == 0);
-  CHECK(cttp_h2_stream_state(nullptr) == CTTP_H2_ST_IDLE);
-  CHECK(cttp_h2_stream_req(nullptr) == nullptr);
-  CHECK(cttp_h2_stream_slot(nullptr) == 0);
+  CHECK(cttp_h2_stream_id(CTTP_NULL) == 0);
+  CHECK(cttp_h2_stream_state(CTTP_NULL) == CTTP_H2_ST_IDLE);
+  CHECK(cttp_h2_stream_req(CTTP_NULL) == CTTP_NULL);
+  CHECK(cttp_h2_stream_slot(CTTP_NULL) == 0);
   (void)s;
   drain();
 }

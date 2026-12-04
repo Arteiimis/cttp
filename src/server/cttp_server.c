@@ -242,7 +242,7 @@ static bool conn_reply_put(struct cttp_conn* c, cttp_reply const* r) {
 
   bool keep = c->req.flags & CTTP_F_KEEP_ALIVE ? conn_body_complete(c) : false;
   bool bodyless = !cttp_status_body(r->head.status) || c->req.method == CTTP_M_HEAD;
-  bool streaming = r->source.read != nullptr && !bodyless;
+  bool streaming = r->source.read != CTTP_NULL && !bodyless;
 
   /* A pulled body is chunked here, so an exact total has no framing to live in:
      refuse it instead of writing a length the stream cannot honour. */
@@ -293,9 +293,9 @@ static bool conn_reply_put(struct cttp_conn* c, cttp_reply const* r) {
 /* ------------------------------------------------------------------ streams */
 
 cttp_req const* cttp_stream_req(cttp_stream const* s) {
-  if (!s) return nullptr;
+  if (!s) return CTTP_NULL;
   if (s->h2) return cttp_h2_stream_req(s->h2);
-  return s->conn ? &s->conn->req : nullptr;
+  return s->conn ? &s->conn->req : CTTP_NULL;
 }
 
 uint64_t cttp_stream_id(cttp_stream const* s) {
@@ -311,7 +311,7 @@ void cttp_stream_set_user(cttp_stream* s, void* user) {
 }
 
 void* cttp_stream_user(cttp_stream const* s) {
-  return s ? s->user : nullptr;
+  return s ? s->user : CTTP_NULL;
 }
 
 void cttp_conn_set_user(cttp_conn* c, void* user) {
@@ -319,7 +319,7 @@ void cttp_conn_set_user(cttp_conn* c, void* user) {
 }
 
 void* cttp_conn_user(cttp_conn const* c) {
-  return c ? c->user : nullptr;
+  return c ? c->user : CTTP_NULL;
 }
 
 cttp_proto cttp_conn_proto(cttp_conn const* c) {
@@ -561,7 +561,7 @@ static void h2_on_request(void* user, cttp_h2_stream* hs) {
   cttp_stream* s = &c->streams[cttp_h2_stream_slot(hs)];
   s->h2 = hs;
   s->id = cttp_h2_stream_id(hs);
-  s->user = nullptr;
+  s->user = CTTP_NULL;
   s->responded = false;
   s->finished = false;
   if (c->srv->cfg.handler.on_request) c->srv->cfg.handler.on_request(c->srv->cfg.handler.user, s);
@@ -594,9 +594,9 @@ static void h2_free(struct cttp_conn* c) {
   free(c->h2);
   free(c->h2_mem);
   free(c->streams);
-  c->h2 = nullptr;
-  c->h2_mem = nullptr;
-  c->streams = nullptr;
+  c->h2 = CTTP_NULL;
+  c->h2_mem = CTTP_NULL;
+  c->streams = CTTP_NULL;
 }
 
 /* One block for the connection's streams, fields, arena, hpack table, output
@@ -800,8 +800,8 @@ static void conn_close(cttp_server* srv, struct cttp_conn* c) {
   if (c->transport) {
     cttp_transport const* t = cttp_net_transport();
     if (t) t->close(c->transport);
-    c->transport = nullptr;
-    c->sock.transport = nullptr;
+    c->transport = CTTP_NULL;
+    c->sock.transport = CTTP_NULL;
   }
   cttp_net_close(c->sock);
   free(c->buf);
@@ -821,7 +821,7 @@ static struct cttp_conn* conn_alloc(cttp_server* srv, cttp_socket sock) {
     if (!buf || !out) {
       free(buf);
       free(out);
-      return nullptr;
+      return CTTP_NULL;
     }
     *c = (struct cttp_conn){
       .srv = srv,
@@ -853,7 +853,7 @@ static struct cttp_conn* conn_alloc(cttp_server* srv, cttp_socket sock) {
     if (srv->cfg.handler.on_open) srv->cfg.handler.on_open(srv->cfg.handler.user, c);
     return c;
   }
-  return nullptr;
+  return CTTP_NULL;
 }
 
 static void accept_ready(cttp_server* srv) {
@@ -877,7 +877,7 @@ static void accept_ready(cttp_server* srv) {
 
 cttp_result cttp_server_open(cttp_server** out, cttp_server_config const* cfg) {
   if (!out) return CTTP_EINVAL;
-  *out = nullptr;
+  *out = CTTP_NULL;
   if (!cfg) return CTTP_EINVAL;
 
   cttp_server* srv = calloc(1, sizeof *srv);

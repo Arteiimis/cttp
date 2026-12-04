@@ -158,7 +158,7 @@ static bool tls_h2_frame(cttp_server* srv, struct client* cl, cttp_h2_frame* f) 
 static void client_close(struct client* cl) {
   if (cl->ssl) {
     SSL_free(cl->ssl);
-    cl->ssl = nullptr;
+    cl->ssl = CTTP_NULL;
   }
   if (cl->sock.handle >= 0) cttp_net_close(cl->sock);
 }
@@ -174,8 +174,8 @@ static cttp_server* start(cttp_tls* tls, struct app* app) {
     .tls = tls,
     .http2 = true,
   };
-  cttp_server* srv = nullptr;
-  if (cttp_server_open(&srv, &cfg) != CTTP_OK) return nullptr;
+  cttp_server* srv = CTTP_NULL;
+  if (cttp_server_open(&srv, &cfg) != CTTP_OK) return CTTP_NULL;
   return srv;
 }
 
@@ -187,14 +187,14 @@ TEST(tls_h1, "tls,net") {
     .alpn = (cttp_str[]){CTTP_LIT("h2"), CTTP_LIT("http/1.1")},
     .alpn_count = 2,
   };
-  cttp_tls* tls = nullptr;
+  cttp_tls* tls = CTTP_NULL;
   CHECK_RESULT(cttp_tls_open(&tls, &tcfg), CTTP_OK);
-  CHECK(tls != nullptr);
+  CHECK(tls != CTTP_NULL);
   if (!tls) return;
 
   struct app app;
   cttp_server* srv = start(tls, &app);
-  CHECK(srv != nullptr);
+  CHECK(srv != CTTP_NULL);
   if (!srv) {
     cttp_tls_close(tls);
     return;
@@ -203,7 +203,7 @@ TEST(tls_h1, "tls,net") {
   struct client cl;
   CHECK(client_open(srv, &cl));
   CHECK(tls_start(srv, &cl, "http/1.1"));
-  unsigned char const* proto = nullptr;
+  unsigned char const* proto = CTTP_NULL;
   unsigned proto_len = 0;
   SSL_get0_alpn_selected(cl.ssl, &proto, &proto_len);
   CHECK(proto_len == 8 && memcmp(proto, "http/1.1", 8) == 0);
@@ -245,14 +245,14 @@ TEST(tls_h2, "tls,net") {
     .alpn = (cttp_str[]){CTTP_LIT("h2"), CTTP_LIT("http/1.1")},
     .alpn_count = 2,
   };
-  cttp_tls* tls = nullptr;
+  cttp_tls* tls = CTTP_NULL;
   CHECK_RESULT(cttp_tls_open(&tls, &tcfg), CTTP_OK);
-  CHECK(tls != nullptr);
+  CHECK(tls != CTTP_NULL);
   if (!tls) return;
 
   struct app app;
   cttp_server* srv = start(tls, &app);
-  CHECK(srv != nullptr);
+  CHECK(srv != CTTP_NULL);
   if (!srv) {
     cttp_tls_close(tls);
     return;
@@ -261,7 +261,7 @@ TEST(tls_h2, "tls,net") {
   struct client cl;
   CHECK(client_open(srv, &cl));
   CHECK(tls_start(srv, &cl, "h2"));
-  unsigned char const* proto = nullptr;
+  unsigned char const* proto = CTTP_NULL;
   unsigned proto_len = 0;
   SSL_get0_alpn_selected(cl.ssl, &proto, &proto_len);
   CHECK(proto_len == 2 && memcmp(proto, "h2", 2) == 0);
@@ -353,8 +353,8 @@ TEST(tls_h2, "tls,net") {
 static void suite_setup(void) {
   cttp_tls_attach();
   g_client_ctx = SSL_CTX_new(TLS_client_method());
-  CHECK(g_client_ctx != nullptr);
-  if (g_client_ctx) SSL_CTX_set_verify(g_client_ctx, SSL_VERIFY_NONE, nullptr);
+  CHECK(g_client_ctx != CTTP_NULL);
+  if (g_client_ctx) SSL_CTX_set_verify(g_client_ctx, SSL_VERIFY_NONE, CTTP_NULL);
 }
 
 static void suite_teardown(void) {

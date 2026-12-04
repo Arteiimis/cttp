@@ -80,7 +80,7 @@ bool cttp_net_init(void) {
 void cttp_net_fini(void) { }
 
 int64_t cttp_net_now(void) {
-  return (int64_t)time(nullptr);
+  return (int64_t)time(CTTP_NULL);
 }
 
 int64_t cttp_net_ms(void) {
@@ -141,7 +141,7 @@ cttp_result cttp_net_accept(cttp_socket listener, cttp_socket* out) {
   if (!out) return CTTP_EINVAL;
   out->handle = -1;
 
-  int fd = accept((int)listener.handle, nullptr, nullptr);
+  int fd = accept((int)listener.handle, CTTP_NULL, CTTP_NULL);
   if (fd < 0) return from_errno();
   if (guard_sigpipe(fd) != CTTP_OK || set_nonblocking(fd) != CTTP_OK) {
     (void)close(fd);

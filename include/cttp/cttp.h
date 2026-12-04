@@ -6,14 +6,26 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "cttp/cttp_port.h"
+
 #define CTTP_VERSION_MAJOR 0
 #define CTTP_VERSION_MINOR 2
 #define CTTP_VERSION_PATCH 0
 #define CTTP_VERSION_STRING "0.2.0"
 
+/* MSVC has no constexpr, and a `static const size_t` is not a constant
+   expression in C, so on that compiler these have to be macros. The cast keeps
+   the type and keeps them usable as array bounds, which constexpr gives you on
+   every other compiler. */
+#if CTTP_MSVC_C23
+  #define CTTP_HEADERS_DEFAULT ((size_t)32)
+  #define CTTP_HEAD_BYTES_DEFAULT ((size_t)16384)
+  #define CTTP_HTTP_DATE_LEN ((size_t)29)
+#else
 constexpr size_t CTTP_HEADERS_DEFAULT = 32;
 constexpr size_t CTTP_HEAD_BYTES_DEFAULT = 16384;
 constexpr size_t CTTP_HTTP_DATE_LEN = 29;
+#endif
 
 /* ---------------------------------------------------------------- values */
 
@@ -27,12 +39,18 @@ typedef struct cttp_str {
 /* A literal: the compiler knows the length, so this costs nothing. */
 #define CTTP_LIT(lit) ((cttp_str){.data = (lit), .len = sizeof(lit) - 1})
 
-#define CTTP_NIL ((cttp_str){.data = nullptr, .len = 0})
+#define CTTP_NIL ((cttp_str){.data = CTTP_NULL, .len = 0})
+
+/* The same two for a static initializer: C23 wants a constant expression there
+   and a compound literal is not one, which gcc reports under -Wpedantic and
+   MSVC refuses outright. */
+#define CTTP_LIT_INIT(lit) {(lit), sizeof(lit) - 1}
+#define CTTP_NIL_INIT {CTTP_NULL, 0}
 
 /* A runtime C string: one strlen, visible at the call site. */
 [[nodiscard]] cttp_str cttp_s(char const* cstr);
 
-typedef enum cttp_result : int {
+typedef enum cttp_result CTTP_ENUM_INT {
   CTTP_OK = 0,
   CTTP_NEED_MORE = 1,
   CTTP_EDONE = 2,
@@ -47,7 +65,7 @@ typedef enum cttp_result : int {
 
 [[nodiscard]] cttp_str cttp_result_name(cttp_result r);
 
-typedef enum cttp_method : unsigned char {
+typedef enum cttp_method CTTP_ENUM_UCHAR {
   CTTP_M_OTHER = 0,
   CTTP_M_GET,
   CTTP_M_HEAD,
@@ -65,7 +83,7 @@ typedef enum cttp_method : unsigned char {
 [[nodiscard]] bool cttp_method_is_idempotent(cttp_method m);
 [[nodiscard]] bool cttp_method_allows_body(cttp_method m);
 
-typedef enum cttp_body_kind : unsigned char {
+typedef enum cttp_body_kind CTTP_ENUM_UCHAR {
   CTTP_BODY_NONE = 0,
   CTTP_BODY_LENGTH,
   CTTP_BODY_CHUNKED,
@@ -125,7 +143,7 @@ cttp_field_find(cttp_header const* fields, size_t count, cttp_str name, cttp_str
 /* -------------------------------------------------------------- messages */
 
 /* Request flags. */
-enum : unsigned {
+enum CTTP_ENUM_UINT {
   CTTP_F_KEEP_ALIVE = 1 << 0,
   CTTP_F_UPGRADE = 1 << 1,
   CTTP_F_CONTINUE = 1 << 2,
@@ -189,7 +207,7 @@ void cttp_res_skip_body(cttp_res* r);
 
 /* --------------------------------------------------------- body decoder */
 
-typedef enum cttp_chunk_state : unsigned char {
+typedef enum cttp_chunk_state CTTP_ENUM_UCHAR {
   CTTP_CH_SIZE_FIRST = 0,
   CTTP_CH_SIZE_HEX,
   CTTP_CH_SIZE_OWS,
@@ -254,7 +272,7 @@ void cttp_writer_reset(cttp_writer* w);
    h2 and h3. */
 #define CTTP_LEN_NONE UINT64_MAX
 
-enum : unsigned {
+enum CTTP_ENUM_UINT {
   CTTP_H_KEEP_ALIVE = 1 << 0,
   /* Response to a HEAD request: declare the length, send no body. */
   CTTP_H_HEAD = 1 << 1,
@@ -290,7 +308,7 @@ typedef struct cttp_source {
   size_t (*read)(void* ctx, char* dst, size_t cap);
 } cttp_source;
 
-enum : unsigned {
+enum CTTP_ENUM_UINT {
   /* Copy body into the connection buffer now; borrowed otherwise. */
   CTTP_R_COPY = 1 << 0
 };

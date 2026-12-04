@@ -80,7 +80,7 @@ static void on_request(void* user, cttp_stream* s) {
     g_stream_left = 1u << 20;
     cttp_reply r = {
       .head = {.status = 200, .content_type = CTTP_LIT("text/plain"), .len = CTTP_LEN_NONE},
-      .source = {.ctx = nullptr, .read = stream_read},
+      .source = {.ctx = CTTP_NULL, .read = stream_read},
     };
     (void)cttp_stream_reply(s, &r);
     return;
@@ -117,7 +117,7 @@ static void on_body(void* user, cttp_stream* s, cttp_str span, bool last) {
 static void on_finish(void* user, cttp_stream* s) {
   (void)user;
   free(cttp_stream_user(s));
-  cttp_stream_set_user(s, nullptr);
+  cttp_stream_set_user(s, CTTP_NULL);
 }
 
 int main(int argc, char** argv) {
@@ -126,7 +126,7 @@ int main(int argc, char** argv) {
 
   /* http_server <port> [cert.pem key.pem]: with a certificate it speaks TLS and
      ALPN decides h2 versus h1, without one it stays plain (h1 and h2c). */
-  cttp_tls* tls = nullptr;
+  cttp_tls* tls = CTTP_NULL;
   if (argc > 3) {
     cttp_tls_attach();
     cttp_tls_config tcfg = {
@@ -151,7 +151,7 @@ int main(int argc, char** argv) {
     .http2 = true,
     .tls = tls,
   };
-  cttp_server* srv = nullptr;
+  cttp_server* srv = CTTP_NULL;
   cttp_result opened = cttp_server_open(&srv, &cfg);
   if (opened != CTTP_OK) {
     fprintf(

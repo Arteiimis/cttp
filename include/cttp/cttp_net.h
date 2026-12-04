@@ -32,11 +32,11 @@ void cttp_net_set_transport(cttp_transport const* t);
 [[nodiscard]] cttp_transport const* cttp_net_transport(void);
 
 /* Upper bound on the slices one cttp_net_send call accepts. */
-enum : size_t {
+enum CTTP_ENUM_SIZE {
   CTTP_NET_SLICES = 32
 };
 
-typedef enum cttp_poll_events : unsigned {
+typedef enum cttp_poll_events CTTP_ENUM_UINT {
   CTTP_POLL_READ = 1 << 0,
   CTTP_POLL_WRITE = 1 << 1
 } cttp_poll_events;
@@ -48,7 +48,7 @@ typedef struct cttp_poll_fd {
 } cttp_poll_fd;
 
 /* Most sockets a single cttp_net_poll call accepts. */
-enum : size_t {
+enum CTTP_ENUM_SIZE {
   CTTP_POLL_MAX = 512
 };
 

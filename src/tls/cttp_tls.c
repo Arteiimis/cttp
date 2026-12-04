@@ -84,12 +84,12 @@ void cttp_tls_attach(void) {
 
 static bool init_once(void) {
   unsigned long const flags = OPENSSL_INIT_LOAD_SSL_STRINGS | OPENSSL_INIT_LOAD_CRYPTO_STRINGS;
-  return OPENSSL_init_ssl(flags, nullptr) == 1;
+  return OPENSSL_init_ssl(flags, CTTP_NULL) == 1;
 }
 
 cttp_result cttp_tls_open(cttp_tls** out, cttp_tls_config const* cfg) {
   if (!out || !cfg || !cfg->cert || !cfg->key) return CTTP_EINVAL;
-  *out = nullptr;
+  *out = CTTP_NULL;
   if (!init_once()) return CTTP_EPROTO;
 
   struct cttp_tls* tls = calloc(1, sizeof *tls);
@@ -104,8 +104,8 @@ cttp_result cttp_tls_open(cttp_tls** out, cttp_tls_config const* cfg) {
   if (SSL_CTX_check_private_key(tls->ctx) != 1) goto fail;
 
   if (cfg->verify_client) {
-    SSL_CTX_set_verify(tls->ctx, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, nullptr);
-    if (cfg->ca && SSL_CTX_load_verify_locations(tls->ctx, cfg->ca, nullptr) != 1) goto fail;
+    SSL_CTX_set_verify(tls->ctx, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, CTTP_NULL);
+    if (cfg->ca && SSL_CTX_load_verify_locations(tls->ctx, cfg->ca, CTTP_NULL) != 1) goto fail;
   }
 
   for (size_t i = 0; i < cfg->alpn_count; i++) {
@@ -135,13 +135,13 @@ void cttp_tls_close(cttp_tls* tls) {
 
 static void* conn_open(void* ctx, cttp_socket sock) {
   cttp_tls const* tls = ctx;
-  if (!tls || sock.handle < 0) return nullptr;
+  if (!tls || sock.handle < 0) return CTTP_NULL;
   struct cttp_tls_conn* c = calloc(1, sizeof *c);
-  if (!c) return nullptr;
+  if (!c) return CTTP_NULL;
   c->ssl = SSL_new(tls->ctx);
   if (!c->ssl) {
     free(c);
-    return nullptr;
+    return CTTP_NULL;
   }
   SSL_set_mode(c->ssl, SSL_MODE_ENABLE_PARTIAL_WRITE | SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER);
   /* A winsock SOCKET is 64 bits wide but always fits in 32 on Windows, which is
@@ -149,7 +149,7 @@ static void* conn_open(void* ctx, cttp_socket sock) {
   if (SSL_set_fd(c->ssl, (int)sock.handle) != 1) {
     SSL_free(c->ssl);
     free(c);
-    return nullptr;
+    return CTTP_NULL;
   }
   SSL_set_accept_state(c->ssl);
   return c;
@@ -163,7 +163,7 @@ static cttp_result conn_handshake(void* conn, bool* want_write) {
   ERR_clear_error();
   int r = SSL_do_handshake(c->ssl);
   if (r == 1) {
-    unsigned char const* proto = nullptr;
+    unsigned char const* proto = CTTP_NULL;
     unsigned proto_len = 0;
     SSL_get0_alpn_selected(c->ssl, &proto, &proto_len);
     c->h2 = proto_len == 2 && proto[0] == 'h' && proto[1] == '2';

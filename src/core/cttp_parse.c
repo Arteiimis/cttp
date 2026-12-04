@@ -19,15 +19,19 @@ static uint64_t const SWAR_QMARK_ONES = 0x3F3F3F3F3F3F3F3FULL;
 
 /* The same scan sixteen bytes at a time where the target has SSE2, which is
    every x86-64 build. It is a compiler feature, not a platform call: the
-   archive still references nothing outside memcpy and friends. */
-#if defined(__SSE2__)
+   archive still references nothing outside memcpy and friends. MSVC spells the
+   test differently, since __SSE2__ is a clang and gcc macro. */
+#if defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
   #include <emmintrin.h>
   #define CT_HAS_SSE2 1
 #else
   #define CT_HAS_SSE2 0
 #endif
 
-#if defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+/* No __BYTE_ORDER__ under MSVC, and getting this wrong moves every parsed view
+   by seven bytes, silently: the scan finds the CR and then reads the wrong one.
+   Every Windows target MSVC can build for is little-endian. */
+#if CTTP_MSVC_C23 || (defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__))
 enum {
   CT_LITTLE_ENDIAN = 1
 };
@@ -35,6 +39,47 @@ enum {
 enum {
   CT_LITTLE_ENDIAN = 0
 };
+#endif
+
+/* Count trailing zeros, two call sites, both on a value already known non-zero. */
+#if CTTP_MSVC_C23
+  #include <intrin.h>
+  #if defined(_M_X64) || defined(_M_IX86)
+inline static unsigned cttp_ctz32(uint32_t v) {
+  unsigned long i;
+  _BitScanForward(&i, v);
+  return (unsigned)i;
+}
+inline static unsigned cttp_ctz64(uint64_t v) {
+  unsigned long i;
+  _BitScanForward64(&i, v);
+  return (unsigned)i;
+}
+  #else
+inline static unsigned cttp_ctz32(uint32_t v) {
+  unsigned n = 0;
+  while ((v & 1u) == 0) {
+    v >>= 1;
+    n++;
+  }
+  return n;
+}
+inline static unsigned cttp_ctz64(uint64_t v) {
+  unsigned n = 0;
+  while ((v & 1u) == 0) {
+    v >>= 1;
+    n++;
+  }
+  return n;
+}
+  #endif
+#else
+inline static unsigned cttp_ctz32(uint32_t v) {
+  return (unsigned)__builtin_ctz(v);
+}
+inline static unsigned cttp_ctz64(uint64_t v) {
+  return (unsigned)__builtin_ctzll(v);
+}
 #endif
 
 struct framing {
@@ -63,7 +108,7 @@ inline static uint64_t swar_below(uint64_t w, uint64_t below_ones) {
 
 /* Index of the first flagged byte in load order. */
 inline static size_t low_hit(uint64_t hit) {
-  size_t at = (size_t)(__builtin_ctzll(hit) >> 3);
+  size_t at = (size_t)(cttp_ctz64(hit) >> 3);
   return CT_LITTLE_ENDIAN ? at : (size_t)7 - at;
 }
 
@@ -114,7 +159,7 @@ inline static bool scan_byte_ok(enum scan_rule rule, unsigned char c) {
 }
 
 /* Position of the byte that ends the region: the CR of a field value or the SP
-   after a request target. Returns nullptr with *err set when a forbidden byte
+   after a request target. Returns CTTP_NULL with *err set when a forbidden byte
    comes first (EPROTO) or the buffer runs out (NEED_MORE). */
 static char const* scan_region(
   char const* p,
@@ -145,7 +190,7 @@ static char const* scan_region(
       unsigned mask = (unsigned)_mm_movemask_epi8(hit);
 
       while (mask != 0) {
-        unsigned k = (unsigned)__builtin_ctz(mask);
+        unsigned k = cttp_ctz32(mask);
         unsigned char c = (unsigned char)p[i + k];
         if (c == (unsigned char)stop) {
           *err = CTTP_OK;
@@ -153,7 +198,7 @@ static char const* scan_region(
         }
         if (rule != SCAN_VALUE || c != '\t') {
           *err = CTTP_EPROTO;
-          return nullptr;
+          return CTTP_NULL;
         }
         mask &= mask - 1; /* HTAB is legal inside a value: look at the next one */
       }
@@ -189,14 +234,14 @@ static char const* scan_region(
         }
         if (!is_field_content_char(d)) {
           *err = CTTP_EPROTO;
-          return nullptr;
+          return CTTP_NULL;
         }
       }
       i += 8;
       continue;
     }
     *err = CTTP_EPROTO;
-    return nullptr;
+    return CTTP_NULL;
   }
   for (; i < n; i++) {
     unsigned char c = (unsigned char)p[i];
@@ -206,14 +251,14 @@ static char const* scan_region(
     }
     if (!scan_byte_ok(rule, c)) {
       *err = CTTP_EPROTO;
-      return nullptr;
+      return CTTP_NULL;
     }
   }
   *err = CTTP_NEED_MORE;
-  return nullptr;
+  return CTTP_NULL;
 }
 
-/* Position of the wanted byte in the first n bytes, or nullptr. */
+/* Position of the wanted byte in the first n bytes, or CTTP_NULL. */
 static char const* find_byte(char const* p, size_t n, uint64_t want_ones) {
   size_t i = 0;
   while (i + 8 <= n) {
@@ -226,7 +271,7 @@ static char const* find_byte(char const* p, size_t n, uint64_t want_ones) {
   for (; i < n; i++) {
     if (p[i] == (char)(want_ones & 0xFF)) return p + i;
   }
-  return nullptr;
+  return CTTP_NULL;
 }
 
 /* Position of the CR ending a line whose bytes are validated elsewhere. */
@@ -251,7 +296,7 @@ static char const* find_cr(char const* p, char const* end, cttp_result* err) {
     }
   }
   *err = CTTP_NEED_MORE;
-  return nullptr;
+  return CTTP_NULL;
 }
 
 static cttp_result parse_version(cttp_str version, unsigned* minor) {
@@ -655,7 +700,7 @@ cttp_result cttp_req_from_fields(cttp_req* r) {
         if (value.len == 0) return CTTP_EPROTO;
         continue;
       }
-      cttp_str* slot = nullptr;
+      cttp_str* slot = CTTP_NULL;
       if (cttp_eq(name, CTTP_LIT(":method"))) slot = &method;
       else if (cttp_eq(name, CTTP_LIT(":path"))) slot = &path;
       else if (cttp_eq(name, CTTP_LIT(":scheme"))) slot = &scheme;

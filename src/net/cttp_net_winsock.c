@@ -56,7 +56,7 @@ void cttp_net_fini(void) {
 }
 
 int64_t cttp_net_now(void) {
-  return (int64_t)time(nullptr);
+  return (int64_t)time(CTTP_NULL);
 }
 
 int64_t cttp_net_ms(void) {
@@ -116,7 +116,7 @@ cttp_result cttp_net_accept(cttp_socket listener, cttp_socket* out) {
   if (!out) return CTTP_EINVAL;
   out->handle = -1;
 
-  SOCKET s = accept(sock_of(listener), nullptr, nullptr);
+  SOCKET s = accept(sock_of(listener), CTTP_NULL, CTTP_NULL);
   if (s == INVALID_SOCKET) return from_wsa();
   if (set_nonblocking(s) != CTTP_OK) {
     closesocket(s);
@@ -154,7 +154,7 @@ cttp_result cttp_net_send(cttp_socket sock, cttp_str const* parts, size_t count,
     bufs[i].len = (ULONG)parts[i].len;
   }
   DWORD n = 0;
-  if (WSASend(sock_of(sock), bufs, (DWORD)count, &n, 0, nullptr, nullptr) == 0) {
+  if (WSASend(sock_of(sock), bufs, (DWORD)count, &n, 0, CTTP_NULL, CTTP_NULL) == 0) {
     *sent = (size_t)n;
     return CTTP_OK;
   }

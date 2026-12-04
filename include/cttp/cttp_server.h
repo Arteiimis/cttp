@@ -18,7 +18,7 @@ typedef struct cttp_stream cttp_stream;
 typedef struct cttp_server cttp_server;
 typedef struct cttp_tls cttp_tls;
 
-typedef enum cttp_proto : unsigned char {
+typedef enum cttp_proto CTTP_ENUM_UCHAR {
   CTTP_PROTO_H1 = 0,
   CTTP_PROTO_H2 = 1
 } cttp_proto;
@@ -80,7 +80,7 @@ void cttp_server_close(cttp_server* srv);
 [[nodiscard]] cttp_stats cttp_server_stats(cttp_server const* srv);
 
 /* Per-connection state for the handler, owned by the caller and freed in
-   on_close; it starts as nullptr for every connection. */
+   on_close; it starts as CTTP_NULL for every connection. */
 void cttp_conn_set_user(cttp_conn* c, void* user);
 [[nodiscard]] void* cttp_conn_user(cttp_conn const* c);
 [[nodiscard]] cttp_proto cttp_conn_proto(cttp_conn const* c);
@@ -92,7 +92,7 @@ void cttp_conn_set_user(cttp_conn* c, void* user);
 [[nodiscard]] cttp_proto cttp_stream_proto(cttp_stream const* s);
 
 /* Per-stream state for the handler, owned by the caller and freed in on_finish;
-   it starts as nullptr for every exchange. */
+   it starts as CTTP_NULL for every exchange. */
 void cttp_stream_set_user(cttp_stream* s, void* user);
 [[nodiscard]] void* cttp_stream_user(cttp_stream const* s);
 

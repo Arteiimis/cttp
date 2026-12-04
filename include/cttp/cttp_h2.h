@@ -19,6 +19,16 @@
 typedef struct cttp_h2_conn cttp_h2_conn;
 typedef struct cttp_h2_stream cttp_h2_stream;
 
+/* MSVC spells these as macros; see the note in cttp.h. */
+#if CTTP_MSVC_C23
+  #define CTTP_H2_TABLE_DEFAULT ((size_t)4096)
+  #define CTTP_H2_ARENA_DEFAULT ((size_t)4096)
+  #define CTTP_H2_HEADERS_DEFAULT ((size_t)32)
+  #define CTTP_H2_STREAMS_DEFAULT ((size_t)16)
+  #define CTTP_H2_OUT_CAP_DEFAULT ((size_t)8192)
+  #define CTTP_H2_FRAME_HEAD ((size_t)9)
+  #define CTTP_H2_MAX_FRAME_DEFAULT ((uint32_t)16384)
+#else
 constexpr size_t CTTP_H2_TABLE_DEFAULT = 4096;
 constexpr size_t CTTP_H2_ARENA_DEFAULT = 4096;
 constexpr size_t CTTP_H2_HEADERS_DEFAULT = 32;
@@ -26,10 +36,11 @@ constexpr size_t CTTP_H2_STREAMS_DEFAULT = 16;
 constexpr size_t CTTP_H2_OUT_CAP_DEFAULT = 8192;
 constexpr size_t CTTP_H2_FRAME_HEAD = 9;
 constexpr uint32_t CTTP_H2_MAX_FRAME_DEFAULT = 16384;
+#endif
 
 /* ---------------------------------------------------------------- frames */
 
-typedef enum cttp_h2_type : unsigned char {
+typedef enum cttp_h2_type CTTP_ENUM_UCHAR {
   CTTP_H2_DATA = 0x0,
   CTTP_H2_HEADERS = 0x1,
   CTTP_H2_PRIORITY = 0x2,
@@ -44,7 +55,7 @@ typedef enum cttp_h2_type : unsigned char {
 
 /* RFC 9113 7. The ones this server never sends are still named so a received
    code can be reported without a table. */
-typedef enum cttp_h2_error : unsigned {
+typedef enum cttp_h2_error CTTP_ENUM_UINT {
   CTTP_H2_NO_ERROR = 0x0,
   CTTP_H2_PROTOCOL_ERROR = 0x1,
   CTTP_H2_INTERNAL_ERROR = 0x2,
@@ -60,7 +71,7 @@ typedef enum cttp_h2_error : unsigned {
   CTTP_H2_INADEQUATE_SECURITY = 0xc
 } cttp_h2_error;
 
-enum : unsigned char {
+enum CTTP_ENUM_UCHAR {
   CTTP_H2_FLAG_END_STREAM = 0x1,
   CTTP_H2_FLAG_ACK = 0x1, /* SETTINGS and PING */
   CTTP_H2_FLAG_END_HEADERS = 0x4,
@@ -99,7 +110,7 @@ typedef struct cttp_h2_setting {
   uint32_t value;
 } cttp_h2_setting;
 
-typedef enum cttp_h2_setting_id : unsigned short {
+typedef enum cttp_h2_setting_id CTTP_ENUM_USHORT {
   CTTP_H2_SET_HEADER_TABLE_SIZE = 0x1,
   CTTP_H2_SET_ENABLE_PUSH = 0x2,
   CTTP_H2_SET_MAX_CONCURRENT_STREAMS = 0x3,
@@ -159,7 +170,7 @@ typedef struct cttp_h2_hpack_ctx {
 /* ------------------------------------------------------------------ config */
 
 /* ST_ because the CLOSED error code above already owns that spelling. */
-typedef enum cttp_h2_state : unsigned char {
+typedef enum cttp_h2_state CTTP_ENUM_UCHAR {
   CTTP_H2_ST_IDLE = 0,
   CTTP_H2_ST_OPEN,
   CTTP_H2_ST_HALF_REMOTE,

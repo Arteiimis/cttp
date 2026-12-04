@@ -77,7 +77,7 @@ static void app_request(void* user, cttp_stream* s) {
   cttp_req const* req = cttp_stream_req(s);
   app->body_bytes = 0;
   app->alias_target = req->target.data;
-  app->alias_body = nullptr;
+  app->alias_body = CTTP_NULL;
   app->alias_len = 0;
   if (cttp_eq(req->path, CTTP_LIT("/alias"))) return;
 
@@ -127,7 +127,7 @@ static void app_request(void* user, cttp_stream* s) {
     cttp_reply r = {
       .head =
         {.status = 200, .content_type = CTTP_LIT("application/octet-stream"), .len = CTTP_LEN_NONE},
-      .source = {.ctx = nullptr, .read = stream_read},
+      .source = {.ctx = CTTP_NULL, .read = stream_read},
     };
     (void)cttp_stream_reply(s, &r);
     return;
@@ -201,8 +201,8 @@ static cttp_server* start_server(cttp_server_config cfg) {
     .on_body = app_body,
     .on_finish = app_finish,
   };
-  cttp_server* srv = nullptr;
-  if (cttp_server_open(&srv, &cfg) != CTTP_OK) return nullptr;
+  cttp_server* srv = CTTP_NULL;
+  if (cttp_server_open(&srv, &cfg) != CTTP_OK) return CTTP_NULL;
   return srv;
 }
 static bool client_open(cttp_server* srv, struct client* cl) {
@@ -293,7 +293,7 @@ static bool client_next(cttp_server* srv, struct client* cl, struct reply* out) 
 
 TEST(get, "server,net") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != nullptr);
+  CHECK(srv != CTTP_NULL);
   if (!srv) return;
 
   struct client cl;
@@ -322,7 +322,7 @@ TEST(get, "server,net") {
 TEST(finish_and_extra, "server,net") {
   memset(&g_app, 0, sizeof g_app);
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != nullptr);
+  CHECK(srv != CTTP_NULL);
   if (!srv) return;
 
   struct client cl;
@@ -348,7 +348,7 @@ TEST(finish_and_extra, "server,net") {
 
 TEST(keep_alive, "server,net") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != nullptr);
+  CHECK(srv != CTTP_NULL);
   if (!srv) return;
 
   struct client cl;
@@ -367,7 +367,7 @@ TEST(keep_alive, "server,net") {
 
 TEST(pipelined, "server,net") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != nullptr);
+  CHECK(srv != CTTP_NULL);
   if (!srv) return;
 
   struct client cl;
@@ -388,7 +388,7 @@ TEST(pipelined, "server,net") {
 
 TEST(post_body, "server,net") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != nullptr);
+  CHECK(srv != CTTP_NULL);
   if (!srv) return;
 
   struct client cl;
@@ -406,7 +406,7 @@ TEST(post_body, "server,net") {
 
 TEST(chunked_body, "server,net") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != nullptr);
+  CHECK(srv != CTTP_NULL);
   if (!srv) return;
 
   struct client cl;
@@ -428,7 +428,7 @@ TEST(chunked_body, "server,net") {
 
 TEST(continue, "server,net") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != nullptr);
+  CHECK(srv != CTTP_NULL);
   if (!srv) return;
 
   struct client cl;
@@ -452,7 +452,7 @@ TEST(continue, "server,net") {
 
 TEST(head_request, "server,net") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != nullptr);
+  CHECK(srv != CTTP_NULL);
   if (!srv) return;
 
   struct client cl;
@@ -481,7 +481,7 @@ TEST(stream_source, "server,net,slow") {
   cfg.read_ms = 5000;
   cfg.idle_ms = 5000;
   cttp_server* srv = start_server(cfg);
-  CHECK(srv != nullptr);
+  CHECK(srv != CTTP_NULL);
   if (!srv) return;
 
   struct client cl;
@@ -552,7 +552,7 @@ TEST(stream_source, "server,net,slow") {
 }
 TEST(not_found, "server,net") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != nullptr);
+  CHECK(srv != CTTP_NULL);
   if (!srv) return;
 
   struct client cl;
@@ -569,7 +569,7 @@ TEST(not_found, "server,net") {
 /* a copy would break this offset */
 TEST(body_aliases_buffer, "server,net") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != nullptr);
+  CHECK(srv != CTTP_NULL);
   if (!srv) return;
 
   char const* prefix = "POST /alias HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\n\r\n";
@@ -581,7 +581,7 @@ TEST(body_aliases_buffer, "server,net") {
   CHECK(client_next(srv, &cl, &r));
   CHECK(r.status == 200);
   CHECK(g_app.alias_len == 5);
-  CHECK(g_app.alias_body != nullptr);
+  CHECK(g_app.alias_body != CTTP_NULL);
   CHECK(g_app.alias_body == g_app.alias_target + (strlen(prefix) - strlen("POST ")));
 
   cttp_net_close(cl.sock);
@@ -590,7 +590,7 @@ TEST(body_aliases_buffer, "server,net") {
 
 TEST(no_response_is_500, "server,net") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != nullptr);
+  CHECK(srv != CTTP_NULL);
   if (!srv) return;
 
   struct client cl;
@@ -606,7 +606,7 @@ TEST(no_response_is_500, "server,net") {
 
 TEST(missing_host, "server,net") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != nullptr);
+  CHECK(srv != CTTP_NULL);
   if (!srv) return;
 
   struct client cl;
@@ -623,7 +623,7 @@ TEST(missing_host, "server,net") {
 
 TEST(http10, "server,net") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != nullptr);
+  CHECK(srv != CTTP_NULL);
   if (!srv) return;
 
   struct client cl;
@@ -641,7 +641,7 @@ TEST(http10, "server,net") {
 
 TEST(bad_version, "server,net") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != nullptr);
+  CHECK(srv != CTTP_NULL);
   if (!srv) return;
 
   struct client cl;
@@ -657,7 +657,7 @@ TEST(bad_version, "server,net") {
 
 TEST(oversized_head, "server,net") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != nullptr);
+  CHECK(srv != CTTP_NULL);
   if (!srv) return;
 
   char big[20000];
@@ -684,7 +684,7 @@ TEST(oversized_head, "server,net") {
 
 TEST(body_limit, "server,net") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != nullptr);
+  CHECK(srv != CTTP_NULL);
   if (!srv) return;
 
   char big[4096];
@@ -712,7 +712,7 @@ TEST(body_limit, "server,net") {
 
 TEST(unsupported_coding, "server,net") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != nullptr);
+  CHECK(srv != CTTP_NULL);
   if (!srv) return;
 
   struct client cl;
@@ -736,7 +736,7 @@ TEST(slow_reader, "server,net,slow") {
   cfg.read_ms = 5000;
   cfg.idle_ms = 5000;
   cttp_server* srv = start_server(cfg);
-  CHECK(srv != nullptr);
+  CHECK(srv != CTTP_NULL);
   if (!srv) return;
 
   struct client cl;
@@ -820,7 +820,7 @@ TEST(slow_reader, "server,net,slow") {
 
 TEST(idle_timeout, "server,net,slow") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != nullptr);
+  CHECK(srv != CTTP_NULL);
   if (!srv) return;
 
   struct client cl;
@@ -838,7 +838,7 @@ TEST(busy, "server,net") {
   cttp_server_config cfg = test_cfg();
   cfg.max_conns = 1;
   cttp_server* srv = start_server(cfg);
-  CHECK(srv != nullptr);
+  CHECK(srv != CTTP_NULL);
   if (!srv) return;
 
   struct client a;
@@ -921,7 +921,7 @@ static bool h2_open(cttp_server* srv, struct client* cl) {
   char preface[32];
   memcpy(preface, "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n", 24);
   if (!client_write(srv, cl, preface, 24)) return false;
-  return h2_write_frame(srv, cl, CTTP_H2_SETTINGS, 0, 0, nullptr, 0);
+  return h2_write_frame(srv, cl, CTTP_H2_SETTINGS, 0, 0, CTTP_NULL, 0);
 }
 
 static bool
@@ -932,7 +932,7 @@ h2_reply(cttp_server* srv, struct client* cl, uint32_t want_stream, struct h2_re
     if (!h2_frame(srv, cl, &f)) return false;
     if (f.type == CTTP_H2_SETTINGS) {
       if ((f.flags & CTTP_H2_FLAG_ACK) == 0) {
-        if (!h2_write_frame(srv, cl, CTTP_H2_SETTINGS, CTTP_H2_FLAG_ACK, 0, nullptr, 0))
+        if (!h2_write_frame(srv, cl, CTTP_H2_SETTINGS, CTTP_H2_FLAG_ACK, 0, CTTP_NULL, 0))
           return false;
       }
       continue;
@@ -998,7 +998,7 @@ TEST(http2, "server,net,slow") {
   cttp_server_config cfg = test_cfg();
   cfg.http2 = true;
   cttp_server* srv = start_server(cfg);
-  CHECK(srv != nullptr);
+  CHECK(srv != CTTP_NULL);
   if (!srv) return;
 
   struct client cl;
@@ -1008,7 +1008,7 @@ TEST(http2, "server,net,slow") {
   CHECK(cttp_server_conns(srv) == 1);
 
   char block[256];
-  size_t block_len = h2_request_block(block, sizeof block, "GET", "/text", nullptr);
+  size_t block_len = h2_request_block(block, sizeof block, "GET", "/text", CTTP_NULL);
   CHECK(block_len > 0);
   CHECK(h2_write_frame(
     srv,
@@ -1019,7 +1019,7 @@ TEST(http2, "server,net,slow") {
     block,
     block_len
   ));
-  block_len = h2_request_block(block, sizeof block, "GET", "/big", nullptr);
+  block_len = h2_request_block(block, sizeof block, "GET", "/big", CTTP_NULL);
   CHECK(block_len > 0);
   CHECK(h2_write_frame(
     srv,
@@ -1049,7 +1049,7 @@ TEST(http2, "server,net,slow") {
   CHECK(r.status == 200);
   CHECK(r.body_len == 5 && memcmp(r.body, "hello", 5) == 0);
 
-  block_len = h2_request_block(block, sizeof block, "GET", "/nope", nullptr);
+  block_len = h2_request_block(block, sizeof block, "GET", "/nope", CTTP_NULL);
   CHECK(block_len > 0);
   CHECK(h2_write_frame(
     srv,
@@ -1064,7 +1064,7 @@ TEST(http2, "server,net,slow") {
   CHECK(r.status == 404);
 
   /* the regression this API exists for: a generated body on h2 */
-  block_len = h2_request_block(block, sizeof block, "GET", "/text-copy", nullptr);
+  block_len = h2_request_block(block, sizeof block, "GET", "/text-copy", CTTP_NULL);
   CHECK(block_len > 0);
   CHECK(h2_write_frame(
     srv,
@@ -1081,7 +1081,7 @@ TEST(http2, "server,net,slow") {
   CHECK(r.body_len == 9 && memcmp(r.body, "copied 42", 9) == 0);
 
   /* a handler that sets a capitalised field name must not need an h2 branch */
-  block_len = h2_request_block(block, sizeof block, "GET", "/extra", nullptr);
+  block_len = h2_request_block(block, sizeof block, "GET", "/extra", CTTP_NULL);
   CHECK(block_len > 0);
   CHECK(h2_write_frame(
     srv,

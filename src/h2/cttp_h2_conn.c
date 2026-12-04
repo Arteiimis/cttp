@@ -161,7 +161,7 @@ static bool queue_ctl(cttp_h2_conn* c, cttp_h2_ctl const* ctl) {
   cttp_writer w = out_writer(c);
   size_t start = c->out_len;
   if (!cttp_h2_put_ctl(&w, ctl)) return false;
-  return out_commit(c, start, cttp_writer_len(&w), nullptr, CTTP_NIL, false);
+  return out_commit(c, start, cttp_writer_len(&w), CTTP_NULL, CTTP_NIL, false);
 }
 
 static bool queue_settings_ack(cttp_h2_conn* c) {
@@ -202,7 +202,7 @@ static cttp_h2_stream* stream_find(cttp_h2_conn* c, uint32_t id) {
     cttp_h2_stream* s = &c->streams[i];
     if (s->id == id && s->state != CTTP_H2_ST_IDLE) return s;
   }
-  return nullptr;
+  return CTTP_NULL;
 }
 
 static cttp_header* stream_fields(cttp_h2_conn* c, cttp_h2_stream* s) {
@@ -229,7 +229,7 @@ static cttp_h2_stream* stream_open(cttp_h2_conn* c, uint32_t id) {
     s->req.field_cap = c->field_cap;
     return s;
   }
-  return nullptr;
+  return CTTP_NULL;
 }
 
 static void stream_finish(cttp_h2_conn* c, cttp_h2_stream* s) {
@@ -244,7 +244,7 @@ static void stream_close(cttp_h2_conn* c, cttp_h2_stream* s) {
      their back pointer so a closed (or reused) slot never sees on_finish again. */
   for (size_t i = 0; i < c->out_count; i++) {
     if (c->outq[i].stream == s) {
-      c->outq[i].stream = nullptr;
+      c->outq[i].stream = CTTP_NULL;
       c->outq[i].end = false;
     }
   }
@@ -444,7 +444,7 @@ bool cttp_h2_reply(cttp_h2_conn* c, cttp_h2_stream* s, cttp_reply const* r) {
   if (c->out_count == OUT_SLOTS) return false;
 
   bool bodyless = !cttp_status_body(r->head.status) || s->req.method == CTTP_M_HEAD;
-  bool streaming = r->source.read != nullptr && !bodyless;
+  bool streaming = r->source.read != CTTP_NULL && !bodyless;
 
   /* One-shot bodies fill the length from the body when the caller left it open;
      a source declares what it will produce, or nothing. */
@@ -989,7 +989,7 @@ unsigned cttp_h2_stream_state(cttp_h2_stream const* s) {
 }
 
 cttp_req const* cttp_h2_stream_req(cttp_h2_stream const* s) {
-  return s ? &s->req : nullptr;
+  return s ? &s->req : CTTP_NULL;
 }
 
 size_t cttp_h2_stream_slot(cttp_h2_stream const* s) {
