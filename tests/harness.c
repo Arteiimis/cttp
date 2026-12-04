@@ -1,5 +1,6 @@
 #include "harness.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -272,7 +273,11 @@ static bool take_value(int* i, int argc, char* argv[], char const* value, char c
 
 static bool number(char const* text, long* out) {
   char* end = CTTP_NULL;
+  errno = 0;
   long value = strtol(text, &end, 10);
+  /* ERANGE is how a number too large for a long arrives here, and pretending it
+     is LONG_MAX would silently accept a count nobody typed. */
+  if (errno == ERANGE) return false;
   if (end == text || *end != '\0' || value < 0) return false;
   *out = value;
   return true;
@@ -387,7 +392,19 @@ int harness_run(int argc, char* argv[]) {
     struct cttp_suite const* open = CTTP_NULL;
     for (size_t i = 0; i < g_count; i++) {
       struct cttp_test const* t = g_order[i];
-      snprintf(full, sizeof full, "%s/%s", t->suite->name, t->name);
+      /* A name that does not fit would be truncated silently, and the printed
+         name is what --name matches against, so fail loudly instead. */
+      int n = snprintf(full, sizeof full, "%s/%s", t->suite->name, t->name);
+      if (n < 0 || (size_t)n >= sizeof full) {
+        fprintf(
+          stderr,
+          "tests: name longer than %d bytes: %s/%s\n",
+          HARNESS_NAME,
+          t->suite->name,
+          t->name
+        );
+        return 2;
+      }
       if (!selects(&sel, i, full)) continue;
       if (pass == 0) selected++;
       if (sel.list) {

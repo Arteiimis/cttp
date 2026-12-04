@@ -120,8 +120,15 @@ static void app_request(void* user, cttp_stream* s) {
   if (cttp_eq(req->path, CTTP_LIT("/rollback"))) {
     /* a copy that cannot fit is refused whole, and the stream stays answerable */
     static char big[4000];
+    size_t before = cttp_stream_space(s);
     (void)reply(s, 200, CTTP_LIT("text/plain"), (cttp_str){big, sizeof big}, CTTP_R_COPY);
-    (void)reply(s, 200, CTTP_LIT("text/plain"), CTTP_LIT("fits"), CTTP_R_COPY);
+    /* a refused reply queues nothing, so the room it had is the room it has */
+    CHECK_U64(cttp_stream_space(s), before);
+    CHECK(reply(s, 200, CTTP_LIT("text/plain"), CTTP_LIT("fits"), CTTP_R_COPY));
+    /* and the head plus the four bytes came out of that room */
+    size_t after = cttp_stream_space(s);
+    CHECK(after < before);
+    CHECK(before - after > 4 && before - after <= before);
     return;
   }
 
