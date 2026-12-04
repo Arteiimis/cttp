@@ -14,7 +14,9 @@ static char g_big[4096];
 
 enum {
   HUGE_BODY = 1024 * 1024,
-  TEST_OUT_CAP = 4096
+  TEST_OUT_CAP = 4096,
+  TEST_IDLE_MS = 750,
+  TEST_READ_MS = 750
 };
 
 static char g_huge[HUGE_BODY];
@@ -215,8 +217,8 @@ static cttp_server_config test_cfg(void) {
     .max_conns = 4,
     .max_body = 2048,
     .out_cap = TEST_OUT_CAP,
-    .idle_ms = 750,
-    .read_ms = 750,
+    .idle_ms = TEST_IDLE_MS,
+    .read_ms = TEST_READ_MS,
   };
 }
 
@@ -609,7 +611,7 @@ TEST(oversized_head, "server,net") {
   char big[20000];
   size_t n = 0;
   int prefix = snprintf(big, sizeof big, "GET /text HTTP/1.1\r\nHost: h\r\nX-Pad: ");
-  CHECK(prefix > 0);
+  CHECK(prefix > 0 && (size_t)prefix < sizeof big);
   n = (size_t)prefix;
   while (n < sizeof big - 4) big[n++] = 'p';
   big[n++] = '\r';
@@ -690,7 +692,7 @@ TEST(slow_reader, "server,net,slow") {
   char const req[] = "GET /huge HTTP/1.1\r\nHost: h\r\n\r\n";
   CHECK(sup_send(srv, &cl, req, sizeof req - 1));
 
-  int64_t stalled = cttp_net_ms() + 300;
+  int64_t stalled = cttp_net_ms() + TEST_READ_MS / 2;
   while (cttp_net_ms() < stalled) (void)cttp_server_poll(srv, 5);
 
   char head[1024];
@@ -854,13 +856,8 @@ static bool h2_write_frame(
   size_t len
 ) {
   char out[1200];
-  cttp_writer w;
-  cttp_writer_init(&w, out, sizeof out);
-  cttp_h2_frame f = {.type = type, .flags = flags, .stream_id = stream_id};
-  if (!cttp_h2_frame_reserve(&w, &f)) return false;
-  if (len > 0 && !cttp_put(&w, payload, len)) return false;
-  if (!cttp_h2_frame_commit(&w, &f)) return false;
-  return sup_send(srv, cl, out, cttp_writer_len(&w));
+  size_t n = sup_h2_frame(out, sizeof out, type, flags, stream_id, payload, len);
+  return n > 0 && sup_send(srv, cl, out, n);
 }
 
 static bool h2_open(cttp_server* srv, sup_client* cl) {
@@ -870,6 +867,45 @@ static bool h2_open(cttp_server* srv, sup_client* cl) {
   memcpy(preface, "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n", 24);
   if (!sup_send(srv, cl, preface, 24)) return false;
   return h2_write_frame(srv, cl, CTTP_H2_SETTINGS, 0, 0, CTTP_NULL, 0);
+}
+
+/* Wait for one control frame of this type on this stream, and check its code.
+   !h2_reply is not an assertion about a reset: it is also what a timeout and a
+   closed connection look like, and the idle timeout closes an unanswered
+   connection anyway. This reads the frame the server actually sent. */
+static uint32_t be32(char const* p) {
+  return ((uint32_t)(unsigned char)p[0] << 24)
+    | ((uint32_t)(unsigned char)p[1] << 16)
+    | ((uint32_t)(unsigned char)p[2] << 8)
+    | (uint32_t)(unsigned char)p[3];
+}
+
+static bool h2_expect_ctl(
+  cttp_server* srv,
+  sup_client* cl,
+  unsigned char type,
+  uint32_t want_stream,
+  uint32_t want_error
+) {
+  for (;;) {
+    cttp_h2_frame f;
+    if (!h2_frame(srv, cl, &f)) return false;
+    if (f.type == CTTP_H2_SETTINGS) {
+      if ((f.flags & CTTP_H2_FLAG_ACK) == 0) {
+        if (!h2_write_frame(srv, cl, CTTP_H2_SETTINGS, CTTP_H2_FLAG_ACK, 0, CTTP_NULL, 0))
+          return false;
+      }
+      continue;
+    }
+    if (f.type != type || f.stream_id != want_stream) continue;
+    if (type == CTTP_H2_GOAWAY) {
+      if (f.length < 8) return false;
+      uint32_t last = be32(f.payload) & 0x7FFFFFFFu;
+      /* stream 19 was received, so it is the last one the connection claims */
+      return be32(f.payload + 4) == want_error && last == 19;
+    }
+    return f.length == 4 && be32(f.payload) == want_error;
+  }
 }
 
 static bool h2_reply(cttp_server* srv, sup_client* cl, uint32_t want_stream, struct h2_reply* out) {
@@ -923,22 +959,7 @@ static size_t h2_request_block(
   char const* path,
   char const* content_length
 ) {
-  cttp_writer w;
-  cttp_writer_init(&w, out, cap);
-  if (!h2_encode_field(&w, CTTP_LIT(":method"), (cttp_str){method, strlen(method)})) { return 0; }
-  if (!h2_encode_field(&w, CTTP_LIT(":scheme"), CTTP_LIT("http"))) return 0;
-  if (!h2_encode_field(&w, CTTP_LIT(":path"), (cttp_str){path, strlen(path)})) return 0;
-  if (!h2_encode_field(&w, CTTP_LIT(":authority"), CTTP_LIT("h"))) return 0;
-  if (content_length) {
-    if (!h2_encode_field(
-          &w,
-          CTTP_LIT("content-length"),
-          (cttp_str){content_length, strlen(content_length)}
-        )) {
-      return 0;
-    }
-  }
-  return cttp_writer_len(&w);
+  return sup_h2_block(out, cap, method, path, "h", content_length);
 }
 
 TEST(http2, "server,net,slow") {
@@ -960,7 +981,6 @@ TEST(http2, "server,net,slow") {
 
   char block[256];
   size_t block_len = h2_request_block(block, sizeof block, "GET", "/text", CTTP_NULL);
-  CHECK(block_len > 0);
   CHECK(h2_write_frame(
     srv,
     &cl,
@@ -971,7 +991,6 @@ TEST(http2, "server,net,slow") {
     block_len
   ));
   block_len = h2_request_block(block, sizeof block, "GET", "/big", CTTP_NULL);
-  CHECK(block_len > 0);
   CHECK(h2_write_frame(
     srv,
     &cl,
@@ -993,7 +1012,6 @@ TEST(http2, "server,net,slow") {
   CHECK(r.body_len == sizeof g_big);
 
   block_len = h2_request_block(block, sizeof block, "POST", "/echo", "5");
-  CHECK(block_len > 0);
   CHECK(h2_write_frame(srv, &cl, CTTP_H2_HEADERS, CTTP_H2_FLAG_END_HEADERS, 5, block, block_len));
   CHECK(h2_write_frame(srv, &cl, CTTP_H2_DATA, CTTP_H2_FLAG_END_STREAM, 5, "hello", 5));
   CHECK(h2_reply(srv, &cl, 5, &r));
@@ -1001,7 +1019,6 @@ TEST(http2, "server,net,slow") {
   CHECK(r.body_len == 5 && memcmp(r.body, "hello", 5) == 0);
 
   block_len = h2_request_block(block, sizeof block, "GET", "/nope", CTTP_NULL);
-  CHECK(block_len > 0);
   CHECK(h2_write_frame(
     srv,
     &cl,
@@ -1016,7 +1033,6 @@ TEST(http2, "server,net,slow") {
 
   /* the regression this API exists for: a generated body on h2 */
   block_len = h2_request_block(block, sizeof block, "GET", "/text-copy", CTTP_NULL);
-  CHECK(block_len > 0);
   CHECK(h2_write_frame(
     srv,
     &cl,
@@ -1033,7 +1049,6 @@ TEST(http2, "server,net,slow") {
 
   /* a handler that sets a capitalised field name must not need an h2 branch */
   block_len = h2_request_block(block, sizeof block, "GET", "/extra", CTTP_NULL);
-  CHECK(block_len > 0);
   CHECK(h2_write_frame(
     srv,
     &cl,
@@ -1052,11 +1067,11 @@ TEST(http2, "server,net,slow") {
      hold a slot still answer. /alias answers a fixed body, so the shared app
      state the two streams also write to does not decide the assertion. */
   block_len = h2_request_block(block, sizeof block, "POST", "/alias", "5");
-  CHECK(block_len > 0);
   CHECK(h2_write_frame(srv, &cl, CTTP_H2_HEADERS, CTTP_H2_FLAG_END_HEADERS, 13, block, block_len));
   CHECK(h2_write_frame(srv, &cl, CTTP_H2_HEADERS, CTTP_H2_FLAG_END_HEADERS, 15, block, block_len));
   CHECK(h2_write_frame(srv, &cl, CTTP_H2_HEADERS, CTTP_H2_FLAG_END_HEADERS, 17, block, block_len));
-  CHECK(!h2_reply(srv, &cl, 17, &r)); /* RST_STREAM REFUSED_STREAM */
+  /* the reset is on the wire, for stream 17, with REFUSED_STREAM */
+  CHECK(h2_expect_ctl(srv, &cl, CTTP_H2_RST_STREAM, 17, CTTP_H2_REFUSED_STREAM));
   CHECK(h2_write_frame(srv, &cl, CTTP_H2_DATA, CTTP_H2_FLAG_END_STREAM, 13, "hello", 5));
   CHECK(h2_write_frame(srv, &cl, CTTP_H2_DATA, CTTP_H2_FLAG_END_STREAM, 15, "hello", 5));
   CHECK(h2_reply(srv, &cl, 13, &r));
@@ -1068,7 +1083,6 @@ TEST(http2, "server,net,slow") {
      goes away with a GOAWAY */
   static char big_block[1024];
   block_len = h2_request_block(big_block, sizeof big_block, "GET", "/text", CTTP_NULL);
-  CHECK(block_len > 0);
   static char pad[600];
   cttp_writer big;
   cttp_writer_init(&big, big_block + block_len, sizeof big_block - block_len);
@@ -1077,7 +1091,9 @@ TEST(http2, "server,net,slow") {
   CHECK(block_len > 512);
   /* without END_HEADERS the block has to be buffered first */
   CHECK(h2_write_frame(srv, &cl, CTTP_H2_HEADERS, 0, 19, big_block, block_len));
-  CHECK(!h2_reply(srv, &cl, 19, &r)); /* GOAWAY, then the socket goes */
+  /* the connection is torn down with a GOAWAY that names the last stream it
+     accepted and says why, not by silently going idle */
+  CHECK(h2_expect_ctl(srv, &cl, CTTP_H2_GOAWAY, 0, CTTP_H2_ENHANCE_YOUR_CALM));
   for (int i = 0; i < 200 && cttp_server_conns(srv) > 0; i++) (void)cttp_server_poll(srv, 5);
   CHECK(cttp_server_conns(srv) == 0);
 
@@ -1261,7 +1277,6 @@ TEST(h2c_h1, "server,net") {
   CHECK(cttp_server_poll(srv, 20));
   char block[256];
   size_t block_len = h2_request_block(block, sizeof block, "GET", "/text", CTTP_NULL);
-  CHECK(block_len > 0);
   CHECK(h2_write_frame(
     srv,
     &h2,

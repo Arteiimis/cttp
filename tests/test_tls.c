@@ -8,6 +8,7 @@
 #include "cttp/cttp_server.h"
 #include "cttp/cttp_tls.h"
 #include "harness.h"
+#include "support.h"
 
 SUITE("tls")
 
@@ -287,13 +288,10 @@ TEST(tls_h2, "tls,net") {
   cttp_h2_hpack_init(&g_h2_hp, g_h2_table, sizeof g_h2_table);
   char preface[64];
   memcpy(preface, "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n", 24);
-  cttp_writer w;
-  cttp_writer_init(&w, preface + 24, sizeof preface - 24);
-  cttp_h2_frame settings_frame = {.type = CTTP_H2_SETTINGS};
-  CHECK(cttp_h2_frame_reserve(&w, &settings_frame));
-  CHECK(cttp_h2_frame_commit(&w, &settings_frame));
-  size_t preface_len = 24 + cttp_writer_len(&w);
-  CHECK(tls_send(srv, &cl, preface, preface_len));
+  size_t settings_len =
+    sup_h2_frame(preface + 24, sizeof preface - 24, CTTP_H2_SETTINGS, 0, 0, CTTP_NULL, 0);
+  CHECK(settings_len > 0);
+  CHECK(tls_send(srv, &cl, preface, 24 + settings_len));
 
   char block[256];
   cttp_writer bw;
@@ -303,17 +301,17 @@ TEST(tls_h2, "tls,net") {
   CHECK(h2_encode_field(&bw, CTTP_LIT(":path"), CTTP_LIT("/text")));
   CHECK(h2_encode_field(&bw, CTTP_LIT(":authority"), CTTP_LIT("localhost")));
   char frames[512];
-  cttp_writer fw;
-  cttp_writer_init(&fw, frames, sizeof frames);
-  cttp_h2_frame headers_frame = {
-    .type = CTTP_H2_HEADERS,
-    .flags = (unsigned char)(CTTP_H2_FLAG_END_HEADERS | CTTP_H2_FLAG_END_STREAM),
-    .stream_id = 1,
-  };
-  CHECK(cttp_h2_frame_reserve(&fw, &headers_frame));
-  CHECK(cttp_put(&fw, block, cttp_writer_len(&bw)));
-  CHECK(cttp_h2_frame_commit(&fw, &headers_frame));
-  CHECK(tls_send(srv, &cl, frames, cttp_writer_len(&fw)));
+  size_t frames_len = sup_h2_frame(
+    frames,
+    sizeof frames,
+    CTTP_H2_HEADERS,
+    (unsigned char)(CTTP_H2_FLAG_END_HEADERS | CTTP_H2_FLAG_END_STREAM),
+    1,
+    block,
+    cttp_writer_len(&bw)
+  );
+  CHECK(frames_len > 0);
+  CHECK(tls_send(srv, &cl, frames, frames_len));
 
   unsigned status = 0;
   char body[64];

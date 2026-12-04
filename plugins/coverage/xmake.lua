@@ -62,9 +62,17 @@ task("coverage")
       raise("coverage: llvm-profdata and llvm-cov must be on PATH")
     end
 
-    local bin = os.files("build/**/tests.exe")[1] or os.files("build/**/tests")[1]
-    if not bin then raise("coverage: build the tests first (xmake -y)") end
-    bin = path.absolute(bin)
+    local bins = os.files("build/**/tests.exe")
+    if #bins == 0 then bins = os.files("build/**/tests") end
+    if #bins == 0 then raise("coverage: build the tests first (xmake -y)") end
+    if #bins > 1 then
+      -- More than one configuration on disk: take the newest and say so. The
+      -- wrong one cannot pass silently, because the data checks below reject a
+      -- binary whose profile does not match.
+      table.sort(bins, function (a, b) return os.mtime(a) > os.mtime(b) end)
+      print("coverage: using " .. bins[1] .. " out of " .. #bins .. " test binaries")
+    end
+    local bin = path.absolute(bins[1])
 
     local raw = os.files("build/coverage/*.profraw")
     if #raw == 0 then
@@ -86,6 +94,12 @@ task("coverage")
       raise("coverage: llvm-cov produced no data")
     end
     local report = data.data[1]
+    if not report.files or #report.files == 0 then
+      raise("coverage: llvm-cov matched no source file; is " .. bin .. " instrumented?")
+    end
+    if not report.functions or #report.functions == 0 then
+      raise("coverage: llvm-cov reported no functions; the profile does not match the binary")
+    end
 
     local layers = {"core", "h2", "net", "server", "tls"}
     local acc = {}
@@ -151,6 +165,10 @@ task("coverage")
     for _, name in ipairs({"core", "h2", "net", "server", "tls", "total"}) do
       local a = acc[name]
       local floor = FLOORS[name]
+      if a.lines == 0 then
+        -- Nothing matched: without this the zero layer reports 100% and passes.
+        table.insert(failures, name .. ": no source file matched src/" .. name .. "/")
+      end
       local lines = percent(a.lines_hit, a.lines)
       local branches = percent(a.branches_hit, a.branches)
       if lines + 0.05 < floor.lines then

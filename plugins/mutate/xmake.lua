@@ -56,7 +56,7 @@ task("mutate")
       {"body-eof-consumed", "src/core/cttp_body.c", 187, "*consumed = len;", "*consumed = 0;"},
       {"reason-ok", "src/core/cttp_status.c", 0, "\"OK\"", "\"Ok\""},
       {"method-limit", "src/core/cttp_parse.c", 322, "method_len > 32", "method_len > 4096"},
-      {"version-digit", "src/core/cttp_parse.c", 335, " || p[7] < '0' || p[7] > '9'", ""},
+      {"version-digit", "src/core/cttp_parse.c", 306, " || version.data[7] > '9'", ""},
       {"keep-alive", "src/core/cttp_write.c", 156, "CTTP_H_KEEP_ALIVE ?", "!CTTP_H_KEEP_ALIVE ?"},
       {"chunk-empty", "src/core/cttp_write.c", 92, "if (payload.len == 0) {", "if (payload.len == 0 && 0) {"},
       {"window-conn", "src/h2/cttp_h2_conn.c", 277, ">= 32768", ">= 32768 * 1000"},
@@ -142,30 +142,63 @@ task("mutate")
       return ok
     end
 
-    local survivors = {}
-    local count = 0
-    for _, row in ipairs(MUTATIONS) do
-      local label, file, line, old, new = row[1], row[2], row[3], row[4], row[5]
-      if not only or wanted[label] then
-        apply(file, line, old, new)
-        -- A mutation that does not compile is a kill too: the compiler saw it.
-        local built = succeeds({"-y"})
-        local noticed = built and not succeeds({"run", "tests", "--quiet"})
-        os.execv(git, {"checkout", "--", file})
-        count = count + 1
-        if not built then
-          print(string.format("killed    %s (does not compile)", label))
-        elseif noticed then
-          print(string.format("killed    %s", label))
-        else
-          print(string.format("SURVIVED  %s (%s:%d)", label, file, line))
-          table.insert(survivors, label)
-        end
+    -- Every name asked for must exist, otherwise --only=mistyped runs nothing
+    -- and reports zero of zero killed, which reads like success.
+    if only then
+      local known = {}
+      for _, row in ipairs(MUTATIONS) do known[row[1]] = true end
+      for name in pairs(wanted) do
+        if not known[name] then raise("mutate: no mutation named '" .. name .. "'") end
       end
     end
 
+    -- The table asks a question about a green suite. Without this, a suite that
+    -- is already red (a missing OpenSSL DLL is enough) makes every row look
+    -- killed.
+    if not succeeds({"-y"}) then raise("mutate: the tree does not build") end
+    if not succeeds({"run", "tests", "--quiet"}) then
+      raise("mutate: the suite is red before any mutation; fix it first")
+    end
+
+    local survivors = {}
+    local broken = {}
+    local count = 0
+    try {
+      function ()
+        for _, row in ipairs(MUTATIONS) do
+          local label, file, line, old, new = row[1], row[2], row[3], row[4], row[5]
+          if not only or wanted[label] then
+            apply(file, line, old, new)
+            local built = succeeds({"-y"})
+            local noticed = built and not succeeds({"run", "tests", "--quiet"})
+            os.execv(git, {"checkout", "--", file})
+            count = count + 1
+            if not built then
+              -- A row the compiler rejects proves nothing about the suite.
+              print(string.format("BROKEN    %s (does not compile)", label))
+              table.insert(broken, label)
+            elseif noticed then
+              print(string.format("killed    %s", label))
+            else
+              print(string.format("SURVIVED  %s (%s:%d)", label, file, line))
+              table.insert(survivors, label)
+            end
+          end
+        end
+      end,
+      catch {
+        function (errors)
+          os.execv(git, {"checkout", "--", "."})
+          raise("mutate: aborted, the tree was restored")
+        end
+      }
+    }
+
     -- belt and braces: the tree must be exactly where it started
     os.execv(git, {"checkout", "--", "."})
+    if #broken > 0 then
+      raise("mutate: " .. #broken .. " row(s) do not compile: " .. table.concat(broken, ", "))
+    end
     if #survivors > 0 then
       raise(string.format(
         "mutate: %d of %d mutations survived: %s",

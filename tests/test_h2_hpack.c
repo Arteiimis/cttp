@@ -23,6 +23,53 @@ static char g_arena2[ARENA_CAP];
 static char g_block2[4096];
 static cttp_header g_fields2[FIELD_CAP];
 
+/* Where the decoder is allowed to point. A name or value is a view into the
+   caller's block, into the caller's arena, or at a static-table literal - and a
+   static literal is a fixed address, so the check is by identity, not by
+   "somewhere outside the dynamic table", which any wild pointer would pass.
+   The addresses are captured by decoding each static entry once. */
+#define STATIC_ENTRIES 61
+struct static_view {
+  char const* data;
+  size_t len;
+};
+static struct static_view g_static_name[STATIC_ENTRIES + 1][2];
+static bool g_static_ready;
+static char g_snap_table[TABLE_CAP];
+
+static void snap_static(void) {
+  if (g_static_ready) return;
+  g_static_ready = true;
+  for (unsigned index = 1; index <= STATIC_ENTRIES; index++) {
+    char block[2] = {(char)(0x80 | (int)index), 0};
+    cttp_h2_hpack hp;
+    cttp_h2_hpack_init(&hp, g_snap_table, sizeof g_snap_table);
+    cttp_header fields[1];
+    cttp_h2_hpack_ctx ctx = {
+      .hp = &hp,
+      .block = {.data = block, .len = 1},
+      .fields = fields,
+      .field_cap = 1,
+      .arena = g_arena2,
+      .arena_cap = sizeof g_arena2,
+    };
+    if (cttp_h2_hpack_get(&ctx) != CTTP_OK || ctx.field_count != 1) continue;
+    g_static_name[index][0] = (struct static_view){fields[0].name.data, fields[0].name.len};
+    g_static_name[index][1] = (struct static_view){fields[0].value.data, fields[0].value.len};
+  }
+}
+
+static bool in_static(cttp_str view) {
+  for (unsigned i = 1; i <= STATIC_ENTRIES; i++) {
+    for (int k = 0; k < 2; k++) {
+      if (g_static_name[i][k].data == view.data && g_static_name[i][k].len == view.len) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 static void reset(cttp_h2_hpack* hp, size_t limit) {
   memset(g_arena, 0, sizeof g_arena);
   cttp_h2_hpack_init(hp, g_table, sizeof g_table);
@@ -583,19 +630,22 @@ TEST(fuzz, "h2,fuzz") {
     CHECK(r == CTTP_OK || r == CTTP_EPROTO || r == CTTP_EOVERFLOW || r == CTTP_ELIMIT);
     CHECK(count <= FIELD_CAP);
     CHECK(used <= ARENA_CAP);
+    /* the accounting the table is written against never exceeds its capacity */
+    CHECK(hp.size <= hp.cap);
+    CHECK(hp.used <= hp.cap);
     if (r != CTTP_OK) continue;
 
-    /* A view may point into the block, the arena, or the static table, but
-       never into the mutable dynamic table: a later field of the same block can
-       evict it, which is why the decoder copies those. */
+    /* A view points into the block, into the arena, or at a static literal -
+       never into the mutable dynamic table, whose entries a later field of the
+       same block can evict. */
+    snap_static();
     for (size_t i = 0; i < count; i++) {
       cttp_str pair[2] = {g_fields[i].name, g_fields[i].value};
       for (int k = 0; k < 2; k++) {
         bool in_block = pair[k].data >= g_block && pair[k].data + pair[k].len <= g_block + len;
         bool in_arena =
           pair[k].data >= g_arena && pair[k].data + pair[k].len <= g_arena + ARENA_CAP;
-        bool in_table = pair[k].data >= g_table && pair[k].data < g_table + sizeof g_table;
-        CHECK(pair[k].len == 0 || in_block || in_arena || !in_table);
+        CHECK(pair[k].len == 0 || in_block || in_arena || in_static(pair[k]));
       }
     }
 

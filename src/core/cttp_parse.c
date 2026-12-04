@@ -309,9 +309,9 @@ static cttp_result parse_version(cttp_str version, unsigned* minor) {
   return CTTP_OK;
 }
 
-/* METHOD SP TARGET SP HTTP/1.x CRLF, all in one pass. head_scan() has already
-   established that the head is complete, so a start line that runs out of bytes
-   inside the head is malformed, never incomplete. */
+/* METHOD SP TARGET SP HTTP/1.x CRLF, all in one pass. `end` is the end of the
+   caller's buffer and head_scan() has already found CRLFCRLF inside it, so a
+   start line with no room for its version is malformed, never incomplete. */
 static cttp_result
 parse_start_line(char const* buf, char const* end, cttp_req* out, char const** next) {
   char const* p = buf;
@@ -330,16 +330,15 @@ parse_start_line(char const* buf, char const* end, cttp_req* out, char const** n
   p = tstop + 1;
   /* The shortest well-formed start line puts exactly ten bytes here. */
   if ((size_t)(end - p) < 10) return CTTP_EPROTO;
-  if (memcmp(p, "HTTP/", 5) != 0) return CTTP_EPROTO;
-  if (p[5] != '1') return CTTP_EUNSUPPORTED;
-  if (p[6] != '.' || p[7] < '0' || p[7] > '9') return CTTP_EPROTO;
+  unsigned minor = 0;
+  cttp_result v = parse_version((cttp_str){.data = p, .len = 8}, &minor);
+  if (v != CTTP_OK) return v;
   if (p[8] != '\r' || p[9] != '\n') return CTTP_EPROTO;
 
   out->token = (cttp_str){.data = method, .len = method_len};
   out->method = cttp_method_of(out->token);
   out->target = (cttp_str){.data = tstart, .len = (size_t)(tstop - tstart)};
-  /* A higher minor version than we speak is processed as HTTP/1.1. */
-  out->minor = p[7] >= '1' ? 1u : 0u;
+  out->minor = minor;
   *next = p + 10;
   return CTTP_OK;
 }

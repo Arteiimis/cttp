@@ -406,7 +406,6 @@ int harness_run(int argc, char* argv[]) {
     if (open != CTTP_NULL && open->teardown != CTTP_NULL) open->teardown();
   }
 
-  if (sel.list) return 0;
   if (selected == 0) {
     fprintf(stderr, "tests: no test matched\n");
     return 2;
@@ -415,5 +414,8 @@ int harness_run(int argc, char* argv[]) {
     fprintf(stderr, "tests: --expect=%ld but %d tests were selected\n", sel.expect, selected);
     return 2;
   }
+  /* --list answers the same question -- what would run -- so it is checked the
+     same way: a selector that matches nothing is a mistake, not an empty list. */
+  if (sel.list) return 0;
   return harness_report();
 }

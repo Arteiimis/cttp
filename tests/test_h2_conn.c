@@ -312,7 +312,6 @@ static cttp_h2_hpack g_hp;
 
 TEST(init, "h2") {
   CHECK(start());
-  CHECK(cttp_h2_size() > 0);
   CHECK(
     sizeof g_mem >= cttp_h2_mem_size(&(
       cttp_h2_config

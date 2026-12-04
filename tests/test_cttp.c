@@ -478,7 +478,9 @@ TEST(writer, "core") {
   CHECK(cttp_head_put(&w, &request));
   CHECK(cttp_writer_err(&w) == CTTP_OK);
   buf[cttp_writer_len(&w)] = '\0';
-  CHECK(cttp_writer_len(&w) == strlen(buf));
+  CHECK(strncmp(buf, "GET /a?b=2 HTTP/1.1\r\n", 20) == 0);
+  CHECK(strstr(buf, "Host: example.com\r\n") != CTTP_NULL);
+  CHECK(strstr(buf, "Server: cttp\r\n") != CTTP_NULL);
 
   cttp_header fields[8];
   cttp_req req;

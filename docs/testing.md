@@ -118,6 +118,8 @@ The file joins the build by existing. Three things to keep in mind: `SUITE` must
 xmake f -c -y -m debug --policies=build.ccache:n \
   --cflags="-fprofile-instr-generate -fcoverage-mapping" \
   --ldflags="-fprofile-instr-generate"
+rm -rf build          # objects built without the flags are not rebuilt in place
+xmake -y
 mkdir -p build/coverage
 LLVM_PROFILE_FILE=$PWD/build/coverage/%p.profraw xmake run tests
 xmake coverage --check        # add --html for build/coverage/html
@@ -127,11 +129,13 @@ xmake coverage --check        # add --html for build/coverage/html
 
 An instrumented build and a normal one do not share objects: `xmake f -c` clears the configuration and keeps the compiled files, so a `cttp.lib` built with `-fprofile-instr-generate` still references `__llvm_profile_runtime` after the next configure and `xmake nodeps` reports it as a platform symbol. Remove `build/` before going back.
 
-The gate is three rules. Every layer's lines and branches are above a floor stored in `plugins/coverage/xmake.lua`; the floors only go up, in the same commit that raises coverage. Every function defined in `src/**/*.c` ran at least once, with no allowlist. And the profile is measured on one configuration only (clang, debug, SSE2 available): merging a `-mno-sse2` profile into it changes CFG hashes, so that row keeps testing without reporting coverage.
+The gate is three rules. Every layer's lines and branches are above a floor stored in `plugins/coverage/xmake.lua`; the floors only go up, in the same commit that raises coverage. Every function defined in `src/**/*.c` ran at least once. And a layer that matched no source file at all is a failure rather than a quiet 100%, because that is what a mistyped path or an uninstrumented binary looks like. There is no allowlist: the function rule holds with nothing in it, so a name in it would only mean a function that nothing calls.
 
-Two limits are deliberate. There is no per-test isolation: a crash takes the run with it, so CI runs the suite in two steps, `--not-tag=net` and then `--tag=net`, and a crash in the socket layer still reports the parser result. And nothing is parallel or forked for a timeout, because Windows has no fork and the whole run is under two seconds; `--tag` is the blast-radius tool when a test hangs.
+The profile is measured on one configuration (clang, debug, SSE2 available). Merging a `-mno-sse2` profile into it changes CFG hashes, so that row keeps testing without reporting coverage.
 
-The clock is the one source of flake: `idle_timeout`, `slow_reader` and `stream_source` wait for real milliseconds. Their budgets are derived from the configured timeouts rather than written as magic numbers, and `--repeat=20` on the slow tags is how a test that only fails under load is found by hand: `xmake run tests --tag=slow --repeat=20` runs the same selection twenty times and reports the accumulated checks.
+Two limits are deliberate. There is no per-test isolation: a crash takes the run with it, so CI runs the suite in two steps, `--not-tag=net` and then `--tag=net`, and a crash in the socket layer still reports the parser result. And nothing is parallel or forked for a timeout, because Windows has no fork and the binary is done in 1.3 s; `--tag` is the blast-radius tool when a test hangs.
+
+The clock is the one source of flake: `idle_timeout`, `slow_reader` and `stream_source` wait for real milliseconds. What they wait for is named (`TEST_IDLE_MS`, `TEST_READ_MS`) and the derived bounds come from those, though the socket helpers still carry one fixed five-second deadline, which is a limit on a hang rather than a timing assumption. `--repeat=20` on the slow tags is how a test that only fails under load is found by hand: `xmake run tests --tag=slow --repeat=20` runs the same selection twenty times and reports the accumulated checks.
 
 ## 8. What the harness does not do
 

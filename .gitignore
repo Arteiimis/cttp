@@ -3,6 +3,9 @@
 build/
 compile_commands.json
 
+# A profile written by an instrumented binary run without LLVM_PROFILE_FILE
+*.profraw
+
 # clice index cache: about a gigabyte, and its owner file names this checkout
 .clice/
 
