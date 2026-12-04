@@ -1,0 +1,181 @@
+-- Coverage report and gate for the layering the project already has.
+--
+-- Configure with instrumentation first:
+--   xmake f -c -y -m debug --policies=build.ccache:n \
+--     --cflags="-fprofile-instr-generate -fcoverage-mapping" \
+--     --ldflags="-fprofile-instr-generate"
+--   mkdir -p build/coverage
+--   LLVM_PROFILE_FILE=$PWD/build/coverage/%p.profraw xmake run tests
+--
+-- Every build.ccache must be off: with it xmake compiles a preprocessed
+-- translation unit whose name is not the source file, so llvm-cov attributes
+-- the OpenSSL headers' inline bodies to cttp_tls.c and reports it at 16% with
+-- 670 "functions". Turning the cache off puts the numbers back (this is not a
+-- coverage improvement, it is the same code measured honestly).
+--
+-- The floors only go up. A change that raises coverage raises the floor in the
+-- same commit; a change that lowers it has to explain itself in review.
+
+task("coverage")
+  set_category("plugin")
+  set_menu {
+    usage = "xmake coverage [--check] [--html]",
+    description = "Report test coverage per layer, and gate it when asked.",
+    options = {
+      {nil, "check", "k", nil, "Fail when a layer is below its floor."},
+      {nil, "html", "k", nil, "Also write an HTML report to build/coverage/html."}
+    }
+  }
+  on_run(function ()
+    import("core.base.json")
+    import("core.base.option")
+    local check = option.get("check")
+    local html = option.get("html")
+
+    -- Per layer, in percent. Measured on clang-19 / Linux at the time of
+    -- writing; the floors sit a point or two under, because a different
+    -- compiler or platform moves the denominators.
+    local FLOORS = {
+      core   = {lines = 95, branches = 81},
+      h2     = {lines = 94, branches = 68},
+      net    = {lines = 88, branches = 58},
+      server = {lines = 90, branches = 67},
+      tls    = {lines = 88, branches = 60},
+      total  = {lines = 93, branches = 72}
+    }
+
+    local function in_path(name)
+      local exts = is_host("windows") and {".exe", ""} or {""}
+      for dir in (os.getenv("PATH") or ""):gmatch(is_host("windows") and "[^;]+" or "[^:]+") do
+        for _, ext in ipairs(exts) do
+          local p = path.join(dir, name .. ext)
+          if os.isfile(p) then return p end
+        end
+      end
+      return nil
+    end
+
+    local profdata = in_path("llvm-profdata")
+    local cov = in_path("llvm-cov")
+    if not profdata or not cov then
+      raise("coverage: llvm-profdata and llvm-cov must be on PATH")
+    end
+
+    local bin = os.files("build/**/tests.exe")[1] or os.files("build/**/tests")[1]
+    if not bin then raise("coverage: build the tests first (xmake -y)") end
+    bin = path.absolute(bin)
+
+    local raw = os.files("build/coverage/*.profraw")
+    if #raw == 0 then
+      raise("coverage: no profile data; run the suite with\n"
+        .. "  LLVM_PROFILE_FILE=$PWD/build/coverage/%p.profraw xmake run tests")
+    end
+    local merged = path.absolute("build/coverage/tests.profdata")
+    local merge_args = {"merge", "-sparse"}
+    for _, file in ipairs(raw) do table.insert(merge_args, path.absolute(file)) end
+    table.insert(merge_args, "-o")
+    table.insert(merge_args, merged)
+    os.execv(profdata, merge_args)
+
+    -- Absolute paths on both sides: a relative -instr-profile is taken apart by
+    -- llvm-cov on Windows ("could not read profile data").
+    local text = os.iorunv(cov, {"export", bin, "-instr-profile=" .. merged, "-summary-only"})
+    local data = json.decode(text)
+    if not data or not data.data or not data.data[1] then
+      raise("coverage: llvm-cov produced no data")
+    end
+    local report = data.data[1]
+
+    local layers = {"core", "h2", "net", "server", "tls"}
+    local acc = {}
+    for _, name in ipairs(layers) do
+      acc[name] = {lines = 0, lines_hit = 0, branches = 0, branches_hit = 0,
+                   functions = 0, functions_hit = 0}
+    end
+    acc.total = {lines = 0, lines_hit = 0, branches = 0, branches_hit = 0,
+                 functions = 0, functions_hit = 0}
+
+    for _, file in ipairs(report.files) do
+      local name = file.filename:gsub("\\", "/")
+      local layer = nil
+      for _, candidate in ipairs(layers) do
+        if name:find("/src/" .. candidate .. "/", 1, true) then layer = candidate end
+      end
+      if layer then
+        for _, target in ipairs({acc[layer], acc.total}) do
+          target.lines = target.lines + file.summary.lines.count
+          target.lines_hit = target.lines_hit + file.summary.lines.covered
+          target.branches = target.branches + file.summary.branches.count
+          target.branches_hit = target.branches_hit + file.summary.branches.covered
+          target.functions = target.functions + file.summary.functions.count
+          target.functions_hit = target.functions_hit + file.summary.functions.covered
+        end
+      end
+    end
+
+    local function percent(hit, count)
+      if count == 0 then return 100.0 end
+      return 100.0 * hit / count
+    end
+
+    print("layer   lines                  branches                functions")
+    for _, name in ipairs({"core", "h2", "net", "server", "tls", "total"}) do
+      local a = acc[name]
+      print(string.format(
+        "%-7s %5.1f%% (%d/%d)   %5.1f%% (%d/%d)   %d/%d",
+        name,
+        percent(a.lines_hit, a.lines), a.lines_hit, a.lines,
+        percent(a.branches_hit, a.branches), a.branches_hit, a.branches,
+        a.functions_hit, a.functions
+      ))
+    end
+
+    -- The gate that keeps a whole function from rotting untested: every
+    -- function defined in src/**/*.c must run at least once.
+    local dead = {}
+    for _, fn in ipairs(report.functions or {}) do
+      if fn.count == 0 and fn.filenames and fn.filenames[1] then
+        local name = fn.filenames[1]:gsub("\\", "/")
+        if name:find("/src/", 1, true) and name:endswith(".c") then
+          table.insert(dead, fn.name .. " (" .. name .. ")")
+        end
+      end
+    end
+    if #dead > 0 then
+      print("never executed in src:")
+      for _, name in ipairs(dead) do print("  " .. name) end
+    end
+
+    local failures = {}
+    for _, name in ipairs({"core", "h2", "net", "server", "tls", "total"}) do
+      local a = acc[name]
+      local floor = FLOORS[name]
+      local lines = percent(a.lines_hit, a.lines)
+      local branches = percent(a.branches_hit, a.branches)
+      if lines + 0.05 < floor.lines then
+        table.insert(failures, string.format("%s lines %.1f%% < %d%%", name, lines, floor.lines))
+      end
+      if branches + 0.05 < floor.branches then
+        table.insert(failures, string.format("%s branches %.1f%% < %d%%",
+          name, branches, floor.branches))
+      end
+    end
+    if #dead > 0 then
+      table.insert(failures, string.format("%d src functions never ran", #dead))
+    end
+
+    if #failures > 0 then
+      for _, line in ipairs(failures) do print("coverage: " .. line) end
+      if check then
+        raise("coverage: below the floor (" .. #failures .. " failure(s))")
+      end
+      print("coverage: below the floor, but --check was not given")
+    end
+
+    if html then
+      os.tryrm("build/coverage/html")
+      os.execv(cov, {"show", bin, "-instr-profile=" .. merged,
+        "-format=html", "-output-dir=" .. path.absolute("build/coverage/html"), "src"})
+      print("coverage: html in build/coverage/html/index.html")
+    end
+  end)

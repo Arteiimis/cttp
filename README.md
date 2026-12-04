@@ -118,10 +118,11 @@ Without a context, `http2` means h2c by prior knowledge.
 ```sh
 xmake                     # clang, -std=c23: five libraries and the test binary
 xmake --all               # add the examples and the benchmarks
-xmake run tests           # every test, in about 2.4 s
+xmake run tests           # every test, 100 of them, in about 2.5 s
 xmake run tests --tag=tls # one tag out of the vocabulary, see docs/testing.md
 xmake run tests --list    # what a selector would run, without running it
 xmake nodeps              # the core archive names no platform symbol
+xmake coverage --check    # per-layer coverage of an instrumented build, see docs/testing.md
 xmake run http_server 8099                        # h1 and h2c
 xmake run http_server 8099 tests/cert.pem tests/key.pem   # h1 and h2 over TLS
 xmake f -m release && xmake run bench_parse && xmake run bench_server

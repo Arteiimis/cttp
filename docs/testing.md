@@ -7,10 +7,12 @@ Status: one binary, `tests`, with one macro per test and a tag selector on the c
 `tests/xmake.lua` builds `tests` from `tests/*.c`: the harness, `main.c` and one file per suite. `main.c` names no test and no file, so a new `tests/foo.c` adds a suite without touching the build or any list.
 
 ```
-xmake run tests                      every test, about 2.4 s
+xmake run tests                      every test, 100 of them, about 2.5 s
 xmake run tests --tag=tls            what the tag names
 xmake run tests --list-tags          the vocabulary, with counts
 ```
+
+The binary itself takes 1.3 s of that; the rest is xmake starting up and rebuilding nothing.
 
 The binary links every layer, TLS included, so the OpenSSL runtime DLLs must be reachable when *any* test runs, not just the TLS ones. `cttp_tls` supplies the link flags; the DLL directory comes from `CTTP_OPENSSL`, which has no default and must be set on Windows, and is added to `PATH` through `add_runenvs` on the `tests` target, because runenvs do not inherit from a dependency.
 
@@ -48,18 +50,24 @@ The vocabulary is closed, seven tags, one bit each in `TAG_NAMES` (`tests/harnes
 
 A tag outside this list is a usage error, and adding one is a one-line change to `TAG_NAMES`. That is deliberate: free-form tags rot into `misc` and `other` within a release or two. A test carries as many tags as apply: `TEST(fuzz, "h2,fuzz")`, `TEST(slow_reader, "server,net,slow")`.
 
-`--not-tag=net` is the useful one during development: no socket is opened and the run drops from about 2.4 s to 0.03 s, which is the fastest way to check the parsers.
+The table above explains what each bit means. `TAG_NAMES` in `tests/harness.c` is the vocabulary itself, and `xmake run tests --list-tags` prints the current count for every tag, so the two cannot drift into disagreeing about what exists.
+
+`--not-tag=net` is the useful one during development: no socket is opened and the run drops from 1.3 s to 0.09 s, which is the fastest way to check the parsers.
 
 ## 4. Command line
 
 ```
 usage: tests [--tag=list] [--not-tag=list] [--name=text] [--list] [--list-tags]
+             [--quiet] [--expect=N] [--repeat=N]
 
   --tag=a,b      run only the tests carrying one of these tags
   --not-tag=a,b  drop the tests carrying one of these tags
   --name=text    run only the tests whose suite/name contains text
   --list         print the selected tests and their tags, run nothing
   --list-tags    print the vocabulary and how many tests carry each tag
+  --quiet        print failures and the final line only
+  --expect=N     exit 2 unless exactly N tests were selected
+  --repeat=N     run the selection N times
 ```
 
 | rule | behaviour |
@@ -71,6 +79,8 @@ usage: tests [--tag=list] [--not-tag=list] [--name=text] [--list] [--list-tags]
 | `--flag=value` or `--flag value` | both, since xmake forwards `argv` untouched |
 | a bare `--` | ignored |
 | unknown tag, empty tag, no match, unknown flag | exit 2 with a message |
+| `--expect=N` and a different count | exit 2, so a suite that silently lost a file is never green |
+| `--quiet` | the per-check ok lines are suppressed; failures still go to stderr |
 
 Exit codes: `0` every selected test passed, `1` at least one check failed, `2` the selection itself was wrong. `xmake run tests --tag=tpyo` therefore fails instead of reporting a green run of nothing.
 
@@ -100,6 +110,27 @@ TEST(bar, "core") {
 
 The file joins the build by existing. Three things to keep in mind: `SUITE` must come before the first `TEST` in the file (otherwise the compiler reports `g_suite` as undeclared); a `TEST` name may repeat across files because the printed and selected name is `suite/name`, but not inside one file, and a duplicate `suite/name` stops the run; and the tag string is mandatory.
 
-## 7. What the harness does not do
+## 7. Coverage, flake hunting, blast radius
 
-No allocation: the registry is a static array of pointers, capped at `HARNESS_TESTS` (256), and exceeding it is a startup error, not a silent drop. No per-test isolation: a crash takes the run with it, which is what the old per-suite binaries did too, only wider - `--tag` narrows the blast radius. No parallelism, no reporter plugins, no config files: the exit code is the verdict and the printed lines are the report, as before.
+`xmake coverage` prints line, branch and function coverage per layer from an instrumented build, and `--check` turns the numbers into a gate. The build has to be instrumented by hand, because the flags are not something the default build should carry:
+
+```sh
+xmake f -c -y -m debug --policies=build.ccache:n \
+  --cflags="-fprofile-instr-generate -fcoverage-mapping" \
+  --ldflags="-fprofile-instr-generate"
+mkdir -p build/coverage
+LLVM_PROFILE_FILE=$PWD/build/coverage/%p.profraw xmake run tests
+xmake coverage --check        # add --html for build/coverage/html
+```
+
+`--policies=build.ccache:n` is not optional. With the build cache on, xmake compiles a preprocessed translation unit whose name is not the source file, and llvm-cov then attributes the OpenSSL headers' inline bodies to `cttp_tls.c`: that file reports 16% and 670 "functions" instead of 90% and 12. Same code, wrong attribution.
+
+The gate is three rules. Every layer's lines and branches are above a floor stored in `plugins/coverage/xmake.lua`; the floors only go up, in the same commit that raises coverage. Every function defined in `src/**/*.c` ran at least once, with no allowlist. And the profile is measured on one configuration only (clang, debug, SSE2 available): merging a `-mno-sse2` profile into it changes CFG hashes, so that row keeps testing without reporting coverage.
+
+Two limits are deliberate. There is no per-test isolation: a crash takes the run with it, so CI runs the suite in two steps, `--not-tag=net` and then `--tag=net`, and a crash in the socket layer still reports the parser result. And nothing is parallel or forked for a timeout, because Windows has no fork and the whole run is under two seconds; `--tag` is the blast-radius tool when a test hangs.
+
+The clock is the one source of flake: `idle_timeout`, `slow_reader` and `stream_source` wait for real milliseconds. Their budgets are derived from the configured timeouts rather than written as magic numbers, and a nightly job runs `--tag=slow,net --repeat=20` to catch a test that only fails under load. `--repeat=N` runs the same selection N times and reports the accumulated checks, which is the cheapest way to reproduce that by hand.
+
+## 8. What the harness does not do
+
+No allocation: the registry is a static array of pointers, capped at `HARNESS_TESTS` (320), and exceeding it is a startup error, not a silent drop. No per-test isolation: a crash takes the run with it, which is what the old per-suite binaries did too, only wider - `--tag` narrows the blast radius, and section 7 says why that stands. No parallelism, no reporter plugins, no config files: the exit code is the verdict and the printed lines are the report, as before.
