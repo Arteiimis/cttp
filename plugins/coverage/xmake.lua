@@ -33,9 +33,10 @@ task("coverage")
     local html = option.get("html")
 
     -- Per layer, in percent. Measured on clang-23 / Windows with the suite as
-    -- it stands (core 96.9/83.0, h2 96.8/71.6, net 91.6/63.2, server 92.4/69.4,
-    -- tls 90.3/62.9, total 95.3/74.1); the floors sit a point or two under,
-    -- because a different compiler or platform moves the denominators.
+    -- it stands (core 96.9/83.4, h2 96.8/71.6, net 91.6/63.2, server 92.4/69.4,
+    -- tls 90.3/62.9, total 95.3/74.2, regions 87.9); the floors sit a point or
+    -- two under, because a different compiler or platform moves the
+    -- denominators.
     local FLOORS = {
       core   = {lines = 95, branches = 81},
       h2     = {lines = 94, branches = 69},
@@ -88,7 +89,9 @@ task("coverage")
 
     -- Absolute paths on both sides: a relative -instr-profile is taken apart by
     -- llvm-cov on Windows ("could not read profile data").
-    local text = os.iorunv(cov, {"export", bin, "-instr-profile=" .. merged, "-summary-only"})
+    -- No -summary-only: it drops the per-function list, which is what the
+    -- zero-execution rule needs. The file rows carry the summaries either way.
+    local text = os.iorunv(cov, {"export", bin, "-instr-profile=" .. merged})
     local data = json.decode(text)
     if not data or not data.data or not data.data[1] then
       raise("coverage: llvm-cov produced no data")
@@ -105,10 +108,10 @@ task("coverage")
     local acc = {}
     for _, name in ipairs(layers) do
       acc[name] = {lines = 0, lines_hit = 0, branches = 0, branches_hit = 0,
-                   functions = 0, functions_hit = 0}
+                   regions = 0, regions_hit = 0, functions = 0, functions_hit = 0}
     end
     acc.total = {lines = 0, lines_hit = 0, branches = 0, branches_hit = 0,
-                 functions = 0, functions_hit = 0}
+                 regions = 0, regions_hit = 0, functions = 0, functions_hit = 0}
 
     for _, file in ipairs(report.files) do
       local name = file.filename:gsub("\\", "/")
@@ -122,6 +125,8 @@ task("coverage")
           target.lines_hit = target.lines_hit + file.summary.lines.covered
           target.branches = target.branches + file.summary.branches.count
           target.branches_hit = target.branches_hit + file.summary.branches.covered
+          target.regions = target.regions + file.summary.regions.count
+          target.regions_hit = target.regions_hit + file.summary.regions.covered
           target.functions = target.functions + file.summary.functions.count
           target.functions_hit = target.functions_hit + file.summary.functions.covered
         end
@@ -133,14 +138,15 @@ task("coverage")
       return 100.0 * hit / count
     end
 
-    print("layer   lines                  branches                functions")
+    print("layer   lines                  branches                regions                 functions")
     for _, name in ipairs({"core", "h2", "net", "server", "tls", "total"}) do
       local a = acc[name]
       print(string.format(
-        "%-7s %5.1f%% (%d/%d)   %5.1f%% (%d/%d)   %d/%d",
+        "%-7s %5.1f%% (%d/%d)   %5.1f%% (%d/%d)   %5.1f%% (%d/%d)   %d/%d",
         name,
         percent(a.lines_hit, a.lines), a.lines_hit, a.lines,
         percent(a.branches_hit, a.branches), a.branches_hit, a.branches,
+        percent(a.regions_hit, a.regions), a.regions_hit, a.regions,
         a.functions_hit, a.functions
       ))
     end

@@ -112,7 +112,7 @@ The file joins the build by existing. Three things to keep in mind: `SUITE` must
 
 ## 7. Coverage, flake hunting, blast radius
 
-`xmake coverage` prints line, branch and function coverage per layer from an instrumented build, and `--check` turns the numbers into a gate. The build has to be instrumented by hand, because the flags are not something the default build should carry:
+`xmake coverage` prints line, branch, region and function coverage per layer from an instrumented build, and `--check` turns the numbers into a gate. The build has to be instrumented by hand, because the flags are not something the default build should carry:
 
 ```sh
 xmake f -c -y -m debug --policies=build.ccache:n \
