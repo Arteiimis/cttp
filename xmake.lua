@@ -2,18 +2,37 @@ add_rules("mode.debug", "mode.release")
 add_rules("plugin.compile_commands.autoupdate", {outputdir = "./build"})
 
 set_languages("c23")
-set_toolchains("clang")
+
+-- clang stays the default; the option exists so the same tree builds under gcc
+-- and MSVC. The choice is recorded in the build directory, so one `xmake f
+-- --cttp_toolchain=msvc` holds until the next configure.
+option("cttp_toolchain")
+    set_default("clang")
+    set_values("clang", "gcc", "msvc")
+option_end()
+
+set_toolchains(get_config("cttp_toolchain"))
 
 add_plugindirs("plugins")
 
--- Every target shares this warning set, so it stays a rule.
+-- Every target shares this warning set, so it stays a rule. on_config rather
+-- than on_load: the compiler is not resolved until the target is configured,
+-- and MSVC spells the same intent /W4.
 rule("cttp.warnings")
-  on_load(function (target)
+  on_config(function (target)
+    if target:has_tool("cc", "cl") then
+      target:add("cflags", "/W4", {force = true})
+      return
+    end
     for _, flag in ipairs({
       "-Wall", "-Wextra", "-Wpedantic", "-Wshadow", "-Wstrict-prototypes",
       "-Wmissing-prototypes", "-Wvla", "-Wcast-qual", "-Wundef", "-Wconversion"
     }) do
       target:add("cflags", flag, {force = true})
+    end
+    if target:has_tool("cc", "clang") then
+      -- OpenSSL headers use __extension__, which -Wpedantic reports.
+      target:add("cflags", "-Wno-language-extension-token", {force = true})
     end
   end)
 
@@ -65,9 +84,10 @@ target("cttp_net")
     add_files("src/net/cttp_net_posix.c")
   end
 
--- TLS: OpenSSL glue, optional. On Windows the prefix is the environment and
--- nothing else: CTTP_OPENSSL must name an install with include/ and
--- lib/VC/x64/MD/, and the runtime DLLs stay in that prefix.
+-- TLS: OpenSSL glue, optional. The prefix comes from CTTP_OPENSSL on every
+-- platform: on Windows there is no other place to look, and on POSIX it is how a
+-- developer or a CI runner points at a brew or a custom build. Unset on POSIX
+-- means the system headers and the system ssl/crypto.
 local cttp_openssl = os.getenv("CTTP_OPENSSL")
 
 cttp_library("cttp_tls", "src/tls", "cttp_net")
@@ -88,9 +108,14 @@ target("cttp_tls")
     add_linkdirs(prefix .. "/lib/VC/x64/MD", {public = true})
     add_links("libssl", "libcrypto", {public = true})
     add_runenvs("PATH", prefix .. ";" .. prefix .. "/bin", {prefix = true})
-    -- OpenSSL headers use __extension__, which -Wpedantic reports.
-    add_cxflags("-Wno-language-extension-token", {force = true})
   else
+    if cttp_openssl then
+      add_includedirs(cttp_openssl .. "/include", {public = true})
+      add_linkdirs(cttp_openssl .. "/lib", {public = true})
+      if os.isdir(cttp_openssl .. "/lib64") then
+        add_linkdirs(cttp_openssl .. "/lib64", {public = true})
+      end
+    end
     add_links("ssl", "crypto", {public = true})
   end
 
