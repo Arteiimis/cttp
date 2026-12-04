@@ -125,6 +125,8 @@ xmake coverage --check        # add --html for build/coverage/html
 
 `--policies=build.ccache:n` is not optional. With the build cache on, xmake compiles a preprocessed translation unit whose name is not the source file, and llvm-cov then attributes the OpenSSL headers' inline bodies to `cttp_tls.c`: that file reports 16% and 670 "functions" instead of 90% and 12. Same code, wrong attribution.
 
+An instrumented build and a normal one do not share objects: `xmake f -c` clears the configuration and keeps the compiled files, so a `cttp.lib` built with `-fprofile-instr-generate` still references `__llvm_profile_runtime` after the next configure and `xmake nodeps` reports it as a platform symbol. Remove `build/` before going back.
+
 The gate is three rules. Every layer's lines and branches are above a floor stored in `plugins/coverage/xmake.lua`; the floors only go up, in the same commit that raises coverage. Every function defined in `src/**/*.c` ran at least once, with no allowlist. And the profile is measured on one configuration only (clang, debug, SSE2 available): merging a `-mno-sse2` profile into it changes CFG hashes, so that row keeps testing without reporting coverage.
 
 Two limits are deliberate. There is no per-test isolation: a crash takes the run with it, so CI runs the suite in two steps, `--not-tag=net` and then `--tag=net`, and a crash in the socket layer still reports the parser result. And nothing is parallel or forked for a timeout, because Windows has no fork and the whole run is under two seconds; `--tag` is the blast-radius tool when a test hangs.
