@@ -1,0 +1,221 @@
+name: ci
+
+# Four compilers on three operating systems, plus the two checks that are not a
+# build: the format gate and the sanitizer run. Every row builds the library,
+# runs the suite and proves the core archive names no platform symbol, because a
+# compiler that only *builds* this tree has already shipped a broken parser once
+# (MSVC: __BYTE_ORDER__ is missing, so the SWAR scan reversed its byte order and
+# every parsed view landed outside the caller's buffer).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    name: clang-format
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      # The version is pinned on purpose: clang-format's output changes between
+      # majors, so an unpinned gate eventually disagrees with the tree.
+      - name: install clang-format 23
+        run: |
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm.gpg
+          echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/noble/ llvm-toolchain-noble-23 main" | sudo tee /etc/apt/sources.list.d/llvm.list >/dev/null
+          sudo apt-get update -q
+          sudo apt-get install -y clang-format-23
+      - name: every file matches .clang-format
+        run: git ls-files -z '*.c' '*.h' | xargs -0 clang-format-23 --dry-run --Werror
+
+  linux:
+    name: linux ${{ matrix.cc }}-${{ matrix.version }} ${{ matrix.mode }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # -fno-stack-protector: Ubuntu's gcc hardens by default, which puts
+          # __stack_chk_fail in the archive. -fno-builtin-bcmp: clang and gcc
+          # turn memcmp(...) == 0 into a bcmp call at -O2. Neither is a call the
+          # library makes; both would trip the nodeps check.
+          - { cc: clang, version: '19', mode: debug,   flags: '-Werror -fno-stack-protector -fno-builtin-bcmp' }
+          - { cc: clang, version: '23', mode: release, flags: '-Werror -fno-stack-protector -fno-builtin-bcmp' }
+          - { cc: gcc,   version: '14', mode: release, flags: '-Werror -fno-stack-protector' }
+          - { cc: gcc,   version: '15', mode: debug,   flags: '-Werror -fno-stack-protector' }
+    steps:
+      - uses: actions/checkout@v7
+      - name: toolchain
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y libssl-dev
+          mkdir -p "$HOME/bin"
+          if [ "${{ matrix.cc }}" = clang ]; then
+            curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm.gpg
+            echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/noble/ llvm-toolchain-noble-${{ matrix.version }} main" | sudo tee /etc/apt/sources.list.d/llvm.list >/dev/null
+            sudo apt-get update -q
+            sudo apt-get install -y clang-${{ matrix.version }} llvm-${{ matrix.version }} lld-${{ matrix.version }}
+            for t in clang clang++ llvm-ar llvm-nm llvm-ranlib; do
+              ln -sf "/usr/bin/$t-${{ matrix.version }}" "$HOME/bin/$t"
+            done
+          else
+            sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
+            sudo apt-get update -q
+            sudo apt-get install -y gcc-${{ matrix.version }}
+            ln -sf "/usr/bin/gcc-${{ matrix.version }}" "$HOME/bin/gcc"
+            ln -sf "/usr/bin/g++-${{ matrix.version }}" "$HOME/bin/g++"
+          fi
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+          "$HOME/bin/${{ matrix.cc }}" --version | head -1
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: latest
+      - name: build, test, nodeps
+        run: |
+          xmake f -c -y --cttp_toolchain=${{ matrix.cc }} -m ${{ matrix.mode }} --cflags="${{ matrix.flags }}"
+          xmake -y
+          xmake run tests
+          xmake nodeps
+      - name: examples and benchmarks
+        if: matrix.cc == 'clang' && matrix.version == '23'
+        run: xmake --all -y
+
+  linux-arm64:
+    name: linux arm64 clang-19
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - name: toolchain
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y libssl-dev
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm.gpg
+          echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/noble/ llvm-toolchain-noble-19 main" | sudo tee /etc/apt/sources.list.d/llvm.list >/dev/null
+          sudo apt-get update -q
+          sudo apt-get install -y clang-19 llvm-19 lld-19
+          mkdir -p "$HOME/bin"
+          for t in clang clang++ llvm-ar llvm-nm llvm-ranlib; do
+            ln -sf "/usr/bin/$t-19" "$HOME/bin/$t"
+          done
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: latest
+      - name: build, test, nodeps
+        run: |
+          xmake f -c -y --cttp_toolchain=clang -m release --cflags="-Werror -fno-stack-protector -fno-builtin-bcmp"
+          xmake -y
+          xmake run tests
+          xmake nodeps
+
+  sanitize:
+    name: linux clang-19 asan+ubsan
+    runs-on: ubuntu-24.04
+    env:
+      # UBSan only warns by default; halt_on_error makes the run fail instead.
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+    steps:
+      - uses: actions/checkout@v7
+      - name: toolchain
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y libssl-dev
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm.gpg
+          echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/noble/ llvm-toolchain-noble-19 main" | sudo tee /etc/apt/sources.list.d/llvm.list >/dev/null
+          sudo apt-get update -q
+          sudo apt-get install -y clang-19 llvm-19 lld-19
+          mkdir -p "$HOME/bin"
+          for t in clang clang++ llvm-ar llvm-nm llvm-ranlib; do
+            ln -sf "/usr/bin/$t-19" "$HOME/bin/$t"
+          done
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: latest
+      - name: build and test under asan and ubsan
+        run: |
+          xmake f -c -y --cttp_toolchain=clang -m debug --cflags="-Werror" --policies=build.sanitizer.address,build.sanitizer.undefined
+          xmake -y
+          xmake run tests
+
+  windows:
+    name: windows ${{ matrix.tc }}
+    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # LLVM comes from chocolatey rather than the image so the version is
+          # not whatever the runner happened to bake in: constexpr needs 19.
+          - { tc: clang, mode: debug,   flags: '-Werror' }
+          - { tc: msvc,  mode: release, flags: '/WX' }
+    steps:
+      - uses: actions/checkout@v7
+      - name: toolchain
+        shell: pwsh
+        run: |
+          choco install llvm openssl -y --no-progress
+          "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "CTTP_OPENSSL=C:\Program Files\OpenSSL-Win64" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: latest
+      - name: build, test, nodeps
+        shell: pwsh
+        run: |
+          clang --version | Select-Object -First 1
+          xmake f -c -y --cttp_toolchain=${{ matrix.tc }} -m ${{ matrix.mode }} --cflags="${{ matrix.flags }}"
+          xmake -y
+          xmake run tests
+          xmake nodeps
+
+  macos:
+    name: macos arm64 llvm
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      # Apple clang is not enough: it has no C23 constexpr, which is LLVM 19.
+      - name: toolchain
+        run: |
+          set -euo pipefail
+          brew install llvm openssl@3
+          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+          echo "CTTP_OPENSSL=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: latest
+      - name: build, test, nodeps
+        run: |
+          xmake f -c -y --cttp_toolchain=clang -m release --cflags="-Werror -fno-stack-protector -fno-builtin-bcmp"
+          xmake -y
+          xmake run tests
+          xmake nodeps
+      - name: examples and benchmarks
+        run: xmake --all -y
+
+  ci-ok:
+    name: ci
+    if: always()
+    needs: [format, linux, linux-arm64, sanitize, windows, macos]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: all jobs passed
+        run: |
+          [ "${{ needs.format.result }}" = success ]
+          [ "${{ needs.linux.result }}" = success ]
+          [ "${{ needs.linux-arm64.result }}" = success ]
+          [ "${{ needs.sanitize.result }}" = success ]
+          [ "${{ needs.windows.result }}" = success ]
+          [ "${{ needs.macos.result }}" = success ]

@@ -1,5 +1,7 @@
 # cttp
 
+[![ci](https://github.com/Arteiimis/cttp/actions/workflows/ci.yml/badge.svg)](https://github.com/Arteiimis/cttp/actions/workflows/ci.yml)
+
 Zero-copy HTTP/1.1 and HTTP/2 in C23: a parser that never allocates, a server that calls `poll` on one thread, five layers you can link one at a time.
 
 | layer | header | what it does |
@@ -125,11 +127,15 @@ xmake run http_server 8099 tests/cert.pem tests/key.pem   # h1 and h2 over TLS
 xmake f -m release && xmake run bench_parse && xmake run bench_server
 ```
 
-POSIX builds from the same commands through `src/net/cttp_net_posix.c`; on Windows the platform layer links `ws2_32`. TLS is the only dependency outside the C library: POSIX links the system `ssl` and `crypto`, and Windows has no built-in OpenSSL path, so `CTTP_OPENSSL` must name an install with `include/openssl` and `lib/VC/x64/MD/libssl.lib` and the build refuses to configure without it.
+POSIX builds from the same commands through `src/net/cttp_net_posix.c`; on Windows the platform layer links `ws2_32`. TLS is the only dependency outside the C library: POSIX links the system `ssl` and `crypto`, and Windows has no built-in OpenSSL path, so `CTTP_OPENSSL` must name an install with `include/openssl` and `lib/VC/x64/MD/libssl.lib` and the build refuses to configure without it. On POSIX the same variable points at a non-system OpenSSL, which is how a macOS build reaches brew's keg-only `openssl@3`.
 
 ```sh
 setx CTTP_OPENSSL C:/OpenSSL-Win64   # once; open a new shell afterwards
 ```
+
+clang 19 or newer, gcc 14 or newer, or MSVC 19.5x: `xmake` takes clang by default and `xmake f --cttp_toolchain=gcc|msvc` switches. Apple clang is not enough, because C23 `constexpr` arrived in LLVM 19, so a macOS build uses `brew install llvm` and puts its `bin` first on `PATH`.
+
+MSVC's C frontend still has no `constexpr`, no fixed enum underlying type and no `nullptr`, so `cttp_port.h` spells those three as macros there: write `CTTP_NULL` instead of `nullptr` in your own code, and expect `sizeof (cttp_method)` to be 4 rather than 1. The structs that hold those fields keep the same size and layout as everywhere else.
 
 The test binary links every layer, so those DLLs must be on `PATH` even for a run that selects no TLS test; [`docs/testing.md`](docs/testing.md) explains what the `tests` target does about it. Each library is one directory under `src/` (`core`, `h2`, `net`, `tls`, `server`) plus its header in `include/cttp/`, so vendoring a layer means copying two directories.
 
