@@ -6,10 +6,13 @@ name: ci
 # compiler that only *builds* this tree has already shipped a broken parser once
 # (MSVC: __BYTE_ORDER__ is missing, so the SWAR scan reversed its byte order and
 # every parsed view landed outside the caller's buffer).
-
-# The xmake action is pinned to a version: with `latest` it clones the whole
-# xmake repository with every pull ref to resolve the tag, which measured 131 s
-# on macOS and about 45 s per Linux job.
+#
+# Toolchain installation is most of the wall clock, so: xmake comes from its own
+# release installer and is cached (16 MB, ~3 s to restore), brew on macOS, and
+# the windows image already carries LLVM and OpenSSL. The xmake GitHub action is
+# used only on Windows, where it downloads a prebuilt exe: on Linux and macOS it
+# clones the entire xmake repository with every pull ref to resolve a version,
+# which measured 131 s on macOS and about 45 s per Linux job.
 
 on:
   push:
@@ -37,7 +40,7 @@ jobs:
           curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm.gpg
           echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/noble/ llvm-toolchain-noble-23 main" | sudo tee /etc/apt/sources.list.d/llvm.list >/dev/null
           sudo apt-get update -q
-          sudo apt-get install -y clang-format-23
+          sudo apt-get install -y --no-install-recommends clang-format-23
       - name: every file matches .clang-format
         run: git ls-files -z '*.c' '*.h' | xargs -0 clang-format-23 --dry-run --Werror
 
@@ -72,26 +75,40 @@ jobs:
             curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm.gpg
             echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/noble/ llvm-toolchain-noble-${{ matrix.version }} main" | sudo tee /etc/apt/sources.list.d/llvm.list >/dev/null
             sudo apt-get update -q
+            # No lld: nothing here links with it. No recommends: llvm-19 drags in
+            # a second Python and a pile of docs we never open.
             sudo apt-get install -y --no-install-recommends clang-${{ matrix.version }} llvm-${{ matrix.version }}
             for t in clang clang++ llvm-ar llvm-nm llvm-ranlib; do
               ln -sf "/usr/bin/$t-${{ matrix.version }}" "$HOME/bin/$t"
             done
           else
-            # Noble ships gcc-14; only a newer one needs the PPA, and adding it
-            # costs another full apt update.
-            if ! sudo apt-get install -y --no-install-recommends gcc-${{ matrix.version }}; then
+            # Noble ships gcc-14. Ask the index rather than the installer, so a
+            # version the distribution carries does not pay for a failed
+            # install attempt and a PPA with its own apt update.
+            if ! apt-cache show gcc-${{ matrix.version }} >/dev/null 2>&1; then
               sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
               sudo apt-get update -q
-              sudo apt-get install -y --no-install-recommends gcc-${{ matrix.version }}
             fi
+            sudo apt-get install -y --no-install-recommends gcc-${{ matrix.version }}
             ln -sf "/usr/bin/gcc-${{ matrix.version }}" "$HOME/bin/gcc"
             ln -sf "/usr/bin/g++-${{ matrix.version }}" "$HOME/bin/g++"
           fi
           echo "$HOME/bin" >> "$GITHUB_PATH"
           "$HOME/bin/${{ matrix.cc }}" --version | head -1
-      - uses: xmake-io/github-action-setup-xmake@v1
+      - uses: actions/cache@v6
+        id: xmake
         with:
-          xmake-version: 3.1.3
+          path: ~/.local
+          key: xmake-3.1.3-${{ runner.os }}-${{ runner.arch }}
+      - name: install xmake
+        if: steps.xmake.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o /tmp/xmake.run https://github.com/xmake-io/xmake/releases/download/v3.1.3/xmake-v3.1.3.gz.run
+          sh /tmp/xmake.run -q
+      - name: xmake on PATH
+        run: |
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/xmake" --version | head -1
       - name: build, test, nodeps
         run: |
           xmake f -c -y --cttp_toolchain=${{ matrix.cc }} -m ${{ matrix.mode }} --cflags="${{ matrix.flags }}"
@@ -121,9 +138,20 @@ jobs:
             ln -sf "/usr/bin/$t-19" "$HOME/bin/$t"
           done
           echo "$HOME/bin" >> "$GITHUB_PATH"
-      - uses: xmake-io/github-action-setup-xmake@v1
+      - uses: actions/cache@v6
+        id: xmake
         with:
-          xmake-version: 3.1.3
+          path: ~/.local
+          key: xmake-3.1.3-${{ runner.os }}-${{ runner.arch }}
+      - name: install xmake
+        if: steps.xmake.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o /tmp/xmake.run https://github.com/xmake-io/xmake/releases/download/v3.1.3/xmake-v3.1.3.gz.run
+          sh /tmp/xmake.run -q
+      - name: xmake on PATH
+        run: |
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/xmake" --version | head -1
       - name: build, test, nodeps
         run: |
           xmake f -c -y --cttp_toolchain=clang -m release --cflags="-Werror -fno-stack-protector -fno-builtin-bcmp"
@@ -143,19 +171,26 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends libssl-dev
-          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm.gpg
-          echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/noble/ llvm-toolchain-noble-19 main" | sudo tee /etc/apt/sources.list.d/llvm.list >/dev/null
-          sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends clang-19 llvm-19
+          sudo apt-get install -y --no-install-recommends libssl-dev clang-19 llvm-19 libclang-rt-19-dev
           mkdir -p "$HOME/bin"
           for t in clang clang++ llvm-ar llvm-nm llvm-ranlib; do
             ln -sf "/usr/bin/$t-19" "$HOME/bin/$t"
           done
           echo "$HOME/bin" >> "$GITHUB_PATH"
-      - uses: xmake-io/github-action-setup-xmake@v1
+      - uses: actions/cache@v6
+        id: xmake
         with:
-          xmake-version: 3.1.3
+          path: ~/.local
+          key: xmake-3.1.3-${{ runner.os }}-${{ runner.arch }}
+      - name: install xmake
+        if: steps.xmake.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o /tmp/xmake.run https://github.com/xmake-io/xmake/releases/download/v3.1.3/xmake-v3.1.3.gz.run
+          sh /tmp/xmake.run -q
+      - name: xmake on PATH
+        run: |
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/xmake" --version | head -1
       - name: build and test under asan and ubsan
         run: |
           xmake f -c -y --cttp_toolchain=clang -m debug --cflags="-Werror" --policies=build.sanitizer.address,build.sanitizer.undefined
@@ -169,8 +204,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # LLVM comes from chocolatey rather than the image so the version is
-          # not whatever the runner happened to bake in: constexpr needs 19.
           - { tc: clang, mode: debug,   flags: '-Werror' }
           - { tc: msvc,  mode: release, flags: '/WX' }
     steps:
@@ -207,6 +240,8 @@ jobs:
           }
           "CTTP_OPENSSL=$($prefix.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           Write-Host "CTTP_OPENSSL=$($prefix.FullName)"
+      # On Windows the action is the fast path: it downloads a prebuilt exe
+      # instead of cloning the repository, which is what it does on POSIX.
       - uses: xmake-io/github-action-setup-xmake@v1
         with:
           xmake-version: 3.1.3
@@ -228,12 +263,10 @@ jobs:
       - name: toolchain
         run: |
           set -euo pipefail
-          brew install llvm openssl@3
+          brew install llvm openssl@3 xmake
           echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
           echo "CTTP_OPENSSL=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
-      - uses: xmake-io/github-action-setup-xmake@v1
-        with:
-          xmake-version: 3.1.3
+          xmake --version | head -1
       - name: build, test, nodeps
         run: |
           xmake f -c -y --cttp_toolchain=clang -m release --cflags="-Werror -fno-stack-protector -fno-builtin-bcmp"
