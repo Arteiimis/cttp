@@ -16,8 +16,14 @@ task("nodeps")
       ["__security_cookie"] = true, ["__security_check_cookie"] = true,
       ["__GSHandlerCheck"] = true
     }
-    local lib = os.files("build/**/cttp.lib")[1] or os.files("build/**/libcttp.a")[1]
-    if not lib then raise("cttp: build the library first") end
+    -- Every archive the build produced, not just the first: a build directory
+    -- that still holds another configuration (an instrumented debug tree next to
+    -- a release one) would otherwise have its verdict decided by whichever path
+    -- sorts first - here a stale debug cttp.lib, which references
+    -- __llvm_profile_runtime and turned this check red for the wrong reason.
+    local libs = os.files("build/**/cttp.lib")
+    if #libs == 0 then libs = os.files("build/**/libcttp.a") end
+    if #libs == 0 then raise("cttp: build the library first") end
 
     -- llvm-nm keeps the MSVC and the POSIX output shapes identical; GNU nm is
     -- the fallback for a Linux box without LLVM tools installed. The lookup is
@@ -34,18 +40,22 @@ task("nodeps")
     end
     local nm = in_path("llvm-nm") or in_path("nm")
     if not nm then raise("cttp: neither llvm-nm nor nm is on PATH") end
-    local out = os.iorunv(nm, {"--undefined-only", path.absolute(lib)})
-    local bad, seen = {}, {}
-    local lines = 0
-    for line in out:gmatch("[^\n]+") do
-      lines = lines + 1
-      local sym = line:match("^%s+U%s+(%S+)%s*$")
-      if sym and not sym:startswith("cttp_") and not allowed[sym] and not seen[sym] then
-        seen[sym] = true
-        table.insert(bad, sym)
+    for _, lib in ipairs(libs) do
+      local out = os.iorunv(nm, {"--undefined-only", path.absolute(lib)})
+      local bad, seen = {}, {}
+      local lines = 0
+      for line in out:gmatch("[^\n]+") do
+        lines = lines + 1
+        local sym = line:match("^%s+U%s+(%S+)%s*$")
+        if sym and not sym:startswith("cttp_") and not allowed[sym] and not seen[sym] then
+          seen[sym] = true
+          table.insert(bad, sym)
+        end
       end
+      if lines == 0 then raise("cttp: " .. nm .. " produced no output for " .. lib) end
+      if #bad > 0 then
+        raise("cttp: unexpected external symbols in " .. lib .. ": " .. table.concat(bad, ", "))
+      end
+      print(string.format("cttp: %d symbols checked, no platform symbols in %s", lines, lib))
     end
-    if lines == 0 then raise("cttp: " .. nm .. " produced no output for " .. lib) end
-    if #bad > 0 then raise("cttp: unexpected external symbols: " .. table.concat(bad, ", ")) end
-    print(string.format("cttp: %d symbols checked, no platform symbols in %s", lines, lib))
   end)
