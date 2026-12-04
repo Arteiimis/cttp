@@ -19,9 +19,12 @@ static uint64_t const SWAR_QMARK_ONES = 0x3F3F3F3F3F3F3F3FULL;
 
 /* The same scan sixteen bytes at a time where the target has SSE2, which is
    every x86-64 build. It is a compiler feature, not a platform call: the
-   archive still references nothing outside memcpy and friends. MSVC spells the
-   test differently, since __SSE2__ is a clang and gcc macro. */
-#if defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+   archive still references nothing outside memcpy and friends. clang defines
+   __SSE2__, and _M_X64 even when targeting MSVC, so the MSVC branch must ask
+   only when the compiler is not clang: -mno-sse2 would otherwise leave the
+   intrinsics in a function compiled without them. */
+#if defined(__SSE2__) \
+  || (defined(_MSC_VER) && !defined(__clang__) && (defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)))
   #include <emmintrin.h>
   #define CT_HAS_SSE2 1
 #else
@@ -41,29 +44,19 @@ enum {
 };
 #endif
 
-/* Count trailing zeros, two call sites, both on a value already known non-zero. */
+/* Count trailing zeros. The SWAR scan asks for the first flagged bit of a
+   word, the SSE2 scan of a sixteen-byte mask; both call sites pass a value
+   already known non-zero. The 32-bit one exists only where there is an SSE2
+   mask to index, so an arm64 build does not carry a function nothing calls. */
 #if CTTP_MSVC_C23
   #include <intrin.h>
   #if defined(_M_X64) || defined(_M_IX86)
-inline static unsigned cttp_ctz32(uint32_t v) {
-  unsigned long i;
-  _BitScanForward(&i, v);
-  return (unsigned)i;
-}
 inline static unsigned cttp_ctz64(uint64_t v) {
   unsigned long i;
   _BitScanForward64(&i, v);
   return (unsigned)i;
 }
   #else
-inline static unsigned cttp_ctz32(uint32_t v) {
-  unsigned n = 0;
-  while ((v & 1u) == 0) {
-    v >>= 1;
-    n++;
-  }
-  return n;
-}
 inline static unsigned cttp_ctz64(uint64_t v) {
   unsigned n = 0;
   while ((v & 1u) == 0) {
@@ -74,12 +67,23 @@ inline static unsigned cttp_ctz64(uint64_t v) {
 }
   #endif
 #else
-inline static unsigned cttp_ctz32(uint32_t v) {
-  return (unsigned)__builtin_ctz(v);
-}
 inline static unsigned cttp_ctz64(uint64_t v) {
   return (unsigned)__builtin_ctzll(v);
 }
+#endif
+
+#if CT_HAS_SSE2
+  #if CTTP_MSVC_C23
+inline static unsigned cttp_ctz32(uint32_t v) {
+  unsigned long i;
+  _BitScanForward(&i, v);
+  return (unsigned)i;
+}
+  #else
+inline static unsigned cttp_ctz32(uint32_t v) {
+  return (unsigned)__builtin_ctz(v);
+}
+  #endif
 #endif
 
 struct framing {
