@@ -43,7 +43,7 @@ task("mutate")
 
     -- label, file, line, old, new
     local MUTATIONS = {
-      {"body-none-done", "src/core/cttp_body.c", 181, "return CTTP_EDONE;", "return CTTP_NEED_MORE;"},
+      {"body-done-early", "src/core/cttp_body.c", 176, "if (dec->done) return CTTP_EDONE;", "if (dec->done) return CTTP_NEED_MORE;"},
       {"body-eof-at-eof", "src/core/cttp_body.c", 185, "return CTTP_NEED_MORE;", "return CTTP_EDONE;"},
       {"body-eof-consumed", "src/core/cttp_body.c", 187, "*consumed = len;", "*consumed = 0;"},
       {"reason-ok", "src/core/cttp_status.c", 0, "\"OK\"", "\"Ok\""},
@@ -87,7 +87,8 @@ task("mutate")
           raise("mutate: '" .. old .. "' is not unique in " .. file)
         end
         local prefix = text:sub(1, first - 1)
-        line = select(2, prefix:gsub("\n", "\n")) + 1
+        local _, newlines = prefix:gsub("\n", "")
+        line = newlines + 1
       end
       local at, lineno = 0, 1
       while lineno < line do
