@@ -49,6 +49,10 @@ jobs:
           # turn memcmp(...) == 0 into a bcmp call at -O2. Neither is a call the
           # library makes; both would trip the nodeps check.
           - { cc: clang, version: '19', mode: debug,   flags: '-Werror -fno-stack-protector -fno-builtin-bcmp' }
+          # bench/BASELINE.md promises the word-at-a-time scan stays green, and
+          # the arm64 row does not test it: that one is little-endian too, but
+          # only this one removes SSE2 from an x86 build.
+          - { cc: clang, version: '19', mode: release, flags: '-Werror -mno-sse2 -fno-stack-protector -fno-builtin-bcmp' }
           - { cc: clang, version: '23', mode: release, flags: '-Werror -fno-stack-protector -fno-builtin-bcmp' }
           - { cc: gcc,   version: '14', mode: release, flags: '-Werror -fno-stack-protector' }
           - { cc: gcc,   version: '15', mode: debug,   flags: '-Werror -fno-stack-protector' }
@@ -168,7 +172,25 @@ jobs:
         run: |
           choco install llvm openssl -y --no-progress
           "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          "CTTP_OPENSSL=C:\Program Files\OpenSSL-Win64" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $v = (& clang --version | Select-Object -First 1)
+          Write-Host $v
+          if (-not ($v -match 'clang version (\d+)')) { throw "cannot read the clang version from: $v" }
+          if ([int]$matches[1] -lt 19) { throw "clang $($matches[1]) has no C23 constexpr; this row needs 19 or newer" }
+          # Chocolatey's openssl is the Shining Light build, but it lands in
+          # C:\Program Files\OpenSSL rather than OpenSSL-Win64. Ask the disk for a
+          # prefix that actually has the headers instead of assuming a path, and
+          # say what was found when the layout is not the one xmake expects.
+          $prefix = Get-ChildItem 'C:\Program Files' -Directory -Filter 'OpenSSL*' |
+            Where-Object { Test-Path (Join-Path $_.FullName 'include\openssl\ssl.h') } |
+            Select-Object -First 1
+          if (-not $prefix) { throw 'no OpenSSL prefix under C:\Program Files with include\openssl\ssl.h' }
+          $lib = Join-Path $prefix.FullName 'lib\VC\x64\MD\libssl.lib'
+          if (-not (Test-Path $lib)) {
+            $found = (Get-ChildItem (Join-Path $prefix.FullName 'lib') -Recurse -Filter 'libssl.lib' | Select-Object -First 3).FullName
+            throw "expected $lib; found: $($found -join ', ')"
+          }
+          "CTTP_OPENSSL=$($prefix.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "CTTP_OPENSSL=$($prefix.FullName)"
       - uses: xmake-io/github-action-setup-xmake@v1
         with:
           xmake-version: latest
