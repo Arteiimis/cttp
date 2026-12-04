@@ -32,9 +32,10 @@ task("coverage")
     local check = option.get("check")
     local html = option.get("html")
 
-    -- Per layer, in percent. Measured on clang-19 / Linux at the time of
-    -- writing; the floors sit a point or two under, because a different
-    -- compiler or platform moves the denominators.
+    -- Per layer, in percent. Measured on clang-23 / Windows with the suite as
+    -- it stands (core 96.9/83.0, h2 96.0/70.9, net 91.6/63.2, server 92.4/69.4,
+    -- tls 90.3/62.9, total 95.0/73.9); the floors sit a point or two under,
+    -- because a different compiler or platform moves the denominators.
     local FLOORS = {
       core   = {lines = 95, branches = 81},
       h2     = {lines = 94, branches = 68},
