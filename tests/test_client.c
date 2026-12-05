@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -17,6 +18,8 @@ enum {
 
 typedef struct raw_conn {
   cttp_socket sock;
+  cttp_socket up;
+  bool up_open;
   unsigned answered;
 } raw_conn;
 
@@ -27,6 +30,9 @@ typedef struct raw {
   char const* reply;
   size_t reply_len;
   bool close_after_reply;
+  bool mute;
+  bool relay;
+  unsigned short upstream_port;
   unsigned requests;
   unsigned connections;
   char request[4096];
@@ -43,14 +49,50 @@ typedef struct tcx {
   int responses;
   int bodies;
   int finishes;
+  int res_in_finish;
   char body[4096];
   size_t body_len;
   unsigned status;
   cttp_result result;
   bool last;
   bool cancel_on_body;
+  bool send_on_cancel;
+  int sent;
+  cttp_client* cli;
   cttp_call* call;
 } tcx;
+
+static cttp_result flood_read(void* ctx, char* dst, size_t cap, size_t* written) {
+  (void)ctx;
+  memset(dst, 'f', cap);
+  *written = cap;
+  return CTTP_OK;
+}
+
+static cttp_result stall_read(void* ctx, char* dst, size_t cap, size_t* written) {
+  (void)ctx;
+  (void)dst;
+  (void)cap;
+  *written = 0;
+  return CTTP_NEED_MORE;
+}
+
+typedef struct self_cancel {
+  cttp_call* call;
+  int cancelled;
+} self_cancel;
+
+static cttp_result self_cancel_read(void* ctx, char* dst, size_t cap, size_t* written) {
+  self_cancel* s = ctx;
+  (void)dst;
+  (void)cap;
+  *written = 0;
+  if (!s->cancelled && s->call) {
+    s->cancelled = 1;
+    (void)cttp_call_cancel(s->call);
+  }
+  return CTTP_NEED_MORE;
+}
 
 static cttp_result
 lookup(void* ctx, cttp_str host, unsigned short port, cttp_ip* out, size_t cap, size_t* count) {
@@ -98,6 +140,17 @@ static void on_body(void* user, cttp_call* c, cttp_str span, bool last) {
   if (t->cancel_on_body) {
     t->cancel_on_body = false;
     (void)cttp_call_cancel(c);
+    if (t->send_on_cancel) {
+      t->send_on_cancel = false;
+      cttp_call* next = CTTP_NULL;
+      cttp_message msg = {
+        .head =
+          {.method = CTTP_M_GET,
+           .target = CTTP_LIT("/after"),
+           .authority = CTTP_LIT("example.com")},
+      };
+      if (cttp_client_send(t->cli, &msg, &next) == CTTP_OK) t->sent++;
+    }
   }
 }
 
@@ -105,6 +158,11 @@ static void on_finish(void* user, cttp_call* c) {
   tcx* t = user;
   t->finishes++;
   t->result = cttp_call_result(c);
+  cttp_res const* res = cttp_call_res(c);
+  if (res) {
+    t->res_in_finish++;
+    t->status = res->status;
+  }
 }
 
 static cttp_client_handler handler(tcx* t) {
@@ -133,6 +191,45 @@ static void raw_close(raw* r) {
   if (r->listener.handle >= 0) cttp_net_close(r->listener);
 }
 
+static bool raw_dial(raw_conn* c, unsigned short port) {
+  cttp_ip ip;
+  if (cttp_net_ip(CTTP_LIT("127.0.0.1"), port, &ip) != CTTP_OK) return false;
+  cttp_socket sock = {.handle = -1};
+  cttp_result r = cttp_net_connect(&sock, ip);
+  int64_t deadline = cttp_net_ms() + 2000;
+  while (r == CTTP_NEED_MORE && cttp_net_ms() < deadline) {
+    cttp_poll_fd fd = {.sock = sock, .events = CTTP_POLL_WRITE};
+    (void)cttp_net_poll(&fd, 1, 5);
+    r = cttp_net_connected(sock);
+  }
+  if (r != CTTP_OK) {
+    cttp_net_close(sock);
+    return false;
+  }
+  c->up = sock;
+  c->up_open = true;
+  return true;
+}
+
+static void raw_relay(raw_conn* c) {
+  char buf[4096];
+  cttp_socket sides[2] = {c->sock, c->up};
+  for (size_t i = 0; i < 2; i++) {
+    size_t got = 0;
+    cttp_result r = cttp_net_recv(sides[i], buf, sizeof buf, &got);
+    if (r != CTTP_OK || got == 0) continue;
+    cttp_socket to = sides[1 - i];
+    size_t off = 0;
+    for (int spin = 0; off < got && spin < 100000; spin++) {
+      cttp_str part = {.data = buf + off, .len = got - off};
+      size_t sent = 0;
+      cttp_result s = cttp_net_send(to, &part, 1, &sent);
+      off += sent;
+      if (s != CTTP_OK && s != CTTP_NEED_MORE) return;
+    }
+  }
+}
+
 static void raw_pump(raw* r) {
   if (r->n < RAW_CONNS) {
     cttp_poll_fd fd = {.sock = r->listener, .events = CTTP_POLL_READ};
@@ -140,6 +237,8 @@ static void raw_pump(raw* r) {
       cttp_socket sock = {.handle = -1};
       if (cttp_net_accept(r->listener, &sock) == CTTP_OK) {
         r->conns[r->n].sock = sock;
+        r->conns[r->n].up.handle = -1;
+        r->conns[r->n].up_open = false;
         r->conns[r->n].answered = 0;
         r->n++;
         r->connections++;
@@ -149,6 +248,11 @@ static void raw_pump(raw* r) {
   for (size_t i = 0; i < r->n; i++) {
     raw_conn* c = &r->conns[i];
     if (c->sock.handle < 0) continue;
+    if (r->relay && c->up_open) {
+      raw_relay(c);
+      continue;
+    }
+    if (r->mute) continue;
     char junk[1024];
     size_t got = 0;
     cttp_result rr = cttp_net_recv(c->sock, junk, sizeof junk, &got);
@@ -165,6 +269,10 @@ static void raw_pump(raw* r) {
         c->answered++;
       }
       if (r->close_after_reply) {
+        cttp_net_close(c->sock);
+        c->sock.handle = -1;
+      }
+      if (r->relay && c->answered >= 1 && !c->up_open && !raw_dial(c, r->upstream_port)) {
         cttp_net_close(c->sock);
         c->sock.handle = -1;
       }
@@ -195,6 +303,35 @@ static bool drive(cttp_client* cli, raw* r, tcx* t, int want, int ms) {
     if (r) raw_pump(r);
   }
   return t->finishes >= want;
+}
+
+static bool drive_two(cttp_client* cli, raw* a, raw* b, tcx* t, int want, int ms) {
+  int64_t deadline = cttp_net_ms() + ms;
+  while (t->finishes < want && cttp_net_ms() < deadline) {
+    if (!cttp_client_poll(cli, 5)) return false;
+    if (a) raw_pump(a);
+    if (b) raw_pump(b);
+  }
+  return t->finishes >= want;
+}
+
+static bool drive_pair(cttp_client* cli, cttp_server* srv, raw* r, tcx* t, int want, int ms) {
+  int64_t deadline = cttp_net_ms() + ms;
+  while (t->finishes < want && cttp_net_ms() < deadline) {
+    if (!cttp_client_poll(cli, 5)) return false;
+    if (!cttp_server_poll(srv, 5)) return false;
+    if (r) raw_pump(r);
+  }
+  return t->finishes >= want;
+}
+
+static void pump_for(cttp_client* cli, raw* a, raw* b, int ms) {
+  int64_t deadline = cttp_net_ms() + ms;
+  while (cttp_net_ms() < deadline) {
+    (void)cttp_client_poll(cli, 5);
+    if (a) raw_pump(a);
+    if (b) raw_pump(b);
+  }
 }
 
 static void srv_request(void* user, cttp_stream* s) {
@@ -265,6 +402,7 @@ TEST(keep_alive, "client,net") {
   CHECK(t.body_len == 5 && memcmp(t.body, "hello", 5) == 0);
   CHECK(t.bodies == 2);
   CHECK(t.last);
+  CHECK(t.res_in_finish == 1);
 
   CHECK_RESULT(get(cli, "example.com", "/two", &call), CTTP_OK);
   CHECK(drive(cli, &r, &t, 2, 5000));
@@ -353,6 +491,7 @@ TEST(eof_body, "client,net") {
   CHECK(drive(cli, &r, &t, 1, 5000));
   CHECK(t.result == CTTP_OK);
   CHECK(t.body_len == 9 && memcmp(t.body, "until-eof", 9) == 0);
+  CHECK_U64(cttp_client_conns(cli), 0);
 
   cttp_client_close(cli);
   raw_close(&r);
@@ -621,6 +760,222 @@ TEST(proxy_tunnel, "client,net") {
   raw_close(&r);
 }
 
+TEST(write_timeout, "client,net") {
+  CHECK(cttp_net_init());
+  raw r;
+  CHECK(raw_open(&r, CTTP_NULL, 0, false));
+  r.mute = true;
+  resolv res = {.port = cttp_net_port(r.listener)};
+  tcx t;
+  memset(&t, 0, sizeof t);
+  cttp_client_config cfg = {.max_conns = 1, .out_cap = 4096, .write_ms = 60, .read_ms = 5000};
+  cttp_client* cli = open_client(&t, &res, &cfg);
+  if (!cli) {
+    raw_close(&r);
+    return;
+  }
+
+  cttp_message msg = {
+    .head =
+      {.method = CTTP_M_POST, .target = CTTP_LIT("/"), .authority = CTTP_LIT("flood.example")},
+    .source = {.ctx = CTTP_NULL, .read = flood_read},
+  };
+  cttp_call* call = CTTP_NULL;
+  CHECK_RESULT(cttp_client_send(cli, &msg, &call), CTTP_OK);
+  CHECK(drive(cli, &r, &t, 1, 8000));
+  CHECK(t.finishes == 1);
+  CHECK(t.result == CTTP_ETIMEDOUT);
+  CHECK(r.connections == 1);
+
+  cttp_client_close(cli);
+  raw_close(&r);
+}
+
+TEST(source_stall, "client,net") {
+  CHECK(cttp_net_init());
+  raw r;
+  CHECK(raw_open(&r, CTTP_NULL, 0, false));
+  resolv res = {.port = cttp_net_port(r.listener)};
+  tcx t;
+  memset(&t, 0, sizeof t);
+  cttp_client_config cfg = {.max_conns = 1, .write_ms = 60, .read_ms = 5000};
+  cttp_client* cli = open_client(&t, &res, &cfg);
+  if (!cli) {
+    raw_close(&r);
+    return;
+  }
+
+  cttp_message msg = {
+    .head =
+      {.method = CTTP_M_POST, .target = CTTP_LIT("/"), .authority = CTTP_LIT("stall.example")},
+    .source = {.ctx = CTTP_NULL, .read = stall_read},
+  };
+  cttp_call* call = CTTP_NULL;
+  CHECK_RESULT(cttp_client_send(cli, &msg, &call), CTTP_OK);
+  CHECK(drive(cli, &r, &t, 1, 5000));
+  CHECK(t.finishes == 1);
+  CHECK(t.result == CTTP_ETIMEDOUT);
+
+  cttp_client_close(cli);
+  raw_close(&r);
+}
+
+TEST(proxy_reject, "client,net") {
+  CHECK(cttp_net_init());
+  raw r;
+  char const* reply = "HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\n\r\n";
+  CHECK(raw_open(&r, reply, strlen(reply), false));
+  cttp_ip proxy;
+  CHECK_RESULT(cttp_net_ip(CTTP_LIT("127.0.0.1"), cttp_net_port(r.listener), &proxy), CTTP_OK);
+  resolv res = {.port = 1};
+  tcx t;
+  memset(&t, 0, sizeof t);
+  cttp_client_config cfg = {.max_conns = 1, .proxy = proxy, .read_ms = 2000};
+  cttp_client* cli = open_client(&t, &res, &cfg);
+  if (!cli) {
+    raw_close(&r);
+    return;
+  }
+
+  cttp_call* call = CTTP_NULL;
+  CHECK_RESULT(get(cli, "origin.example", "/", &call), CTTP_OK);
+  CHECK(drive(cli, &r, &t, 1, 5000));
+  CHECK(t.finishes == 1);
+  CHECK(t.result == CTTP_EPROTO);
+  CHECK(res.calls == 0);
+  CHECK(r.request_len > 8 && memcmp(r.request, "CONNECT ", 8) == 0);
+
+  cttp_client_close(cli);
+  raw_close(&r);
+}
+
+TEST(proxy_switch, "client,net") {
+  CHECK(cttp_net_init());
+  raw first;
+  raw second;
+  CHECK(raw_open(&first, CTTP_NULL, 0, false));
+  char const* reply =
+    "HTTP/1.1 200 Connection Established\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+  CHECK(raw_open(&second, reply, strlen(reply), false));
+  cttp_ip proxy;
+  CHECK_RESULT(cttp_net_ip(CTTP_LIT("127.0.0.1"), cttp_net_port(first.listener), &proxy), CTTP_OK);
+  resolv res = {.port = 1};
+  tcx t;
+  memset(&t, 0, sizeof t);
+  cttp_client_config cfg = {.max_conns = 2, .proxy = proxy, .read_ms = 4000};
+  cttp_client* cli = open_client(&t, &res, &cfg);
+  if (!cli) {
+    raw_close(&first);
+    raw_close(&second);
+    return;
+  }
+
+  cttp_call* stalled = CTTP_NULL;
+  CHECK_RESULT(get(cli, "first.example", "/", &stalled), CTTP_OK);
+  pump_for(cli, &first, CTTP_NULL, 300);
+  CHECK(first.requests > 0);
+  CHECK(first.connections == 1);
+
+  cttp_ip next;
+  CHECK_RESULT(cttp_net_ip(CTTP_LIT("127.0.0.1"), cttp_net_port(second.listener), &next), CTTP_OK);
+  cttp_client_set_proxy(cli, next);
+
+  cttp_call* moved = CTTP_NULL;
+  CHECK_RESULT(get(cli, "first.example", "/", &moved), CTTP_OK);
+  CHECK(drive_two(cli, &first, &second, &t, 1, 8000));
+  CHECK(t.finishes == 1);
+  CHECK(t.result == CTTP_OK);
+  CHECK(t.status == 200);
+  CHECK(t.body_len == 2 && memcmp(t.body, "ok", 2) == 0);
+  CHECK(second.connections == 1);
+  CHECK(first.connections == 1);
+  CHECK(res.calls == 0);
+
+  CHECK(cttp_call_cancel(stalled));
+  CHECK(t.finishes == 2);
+  CHECK(t.result == CTTP_ECLOSED);
+
+  cttp_client_close(cli);
+  raw_close(&first);
+  raw_close(&second);
+}
+
+TEST(tunnel_tls, "client,net") {
+  CHECK(cttp_net_init());
+  cttp_tls_attach();
+  cttp_str cert = sup_file(CTTP_TEST_CERT);
+  cttp_str key = sup_file(CTTP_TEST_KEY);
+  CHECK(cert.len > 0 && key.len > 0);
+  cttp_tls_config server_cfg = {
+    .cert = cert,
+    .key = key,
+    .alpn = (cttp_str[]){CTTP_LIT("http/1.1")},
+    .alpn_count = 1,
+  };
+  cttp_tls* server_tls = CTTP_NULL;
+  CHECK_RESULT(cttp_tls_open(&server_tls, &server_cfg), CTTP_OK);
+  cttp_tls_config client_cfg = {
+    .role = CTTP_TLS_CLIENT,
+    .ca = cert,
+    .alpn = (cttp_str[]){CTTP_LIT("http/1.1")},
+    .alpn_count = 1,
+  };
+  cttp_tls* client_ctx = CTTP_NULL;
+  CHECK_RESULT(cttp_tls_open(&client_ctx, &client_cfg), CTTP_OK);
+  cttp_server* srv = server_tls ? tls_server(server_tls) : CTTP_NULL;
+  CHECK(srv != CTTP_NULL);
+  raw r;
+  char const* established = "HTTP/1.1 200 Connection Established\r\n\r\n";
+  CHECK(raw_open(&r, established, strlen(established), false));
+  if (!srv || !client_ctx || r.listener.handle < 0) {
+    raw_close(&r);
+    cttp_server_close(srv);
+    cttp_tls_close(client_ctx);
+    cttp_tls_close(server_tls);
+    return;
+  }
+  r.relay = true;
+  r.upstream_port = cttp_server_port(srv);
+
+  cttp_ip proxy;
+  CHECK_RESULT(cttp_net_ip(CTTP_LIT("127.0.0.1"), cttp_net_port(r.listener), &proxy), CTTP_OK);
+  resolv res = {.port = 1};
+  tcx t;
+  memset(&t, 0, sizeof t);
+  cttp_client_config cfg = {
+    .max_conns = 1,
+    .tls = client_ctx,
+    .proxy = proxy,
+    .connect_ms = 5000,
+    .read_ms = 5000,
+  };
+  cttp_client* cli = open_client(&t, &res, &cfg);
+  if (!cli) {
+    raw_close(&r);
+    cttp_server_close(srv);
+    cttp_tls_close(client_ctx);
+    cttp_tls_close(server_tls);
+    return;
+  }
+
+  char authority[64];
+  (void)snprintf(authority, sizeof authority, "localhost:%u", (unsigned)cttp_server_port(srv));
+  cttp_call* call = CTTP_NULL;
+  CHECK_RESULT(get(cli, authority, "/", &call), CTTP_OK);
+  CHECK(drive_pair(cli, srv, &r, &t, 1, 15000));
+  CHECK(t.finishes == 1);
+  CHECK(t.result == CTTP_OK);
+  CHECK(t.status == 200);
+  CHECK(t.body_len == 3 && memcmp(t.body, "tls", 3) == 0);
+  CHECK(res.calls == 0);
+
+  cttp_client_close(cli);
+  raw_close(&r);
+  cttp_server_close(srv);
+  cttp_tls_close(client_ctx);
+  cttp_tls_close(server_tls);
+}
+
 TEST(cancel_from_body, "client,net") {
   CHECK(cttp_net_init());
   raw r;
@@ -642,6 +997,67 @@ TEST(cancel_from_body, "client,net") {
   CHECK(drive(cli, &r, &t, 1, 5000));
   CHECK(t.finishes == 1);
   CHECK(t.result == CTTP_ECLOSED);
+
+  cttp_client_close(cli);
+  raw_close(&r);
+}
+
+TEST(cancel_from_source, "client,net") {
+  CHECK(cttp_net_init());
+  raw r;
+  CHECK(raw_open(&r, CTTP_NULL, 0, false));
+  resolv res = {.port = cttp_net_port(r.listener)};
+  tcx t;
+  memset(&t, 0, sizeof t);
+  cttp_client_config cfg = {.max_conns = 1, .read_ms = 3000};
+  cttp_client* cli = open_client(&t, &res, &cfg);
+  if (!cli) {
+    raw_close(&r);
+    return;
+  }
+
+  self_cancel s = {};
+  cttp_message msg = {
+    .head =
+      {.method = CTTP_M_POST, .target = CTTP_LIT("/"), .authority = CTTP_LIT("source.example")},
+    .source = {.ctx = &s, .read = self_cancel_read},
+  };
+  cttp_call* call = CTTP_NULL;
+  CHECK_RESULT(cttp_client_send(cli, &msg, &call), CTTP_OK);
+  s.call = call;
+  CHECK(drive(cli, &r, &t, 1, 5000));
+  CHECK(t.finishes == 1);
+  CHECK(t.result == CTTP_ECLOSED);
+
+  cttp_client_close(cli);
+  raw_close(&r);
+}
+
+TEST(cancel_and_send, "client,net") {
+  CHECK(cttp_net_init());
+  raw r;
+  char const* reply = "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n0123456789";
+  CHECK(raw_open(&r, reply, strlen(reply), false));
+  resolv res = {.port = cttp_net_port(r.listener)};
+  tcx t;
+  memset(&t, 0, sizeof t);
+  cttp_client_config cfg = {.max_conns = 1, .read_ms = 3000};
+  cttp_client* cli = open_client(&t, &res, &cfg);
+  if (!cli) {
+    raw_close(&r);
+    return;
+  }
+  t.cli = cli;
+  t.cancel_on_body = true;
+  t.send_on_cancel = true;
+
+  cttp_call* call = CTTP_NULL;
+  CHECK_RESULT(get(cli, "example.com", "/", &call), CTTP_OK);
+  CHECK(drive(cli, &r, &t, 2, 8000));
+  CHECK(t.finishes == 2);
+  CHECK(t.sent == 1);
+  CHECK(t.result == CTTP_OK);
+  CHECK(t.status == 200);
 
   cttp_client_close(cli);
   raw_close(&r);
@@ -692,7 +1108,7 @@ TEST(no_retry_after_bytes, "client,net") {
   CHECK_RESULT(get(cli, "example.com", "/", &call), CTTP_OK);
   CHECK(drive(cli, &r, &t, 1, 5000));
   CHECK(t.finishes == 1);
-  CHECK(t.result != CTTP_OK);
+  CHECK(t.result == CTTP_ECLOSED);
   CHECK(r.connections == 1);
 
   cttp_client_close(cli);

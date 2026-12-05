@@ -148,6 +148,7 @@ static bool build_alpn(struct cttp_tls* tls, cttp_tls_config const* cfg) {
 static bool open_server(struct cttp_tls* tls, cttp_tls_config const* cfg) {
   tls->ctx = SSL_CTX_new(TLS_server_method());
   if (!tls->ctx) return false;
+  if (SSL_CTX_set_min_proto_version(tls->ctx, TLS1_2_VERSION) != 1) return false;
   if (!load_cert(tls->ctx, cfg->cert) || !load_key(tls->ctx, cfg->key)) return false;
   if (SSL_CTX_check_private_key(tls->ctx) != 1) return false;
 
@@ -161,6 +162,7 @@ static bool open_server(struct cttp_tls* tls, cttp_tls_config const* cfg) {
 static bool open_client(struct cttp_tls* tls, cttp_tls_config const* cfg) {
   tls->ctx = SSL_CTX_new(TLS_client_method());
   if (!tls->ctx) return false;
+  if (SSL_CTX_set_min_proto_version(tls->ctx, TLS1_2_VERSION) != 1) return false;
 
   if (cfg->insecure) {
     SSL_CTX_set_verify(tls->ctx, SSL_VERIFY_NONE, CTTP_NULL);

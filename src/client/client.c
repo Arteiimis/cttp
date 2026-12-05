@@ -53,6 +53,8 @@ struct ct_conn {
   bool head_written;
   bool request_done;
   bool eof;
+  bool polled;
+  unsigned gen;
   cttp_ip addrs[CT_ADDRS];
   size_t addr_count;
   size_t addr_at;
@@ -89,6 +91,7 @@ struct cttp_client {
   char* proxy_auth;
   size_t proxy_auth_len;
   cttp_ip proxy;
+  unsigned generation;
 };
 
 static void conn_fail(cttp_client* cli, ct_conn* c, cttp_result result);
@@ -191,9 +194,9 @@ static void call_finish(cttp_client* cli, cttp_call* call, cttp_result result) {
   call->done = true;
   call->result = result;
   ct_conn* c = call->conn;
-  call->conn = CTTP_NULL;
   if (c) c->call = CTTP_NULL;
   if (cli->cfg.handler.on_finish) cli->cfg.handler.on_finish(cli->cfg.handler.user, call);
+  call->conn = CTTP_NULL;
   if (c) conn_done(cli, c, result == CTTP_OK && c->keep);
   free(call->body_copy);
   free(call);
@@ -201,6 +204,7 @@ static void call_finish(cttp_client* cli, cttp_call* call, cttp_result result) {
 
 static void conn_close(cttp_client* cli, ct_conn* c) {
   if (c->state == CT_CONN_FREE) return;
+  c->gen = ++cli->generation;
   cttp_call* call = c->call;
   c->call = CTTP_NULL;
   c->state = CT_CONN_FREE;
@@ -214,16 +218,12 @@ static void conn_close(cttp_client* cli, ct_conn* c) {
   c->head_written = false;
   c->request_done = false;
   cli->nconns--;
-  if (call && !call->done) {
-    call->conn = CTTP_NULL;
-    call_finish(cli, call, CTTP_ECLOSED);
-  }
+  if (call && !call->done) { call_finish(cli, call, CTTP_ECLOSED); }
 }
 
 static void conn_fail(cttp_client* cli, ct_conn* c, cttp_result result) {
   cttp_call* call = c->call;
   if (call) {
-    call->conn = CTTP_NULL;
     c->call = CTTP_NULL;
     call_finish(cli, call, result);
     if (c->state == CT_CONN_FREE) return;
@@ -274,6 +274,7 @@ static ct_conn* idle_match(cttp_client* cli, cttp_call* call) {
 }
 
 static void bind_call(cttp_client* cli, ct_conn* c, cttp_call* call, bool reused) {
+  c->gen = ++cli->generation;
   c->call = call;
   call->conn = c;
   c->reused = reused;
@@ -291,8 +292,10 @@ static void bind_call(cttp_client* cli, ct_conn* c, cttp_call* call, bool reused
   memcpy(c->host, call->host, call->host_len);
   c->host_len = call->host_len;
   c->port = call->port;
+  memset(&c->res, 0, sizeof c->res);
   if (reused) {
     c->state = CT_CONN_HEAD;
+    c->deadline = cttp_net_ms() + call->write_ms;
     return;
   }
   c->state = CT_CONN_CONNECT;
@@ -333,6 +336,7 @@ static bool conn_error(cttp_client* cli, ct_conn* c, cttp_result r) {
   cttp_call* call = c->call;
   if (call && can_retry(c, call)) {
     call->retried = true;
+    call->flushed = false;
     call->conn = CTTP_NULL;
     c->call = CTTP_NULL;
     c->reused = false;
@@ -355,6 +359,8 @@ static bool conn_flush(cttp_client* cli, ct_conn* c) {
     }
     if (r != CTTP_OK) { return conn_error(cli, c, r); }
     c->out_sent += sent;
+    bool uploading = c->state == CT_CONN_HEAD && c->call && !c->request_done;
+    if (uploading) c->deadline = cttp_net_ms() + c->call->write_ms;
   }
   c->want_write = false;
   c->out_len = 0;
@@ -364,7 +370,14 @@ static bool conn_flush(cttp_client* cli, ct_conn* c) {
 
 static bool conn_read(cttp_client* cli, ct_conn* c) {
   cttp_call* call = c->call;
-  if (!call) return true;
+  if (!call) {
+    char unused[64];
+    size_t got = 0;
+    cttp_result r = cttp_net_recv(c->sock, unused, sizeof unused, &got);
+    if (r == CTTP_NEED_MORE) return true;
+    conn_close(cli, c);
+    return false;
+  }
   if (c->have == c->cap && c->start > 0) {
     size_t left = c->have - c->start;
     if (left > 0) memmove(c->buf, c->buf + c->start, left);
@@ -411,6 +424,7 @@ static bool request_body(cttp_client* cli, ct_conn* c) {
 }
 
 static bool request_source(cttp_client* cli, ct_conn* c) {
+  unsigned gen = c->gen;
   cttp_call* call = c->call;
   char scratch[CT_SOURCE_CHUNK];
   while (c->out_cap - c->out_len > 64) {
@@ -418,9 +432,11 @@ static bool request_source(cttp_client* cli, ct_conn* c) {
     if (cap > sizeof scratch) cap = sizeof scratch;
     size_t n = 0;
     cttp_result r = call->msg.source.read(call->msg.source.ctx, scratch, cap, &n);
+    if (c->gen != gen) return false;
     if (r == CTTP_NEED_MORE || (r == CTTP_OK && n == 0)) {
+      bool first = !c->waiting;
       c->waiting = true;
-      c->deadline = cttp_net_ms() + call->write_ms;
+      if (first) c->deadline = cttp_net_ms() + call->write_ms;
       return true;
     }
     if (r != CTTP_OK && r != CTTP_EDONE) {
@@ -432,7 +448,7 @@ static bool request_source(cttp_client* cli, ct_conn* c) {
       return false;
     }
     c->waiting = false;
-    c->deadline = cttp_net_ms() + call->read_ms;
+    c->deadline = cttp_net_ms() + call->write_ms;
     cttp_writer w;
     cttp_writer_init(&w, c->out + c->out_len, c->out_cap - c->out_len);
     bool ok;
@@ -475,15 +491,20 @@ static bool conn_fill_request(cttp_client* cli, ct_conn* c) {
 }
 
 static bool finish_body(cttp_client* cli, ct_conn* c) {
+  unsigned gen = c->gen;
   cttp_call* call = c->call;
+  if (!call) return false;
+  if (c->res.body.kind == CTTP_BODY_EOF) c->keep = false;
   if (cli->cfg.handler.on_body) {
     cli->cfg.handler.on_body(cli->cfg.handler.user, call, CTTP_NIL, true);
   }
+  if (c->gen != gen) return false;
   call_finish(cli, call, CTTP_OK);
   return false;
 }
 
 static bool conn_body(cttp_client* cli, ct_conn* c) {
+  unsigned gen = c->gen;
   cttp_call* call = c->call;
   for (;;) {
     cttp_str span;
@@ -494,7 +515,7 @@ static bool conn_body(cttp_client* cli, ct_conn* c) {
     if (r == CTTP_OK) {
       if (span.len > 0 && cli->cfg.handler.on_body) {
         cli->cfg.handler.on_body(cli->cfg.handler.user, call, span, false);
-        if (call->done) return false;
+        if (c->gen != gen) return false;
       }
       continue;
     }
@@ -517,6 +538,7 @@ static bool conn_body(cttp_client* cli, ct_conn* c) {
 }
 
 static bool conn_head(cttp_client* cli, ct_conn* c) {
+  unsigned gen = c->gen;
   cttp_call* call = c->call;
   if (!c->request_done || c->out_sent < c->out_len) {
     if (!conn_fill_request(cli, c)) return false;
@@ -551,7 +573,7 @@ static bool conn_head(cttp_client* cli, ct_conn* c) {
   c->keep = (c->res.flags & CTTP_F_KEEP_ALIVE) != 0;
   if (cli->cfg.handler.on_response) {
     cli->cfg.handler.on_response(cli->cfg.handler.user, call);
-    if (call->done) return false;
+    if (c->gen != gen) return false;
   }
   c->state = CT_CONN_BODY;
   if (bodyless) {
@@ -672,6 +694,7 @@ static bool conn_tunnel(cttp_client* cli, ct_conn* c) {
 
 static bool conn_dialed(cttp_client* cli, ct_conn* c) {
   c->want_write = false;
+  c->deadline = cttp_net_ms() + cli->cfg.connect_ms;
   if (cli->proxy.family != 0) {
     c->state = CT_CONN_TUNNEL;
     c->head_written = false;
@@ -692,7 +715,9 @@ static bool conn_dialed(cttp_client* cli, ct_conn* c) {
 }
 
 static bool conn_connect(cttp_client* cli, ct_conn* c) {
+  unsigned gen = c->gen;
   if (c->dialing) {
+    if (!c->polled) return true;
     cttp_result r = cttp_net_connected(c->sock);
     if (r == CTTP_NEED_MORE) {
       c->want_write = true;
@@ -722,6 +747,7 @@ static bool conn_connect(cttp_client* cli, ct_conn* c) {
       CT_ADDRS,
       &count
     );
+    if (c->gen != gen) return false;
     if (r == CTTP_NEED_MORE) {
       c->waiting = true;
       return true;
@@ -730,6 +756,7 @@ static bool conn_connect(cttp_client* cli, ct_conn* c) {
       conn_fail(cli, c, r == CTTP_OK ? CTTP_EPROTO : r);
       return false;
     }
+    c->waiting = false;
     c->addr_count = count < CT_ADDRS ? count : CT_ADDRS;
     c->addr_at = 0;
     c->deadline = cttp_net_ms() + cli->cfg.connect_ms;
@@ -798,6 +825,7 @@ bool cttp_client_poll(cttp_client* cli, int timeout_ms) {
   for (size_t i = 0; i < cli->max_conns; i++) {
     ct_conn* c = &cli->conns[i];
     if (c->state == CT_CONN_FREE) continue;
+    c->polled = false;
     if (!conn_advance(cli, c)) continue;
   }
 
@@ -805,10 +833,9 @@ bool cttp_client_poll(cttp_client* cli, int timeout_ms) {
   for (size_t i = 0; i < cli->max_conns; i++) {
     ct_conn* c = &cli->conns[i];
     if (c->state == CT_CONN_FREE || c->sock.handle < 0) continue;
-    cli->pfds[count] = (cttp_poll_fd){
-      .sock = c->sock,
-      .events = c->want_write ? CTTP_POLL_WRITE : CTTP_POLL_READ,
-    };
+    unsigned events = c->want_write ? CTTP_POLL_WRITE : CTTP_POLL_READ;
+    if (c->dialing) events |= CTTP_POLL_READ;
+    cli->pfds[count] = (cttp_poll_fd){.sock = c->sock, .events = events};
     cli->slots[count] = i;
     count++;
   }
@@ -824,7 +851,10 @@ bool cttp_client_poll(cttp_client* cli, int timeout_ms) {
     ready--;
     ct_conn* c = &cli->conns[cli->slots[k]];
     if (c->state == CT_CONN_FREE) continue;
-    if ((cli->pfds[k].ready & CTTP_POLL_READ) != 0) {
+    if ((cli->pfds[k].ready & (CTTP_POLL_READ | CTTP_POLL_WRITE)) != 0) c->polled = true;
+    bool readable = (cli->pfds[k].ready & CTTP_POLL_READ) != 0;
+    bool owns_bytes = c->state != CT_CONN_CONNECT && c->state != CT_CONN_HANDSHAKE;
+    if (readable && owns_bytes) {
       if (!conn_read(cli, c)) continue;
       if (c->state == CT_CONN_FREE) continue;
       if (c->state == CT_CONN_HEAD || c->state == CT_CONN_BODY || c->state == CT_CONN_TUNNEL) {
@@ -911,6 +941,7 @@ cttp_result cttp_call_result(cttp_call const* call) {
 
 cttp_res const* cttp_call_res(cttp_call const* call) {
   if (!call || !call->conn) return CTTP_NULL;
+  if (call->conn->res.status == 0) return CTTP_NULL;
   return &call->conn->res;
 }
 
