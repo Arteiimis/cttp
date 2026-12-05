@@ -412,8 +412,8 @@ enum CTTP_ENUM_UINT {
  *
  * @c status picks the direction: non-zero writes a response, 0 writes a request
  * from @c method, @c token and @c target. Field order, the Date rule, the
- * bodyless rule and the HEAD rule are decided in cttp_head_put, so this is the
- * only place an HTTP/1.1 head is shaped.
+ * bodyless rule, the request framing rule and the HEAD rule are decided in
+ * cttp_head_put, so this is the only place an HTTP/1.1 head is shaped.
  */
 typedef struct cttp_head {
   unsigned status;
@@ -421,6 +421,7 @@ typedef struct cttp_head {
   cttp_method method;
   cttp_str token;            /**< The method token when @c method is CTTP_M_OTHER. */
   cttp_str target;
+  cttp_str authority;        /**< Request only: the Host field; empty writes none. */
   cttp_str content_type;     /**< Empty writes no Content-Type field. */
   uint64_t len;              /**< CTTP_LEN_NONE means chunked (h1) or no CL (h2, h3). */
   cttp_header const* fields; /**< Extra fields, borrowed until the head is sent. */

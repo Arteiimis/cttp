@@ -158,6 +158,26 @@ static bool put_response_fields(cttp_writer* w, cttp_head const* h) {
   return cttp_put(w, "Content-Length: ", 16) && cttp_put_u64(w, h->len) && cttp_put(w, "\r\n", 2);
 }
 
+static bool put_request_framing(cttp_writer* w, cttp_head const* h) {
+  if (h->len == CTTP_LEN_NONE) {
+    return put_field_lit(w, "Transfer-Encoding", 17, CTTP_LIT("chunked"));
+  }
+  bool declares_length = h->len > 0 || cttp_method_allows_body(h->method);
+  if (!declares_length) return true;
+  return cttp_put(w, "Content-Length: ", 16) && cttp_put_u64(w, h->len) && cttp_put(w, "\r\n", 2);
+}
+
+static bool put_request_fields(cttp_writer* w, cttp_head const* h) {
+  if (h->authority.len > 0 && !put_field_lit(w, "Host", 4, h->authority)) return false;
+  if (h->content_type.len > 0 && !put_field_lit(w, "Content-Type", 12, h->content_type)) {
+    return false;
+  }
+  for (size_t i = 0; i < h->field_count; i++) {
+    if (!cttp_put_field(w, h->fields[i])) return false;
+  }
+  return put_request_framing(w, h);
+}
+
 bool cttp_head_put(cttp_writer* w, cttp_head const* h) {
   if (!w) return false;
   if (!h) {
@@ -171,9 +191,7 @@ bool cttp_head_put(cttp_writer* w, cttp_head const* h) {
 
   if (h->status == 0) {
     if (!put_request_line(w, h)) return false;
-    for (size_t i = 0; i < h->field_count; i++) {
-      if (!cttp_put_field(w, h->fields[i])) return false;
-    }
+    if (!put_request_fields(w, h)) return false;
     return cttp_put(w, "\r\n", 2);
   }
 

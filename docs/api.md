@@ -39,6 +39,8 @@ bool       cttp_field_next(cttp_header const*, size_t, cttp_str, size_t*, cttp_s
 
 Storage lives in the message: fill `req.fields` and `req.field_cap` before parsing, and read `req.field_count` after. `cttp_writer.err` says why a write failed: `CTTP_ENOSPC` for a full buffer, `CTTP_EINVAL` for a rejected argument. A length of `CTTP_LEN_NONE` means "not known": chunked on h1, no `Content-Length` on h2.
 
+A request is the same call with `status` at 0: `authority` writes `Host`, `len` writes `Content-Length` (or `Transfer-Encoding: chunked`), a method that cannot carry a body writes neither, and a non-empty `content_type` writes that field. Nothing outside `cttp_head_put` shapes a head, so no caller assembles framing fields of its own.
+
 A table of constants wants `CTTP_LIT_INIT` / `CTTP_NIL_INIT` instead of the two above: a compound literal is not a constant expression, so `CTTP_LIT` in a file-scope initializer is a gcc `-Wpedantic` warning and an MSVC error. `CTTP_NULL` is `nullptr` on every compiler but MSVC's C mode, which has none.
 
 ## platform

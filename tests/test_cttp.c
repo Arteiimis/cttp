@@ -485,6 +485,61 @@ TEST(writer, "core") {
   CHECK_STR(value, "cttp");
 
   cttp_writer_reset(&w);
+  cttp_head get = {.method = CTTP_M_GET, .target = CTTP_LIT("/"), .authority = CTTP_LIT("h")};
+  CHECK(cttp_head_put(&w, &get));
+  buf[cttp_writer_len(&w)] = '\0';
+  CHECK(strcmp(buf, "GET / HTTP/1.1\r\nHost: h\r\n\r\n") == 0);
+
+  cttp_writer_reset(&w);
+  cttp_head post = {
+    .method = CTTP_M_POST,
+    .target = CTTP_LIT("/x"),
+    .authority = CTTP_LIT("example.com"),
+    .content_type = CTTP_LIT("text/plain"),
+  };
+  CHECK(cttp_head_put(&w, &post));
+  buf[cttp_writer_len(&w)] = '\0';
+  CHECK(strstr(buf, "Host: example.com\r\n") != CTTP_NULL);
+  CHECK(strstr(buf, "Content-Type: text/plain\r\n") != CTTP_NULL);
+  CHECK(strstr(buf, "Content-Length: 0\r\n") != CTTP_NULL);
+  CHECK_RESULT(parse_request(buf, cttp_writer_len(&w), &req, fields, 8), CTTP_OK);
+
+  cttp_writer_reset(&w);
+  cttp_head upload = {
+    .method = CTTP_M_PUT,
+    .target = CTTP_LIT("/u"),
+    .authority = CTTP_LIT("[::1]:8080"),
+    .len = CTTP_LEN_NONE,
+  };
+  CHECK(cttp_head_put(&w, &upload));
+  buf[cttp_writer_len(&w)] = '\0';
+  CHECK(strstr(buf, "Host: [::1]:8080\r\n") != CTTP_NULL);
+  CHECK(strstr(buf, "Transfer-Encoding: chunked\r\n") != CTTP_NULL);
+  CHECK(strstr(buf, "Content-Length") == CTTP_NULL);
+  CHECK_RESULT(parse_request(buf, cttp_writer_len(&w), &req, fields, 8), CTTP_OK);
+  CHECK(req.body.kind == CTTP_BODY_CHUNKED);
+
+  cttp_writer_reset(&w);
+  cttp_head body_known = {
+    .method = CTTP_M_PATCH,
+    .target = CTTP_LIT("/p"),
+    .len = 7,
+  };
+  CHECK(cttp_head_put(&w, &body_known));
+  buf[cttp_writer_len(&w)] = '\0';
+  CHECK(strstr(buf, "Content-Length: 7\r\n") != CTTP_NULL);
+  CHECK(strstr(buf, "Host") == CTTP_NULL);
+
+  cttp_writer_reset(&w);
+  cttp_head bad_host = {
+    .method = CTTP_M_GET,
+    .target = CTTP_LIT("/"),
+    .authority = CTTP_LIT("a\r\nb"),
+  };
+  CHECK(!cttp_head_put(&w, &bad_host));
+  CHECK(cttp_writer_err(&w) == CTTP_EINVAL);
+
+  cttp_writer_reset(&w);
   cttp_head ok =
     {.status = 200, .content_type = CTTP_LIT("text/plain"), .len = 2, .flags = CTTP_H_KEEP_ALIVE};
   CHECK(cttp_head_put(&w, &ok));
