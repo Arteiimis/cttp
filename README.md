@@ -121,7 +121,7 @@ xmake --all               # add the examples and the benchmarks
 xmake run tests           # every test, 100 of them, in about 2.5 s
 xmake run tests --tag=tls # one tag out of the vocabulary, see docs/testing.md
 xmake run tests --list    # what a selector would run, without running it
-xmake audit               # comments, doxygen, and no platform symbol in the archive
+xmake audit               # comments, doxygen, named conditions, no platform symbol in the archive
 xmake audit --source      # the tree alone, for a checkout that is not built
 xmake coverage --check    # per-layer coverage of an instrumented build, see docs/testing.md
 xmake run http_server 8099                        # h1 and h2c

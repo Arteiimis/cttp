@@ -18,6 +18,7 @@ local SKIP = {
 local CHECKS = {
   "comments",
   "doxygen",
+  "conditions",
 }
 
 local BUILD_CHECKS = {

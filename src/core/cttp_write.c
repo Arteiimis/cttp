@@ -139,14 +139,9 @@ static bool put_date(cttp_writer* w, int64_t unix_seconds) {
 
 static bool put_response_fields(cttp_writer* w, cttp_head const* h) {
   if (h->date != 0 && !put_date(w, h->date)) return false;
-  if (!put_field_lit(
-        w,
-        "Connection",
-        10,
-        h->flags & CTTP_H_KEEP_ALIVE ? CTTP_LIT("keep-alive") : CTTP_LIT("close")
-      )) {
-    return false;
-  }
+  cttp_str const connection =
+    h->flags & CTTP_H_KEEP_ALIVE ? CTTP_LIT("keep-alive") : CTTP_LIT("close");
+  if (!put_field_lit(w, "Connection", 10, connection)) return false;
   if (h->content_type.len > 0 && !put_field_lit(w, "Content-Type", 12, h->content_type)) {
     return false;
   }

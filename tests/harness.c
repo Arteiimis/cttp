@@ -122,6 +122,10 @@ void harness_register(struct cttp_test* t) {
   g_head = t;
 }
 
+static bool tag_is(size_t index, char const* text, size_t len) {
+  return strlen(TAG_NAMES[index]) == len && memcmp(TAG_NAMES[index], text, len) == 0;
+}
+
 static bool tag_mask(char const* list, unsigned* out) {
   unsigned mask = 0;
   char const* at = list;
@@ -129,10 +133,7 @@ static bool tag_mask(char const* list, unsigned* out) {
     char const* comma = strchr(at, ',');
     size_t len = comma != CTTP_NULL ? (size_t)(comma - at) : strlen(at);
     size_t tag = 0;
-    while (
-      tag < TAG_COUNT && !(strlen(TAG_NAMES[tag]) == len && memcmp(TAG_NAMES[tag], at, len) == 0)
-    )
-      tag++;
+    while (tag < TAG_COUNT && !tag_is(tag, at, len)) tag++;
     if (tag == TAG_COUNT) {
       fprintf(stderr, "tests: unknown tag '%.*s' (known:", (int)len, at);
       for (size_t i = 0; i < TAG_COUNT; i++) fprintf(stderr, " %s", TAG_NAMES[i]);
@@ -317,12 +318,10 @@ static int parse(int argc, char* argv[], struct selection* sel) {
     }
     if (flag_value(argv[i], "--repeat", &value)) {
       long repeat = 0;
-      if (
-        !take_value(&i, argc, argv, value, &taken)
-        || !number(taken, &repeat)
-        || repeat < 1
-        || repeat > 1000
-      ) {
+      bool const have_value = take_value(&i, argc, argv, value, &taken);
+      bool const counted = have_value && number(taken, &repeat);
+      bool const in_range = repeat >= 1 && repeat <= 1000;
+      if (!counted || !in_range) {
         fprintf(stderr, "tests: --repeat wants a count between 1 and 1000\n");
         return 2;
       }

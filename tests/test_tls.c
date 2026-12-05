@@ -372,10 +372,10 @@ static SSL_CTX* client_ctx_with_cert(void) {
   SSL_CTX* ctx = SSL_CTX_new(TLS_client_method());
   if (!ctx) return CTTP_NULL;
   SSL_CTX_set_verify(ctx, SSL_VERIFY_NONE, CTTP_NULL);
-  if (
-    SSL_CTX_use_certificate_chain_file(ctx, CTTP_TEST_CERT) != 1
-    || SSL_CTX_use_PrivateKey_file(ctx, CTTP_TEST_KEY, SSL_FILETYPE_PEM) != 1
-  ) {
+  bool const cert_ok = SSL_CTX_use_certificate_chain_file(ctx, CTTP_TEST_CERT) == 1;
+  bool const key_ok =
+    cert_ok && SSL_CTX_use_PrivateKey_file(ctx, CTTP_TEST_KEY, SSL_FILETYPE_PEM) == 1;
+  if (!key_ok) {
     SSL_CTX_free(ctx);
     return CTTP_NULL;
   }

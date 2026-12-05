@@ -77,11 +77,9 @@ cttp_result cttp_net_listen(cttp_socket* out, cttp_addr addr, int backlog) {
 
   BOOL one = 1;
   (void)setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (char const*)&one, (int)sizeof one);
-  if (
-    bind(s, (struct sockaddr const*)&sa, (int)sizeof sa) != 0
-    || listen(s, backlog) != 0
-    || set_nonblocking(s) != CTTP_OK
-  ) {
+  bool const bound = bind(s, (struct sockaddr const*)&sa, (int)sizeof sa) == 0;
+  bool const ready = bound && listen(s, backlog) == 0 && set_nonblocking(s) == CTTP_OK;
+  if (!ready) {
     closesocket(s);
     return CTTP_EPROTO;
   }
@@ -99,9 +97,9 @@ cttp_result cttp_net_connect(cttp_socket* out, cttp_addr addr) {
 
   SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (s == INVALID_SOCKET) return CTTP_EPROTO;
-  if (
-    connect(s, (struct sockaddr const*)&sa, (int)sizeof sa) != 0 || set_nonblocking(s) != CTTP_OK
-  ) {
+  bool const connected = connect(s, (struct sockaddr const*)&sa, (int)sizeof sa) == 0;
+  bool const ready = connected && set_nonblocking(s) == CTTP_OK;
+  if (!ready) {
     closesocket(s);
     return CTTP_EPROTO;
   }

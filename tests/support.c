@@ -147,9 +147,9 @@ bool sup_next(cttp_server* srv, struct sup_client* cl, struct sup_reply* out, bo
           cttp_str value;
           out->has_date =
             cttp_field_next(fields, res.field_count, CTTP_LIT("date"), &cursor, &value);
-          if (
-            cttp_field_next(fields, res.field_count, CTTP_LIT("content-length"), &cursor, &value)
-          ) {
+          bool const has_length =
+            cttp_field_next(fields, res.field_count, CTTP_LIT("content-length"), &cursor, &value);
+          if (has_length) {
             uint64_t n = 0;
             if (cttp_u64(value, &n) == CTTP_OK) out->content_length = (size_t)n;
           }
@@ -222,22 +222,18 @@ size_t sup_h2_block(
   if (!h2_encode_field(&w, CTTP_LIT(":method"), (cttp_str){method, strlen(method)})) return 0;
   if (!h2_encode_field(&w, CTTP_LIT(":scheme"), CTTP_LIT("http"))) return 0;
   if (!h2_encode_field(&w, CTTP_LIT(":path"), (cttp_str){path, strlen(path)})) return 0;
-  if (
-    authority != CTTP_NULL
-    && !h2_encode_field(&w, CTTP_LIT(":authority"), (cttp_str){authority, strlen(authority)})
-  ) {
-    return 0;
-  }
-  if (
-    content_length != CTTP_NULL
-    && !h2_encode_field(
+  bool const has_authority = authority != CTTP_NULL;
+  bool const wrote_authority = !has_authority
+    || h2_encode_field(&w, CTTP_LIT(":authority"), (cttp_str){authority, strlen(authority)});
+  if (!wrote_authority) return 0;
+  bool const has_length = content_length != CTTP_NULL;
+  bool const wrote_length = !has_length
+    || h2_encode_field(
       &w,
       CTTP_LIT("content-length"),
       (cttp_str){content_length, strlen(content_length)}
-    )
-  ) {
-    return 0;
-  }
+    );
+  if (!wrote_length) return 0;
   return cttp_writer_len(&w);
 }
 

@@ -39,6 +39,54 @@ function comment_at(line, lua)
   return nil
 end
 
+function code(lines, lua)
+  local masked, open = {}, false
+  for number, line in ipairs(lines) do
+    local pieces, index, length, quote = {}, 1, #line, nil
+    while index <= length do
+      local ch = line:sub(index, index)
+      local pair = line:sub(index, index + 1)
+      if open then
+        if pair == "*/" then
+          open = false
+          pieces[#pieces + 1] = "  "
+          index = index + 2
+        else
+          pieces[#pieces + 1] = " "
+          index = index + 1
+        end
+      elseif quote then
+        if ch == "\\" then
+          pieces[#pieces + 1] = "  "
+          index = index + 2
+        else
+          if ch == quote then
+            quote = nil
+          end
+          pieces[#pieces + 1] = " "
+          index = index + 1
+        end
+      elseif not lua and pair == "/*" then
+        open = true
+        pieces[#pieces + 1] = "  "
+        index = index + 2
+      elseif (not lua and pair == "//") or (lua and pair == "--") then
+        pieces[#pieces + 1] = string.rep(" ", length - index + 1)
+        index = length + 1
+      elseif ch == '"' or ch == "'" then
+        quote = ch
+        pieces[#pieces + 1] = " "
+        index = index + 1
+      else
+        pieces[#pieces + 1] = ch
+        index = index + 1
+      end
+    end
+    masked[number] = table.concat(pieces)
+  end
+  return masked
+end
+
 function comments(text, lua)
   local lines = lines_of(text)
   local found, open = {}, nil
