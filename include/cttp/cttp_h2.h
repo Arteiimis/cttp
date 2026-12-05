@@ -19,6 +19,7 @@
  * @brief An HTTP/2 connection, opaque: cttp_h2_size places it, the accessors read it.
  */
 typedef struct cttp_h2_conn cttp_h2_conn;
+
 typedef struct cttp_h2_stream cttp_h2_stream;
 
 #if CTTP_MSVC_C23
@@ -30,6 +31,7 @@ typedef struct cttp_h2_stream cttp_h2_stream;
   #define CTTP_H2_FRAME_HEAD ((size_t)9)
   #define CTTP_H2_MAX_FRAME_DEFAULT ((uint32_t)16384)
 #else
+
 constexpr size_t CTTP_H2_TABLE_DEFAULT = 4096;
 constexpr size_t CTTP_H2_ARENA_DEFAULT = 4096;
 constexpr size_t CTTP_H2_HEADERS_DEFAULT = 32;
@@ -100,13 +102,7 @@ typedef struct cttp_h2_frame {
  * bytes plus the declared length are present; CTTP_EPROTO on a reserved bit set or
  * a length above @p max_frame_size.
  */
-[[nodiscard]] cttp_result cttp_h2_frame_next(
-  char const* data,
-  size_t len,
-  uint32_t max_frame_size,
-  cttp_h2_frame* out,
-  size_t* used
-);
+[[nodiscard]] cttp_result cttp_h2_frame_next(char const* data, size_t len, uint32_t max_frame_size, cttp_h2_frame* out, size_t* used);
 
 /**
  * @brief Writes the nine-byte head from @c f->type, @c f->flags and
@@ -116,6 +112,7 @@ typedef struct cttp_h2_frame {
  * @return False when the writer is full.
  */
 [[nodiscard]] bool cttp_h2_frame_reserve(cttp_writer* w, cttp_h2_frame* f);
+
 [[nodiscard]] bool cttp_h2_frame_commit(cttp_writer* w, cttp_h2_frame const* f);
 
 typedef struct cttp_h2_setting {
@@ -242,10 +239,12 @@ typedef struct cttp_h2_config {
 } cttp_h2_config;
 
 [[nodiscard]] size_t cttp_h2_size(void);
+
 /**
  * @brief Bytes the caller must hand to cttp_h2_init for this config.
  */
 [[nodiscard]] size_t cttp_h2_mem_size(cttp_h2_config const* cfg);
+
 /**
  * @brief Places a connection in @c cfg->mem.
  * @return CTTP_OK or CTTP_EINVAL when the block is too small for the config.
@@ -268,17 +267,21 @@ typedef struct cttp_h2_config {
  * @brief Queues whatever the send windows and the output buffer allow.
  */
 void cttp_h2_pump(cttp_h2_conn* c);
+
 /**
  * @brief Hands the pending bytes out as slices: frame heads in the config buffer,
  * DATA payloads borrowed from the caller's body.
  * @return How many views were written, at most @p cap.
  */
 [[nodiscard]] size_t cttp_h2_pending(cttp_h2_conn* c, cttp_str* parts, size_t cap);
+
 /**
  * @brief Reports how much of what cttp_h2_pending handed out reached the socket.
  */
 void cttp_h2_sent(cttp_h2_conn* c, size_t bytes);
+
 [[nodiscard]] bool cttp_h2_want_write(cttp_h2_conn* c);
+
 /**
  * @brief Bytes a copied reply may use: one free output slot's worth of the config
  * buffer.
@@ -307,11 +310,14 @@ void cttp_h2_close(cttp_h2_conn* c);
 [[nodiscard]] bool cttp_h2_reply(cttp_h2_conn* c, cttp_h2_stream* s, cttp_reply const* r);
 
 uint32_t cttp_h2_stream_id(cttp_h2_stream const* s);
+
 /**
  * @brief Its state, a cttp_h2_state value.
  */
 unsigned cttp_h2_stream_state(cttp_h2_stream const* s);
+
 cttp_req const* cttp_h2_stream_req(cttp_h2_stream const* s);
+
 /**
  * @brief The slot the stream occupies in the caller's per-stream arrays.
  */

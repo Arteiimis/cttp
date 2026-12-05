@@ -32,6 +32,7 @@ typedef struct cttp_tls_config {
  * @return CTTP_OK or the OpenSSL failure the load hit.
  */
 [[nodiscard]] cttp_result cttp_tls_open(cttp_tls** out, cttp_tls_config const* cfg);
+
 /**
  * @brief Releases a context; connections already using it are not touched.
  */

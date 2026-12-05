@@ -20,11 +20,14 @@
  * @brief One connection; the handler keeps its own state here.
  */
 typedef struct cttp_conn cttp_conn;
+
 /**
  * @brief One request/response exchange.
  */
 typedef struct cttp_stream cttp_stream;
+
 typedef struct cttp_server cttp_server;
+
 /**
  * @brief A TLS context from cttp_tls.h, named here to keep that header optional.
  */
@@ -91,6 +94,7 @@ typedef struct cttp_server_config {
  * handler, or whatever the platform layer reported for the address.
  */
 [[nodiscard]] cttp_result cttp_server_open(cttp_server** out, cttp_server_config const* cfg);
+
 void cttp_server_close(cttp_server* srv);
 
 /**
@@ -102,7 +106,9 @@ void cttp_server_close(cttp_server* srv);
 [[nodiscard]] bool cttp_server_poll(cttp_server* srv, int timeout_ms);
 
 [[nodiscard]] unsigned short cttp_server_port(cttp_server const* srv);
+
 [[nodiscard]] size_t cttp_server_conns(cttp_server const* srv);
+
 [[nodiscard]] cttp_stats cttp_server_stats(cttp_server const* srv);
 
 /**
@@ -110,17 +116,21 @@ void cttp_server_close(cttp_server* srv);
  * on_close; it starts as CTTP_NULL for every connection.
  */
 void cttp_conn_set_user(cttp_conn* c, void* user);
+
 [[nodiscard]] void* cttp_conn_user(cttp_conn const* c);
+
 [[nodiscard]] cttp_proto cttp_conn_proto(cttp_conn const* c);
 
 /**
  * @brief The parsed request of the stream; valid only inside a handler callback.
  */
 [[nodiscard]] cttp_req const* cttp_stream_req(cttp_stream const* s);
+
 /**
  * @brief The stream identifier: h1 reports 0, h2 its 31-bit id.
  */
 [[nodiscard]] uint64_t cttp_stream_id(cttp_stream const* s);
+
 [[nodiscard]] cttp_proto cttp_stream_proto(cttp_stream const* s);
 
 /**
@@ -128,6 +138,7 @@ void cttp_conn_set_user(cttp_conn* c, void* user);
  * on_finish; it starts as CTTP_NULL for every exchange.
  */
 void cttp_stream_set_user(cttp_stream* s, void* user);
+
 [[nodiscard]] void* cttp_stream_user(cttp_stream const* s);
 
 /**

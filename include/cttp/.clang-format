@@ -1,0 +1,4 @@
+# The public headers are formatted by the rules xmake audit enforces, not by the
+# project style: a declaration runs on one line however long it gets, and exactly
+# one blank line separates two declarations.
+DisableFormat: true

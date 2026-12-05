@@ -42,6 +42,7 @@ typedef struct cttp_transport {
  * @brief Installs the transport table, once per process; null removes it.
  */
 void cttp_net_set_transport(cttp_transport const* t);
+
 [[nodiscard]] cttp_transport const* cttp_net_transport(void);
 
 enum CTTP_ENUM_SIZE {
@@ -71,6 +72,7 @@ enum CTTP_ENUM_SIZE {
  * @return False when the platform refused to initialise.
  */
 [[nodiscard]] bool cttp_net_init(void);
+
 void cttp_net_fini(void);
 
 /**
@@ -90,6 +92,7 @@ void cttp_net_fini(void);
  * @return CTTP_OK, or what the platform reported.
  */
 [[nodiscard]] cttp_result cttp_net_listen(cttp_socket* out, cttp_addr addr, int backlog);
+
 /**
  * @brief Opens a non-blocking client socket and starts connecting to @p addr.
  *
@@ -97,6 +100,7 @@ void cttp_net_fini(void);
  * a transport's handshake then takes over.
  */
 [[nodiscard]] cttp_result cttp_net_connect(cttp_socket* out, cttp_addr addr);
+
 /**
  * @brief Accepts one pending connection.
  * @return CTTP_NEED_MORE when none is waiting.
@@ -118,8 +122,7 @@ void cttp_net_fini(void);
  * @return CTTP_OK, CTTP_NEED_MORE when the socket is full, CTTP_EINVAL for more
  * than CTTP_NET_SLICES parts.
  */
-[[nodiscard]] cttp_result
-cttp_net_send(cttp_socket sock, cttp_str const* parts, size_t count, size_t* sent);
+[[nodiscard]] cttp_result cttp_net_send(cttp_socket sock, cttp_str const* parts, size_t count, size_t* sent);
 
 /**
  * @brief Closes a socket; a socket that is already invalid is left alone.

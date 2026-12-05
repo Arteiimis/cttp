@@ -18,11 +18,18 @@ local SKIP = {
 local CHECKS = {
   "comments",
   "doxygen",
+  "layout",
+  "api",
   "conditions",
 }
 
 local BUILD_CHECKS = {
   "nodeps",
+}
+
+local TEXTS = {
+  "docs/api.md",
+  "include/cttp/.clang-format",
 }
 
 local function collect()
@@ -62,7 +69,7 @@ task("audit")
     if #files == 0 then
       raise("audit: no source file matched, so the globs are wrong")
     end
-    local ctx = { files = files, lines = {}, comments = {}, artifacts = {}, findings = {}, infos = {} }
+    local ctx = { files = files, lines = {}, comments = {}, artifacts = {}, findings = {}, infos = {}, texts = {} }
     ctx.note = function (target, line, message)
       if line then
         ctx.findings[#ctx.findings + 1] = string.format("%s:%d: %s", target, line, message)
@@ -102,6 +109,11 @@ task("audit")
       local comments, lines = scan.comments(text, file:endswith(".lua"))
       ctx.comments[file] = comments
       ctx.lines[file] = lines
+    end
+    for _, path in ipairs(TEXTS) do
+      if #os.files(path) > 0 then
+        ctx.texts[path] = io.readfile(path)
+      end
     end
     local ran = #CHECKS
     for _, name in ipairs(CHECKS) do

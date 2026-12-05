@@ -2,6 +2,8 @@
 
 One page per layer: what to include, what to call, and whose memory you are touching. The rule that runs through all five layers is the same one: a `cttp_str` is borrowed bytes, valid until the owner says otherwise, and nothing is copied unless a call name says `COPY`.
 
+Every signature on this page is compared against the headers by `xmake audit`, so a drifted line fails the build rather than the reader. The prose is not checked, and the page is a selection: the headers document every function.
+
 | layer | archive | header | include when |
 | --- | --- | --- | --- |
 | core | `cttp` | `cttp/cttp.h` | parsing or composing HTTP/1.1 bytes |
@@ -64,7 +66,7 @@ size_t     cttp_h2_pending(cttp_h2_conn*, cttp_str*, size_t);
 void       cttp_h2_sent(cttp_h2_conn*, size_t);
 bool       cttp_h2_reply(cttp_h2_conn*, cttp_h2_stream*, cttp_reply const*);
 bool       cttp_h2_put_ctl(cttp_writer*, cttp_h2_ctl const*);
-bool       cttp_h2_hpack_get(cttp_h2_hpack_ctx*);
+cttp_result cttp_h2_hpack_get(cttp_h2_hpack_ctx*);
 cttp_req const* cttp_h2_stream_req(cttp_h2_stream const*);
 ```
 
