@@ -1,3 +1,7 @@
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(_POSIX_C_SOURCE)
+  #define _POSIX_C_SOURCE 200809L
+#endif
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -300,13 +304,13 @@ int main(int argc, char** argv) {
     .source = {.ctx = &up, .read = upload_read},
   };
   if (run_call(cli, &put, &sent)) {
-    cttp_str how = cttp_result_name(sent.result);
+    cttp_str sent_state = cttp_result_name(sent.result);
     printf(
       "POST /upload -> %u, %zu body bytes, %.*s\n",
       sent.status,
       sent.body_len,
-      (int)how.len,
-      how.data
+      (int)sent_state.len,
+      sent_state.data
     );
   }
 

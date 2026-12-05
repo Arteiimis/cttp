@@ -65,18 +65,22 @@ static cttp_ip loopback(unsigned short port) {
 
 static bool settle(cttp_socket sock, cttp_result dial) {
   if (dial != CTTP_NEED_MORE) return dial == CTTP_OK;
-  cttp_poll_fd fd = {.sock = sock, .events = CTTP_POLL_WRITE};
-  int ready = 0;
-  for (int i = 0; i < 200 && ready == 0; i++) ready = cttp_net_poll(&fd, 1, 5);
-  if (ready <= 0) return false;
-  return cttp_net_connected(sock) == CTTP_OK;
+  int64_t deadline = cttp_net_ms() + 5000;
+  cttp_result r = CTTP_NEED_MORE;
+  while (r == CTTP_NEED_MORE && cttp_net_ms() < deadline) {
+    cttp_poll_fd fd = {.sock = sock, .events = CTTP_POLL_WRITE | CTTP_POLL_READ};
+    if (cttp_net_poll(&fd, 1, 5) <= 0) continue;
+    r = cttp_net_connected(sock);
+  }
+  return r == CTTP_OK;
 }
 
 static bool pair(cttp_socket* a, cttp_socket* b) {
   cttp_socket listener = {.handle = -1};
   if (cttp_net_listen(&listener, (cttp_addr){"127.0.0.1", 0}, 8) != CTTP_OK) return false;
   cttp_socket client = {.handle = -1};
-  bool ok = settle(client, cttp_net_connect(&client, loopback(cttp_net_port(listener))));
+  cttp_result dial = cttp_net_connect(&client, loopback(cttp_net_port(listener)));
+  bool ok = settle(client, dial);
   cttp_poll_fd fd = {.sock = listener, .events = CTTP_POLL_READ};
   for (int i = 0; ok && i < 200 && cttp_net_poll(&fd, 1, 5) == 0; i++) { }
   cttp_socket server = {.handle = -1};
@@ -132,7 +136,8 @@ TEST(api, "net") {
   CHECK(port != 0);
 
   cttp_socket client = {.handle = -1};
-  CHECK(settle(client, cttp_net_connect(&client, loopback(port))));
+  cttp_result link = cttp_net_connect(&client, loopback(port));
+  CHECK(settle(client, link));
   if (client.handle < 0) {
     cttp_net_close(listener);
     return;
@@ -285,7 +290,8 @@ TEST(ipv6, "net") {
   cttp_ip ip;
   CHECK_RESULT(cttp_net_ip(CTTP_LIT("::1"), port, &ip), CTTP_OK);
   cttp_socket client = {.handle = -1};
-  CHECK(settle(client, cttp_net_connect(&client, ip)));
+  cttp_result dial = cttp_net_connect(&client, ip);
+  CHECK(settle(client, dial));
   if (client.handle < 0) {
     cttp_net_close(listener);
     cttp_net_fini();

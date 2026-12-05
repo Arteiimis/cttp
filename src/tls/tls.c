@@ -248,7 +248,7 @@ static bool set_peer_name(SSL* ssl, cttp_str peer) {
     return X509_VERIFY_PARAM_set1_ip_asc(SSL_get0_param(ssl), buf) == 1;
   }
   if (SSL_set_tlsext_host_name(ssl, buf) != 1) return false;
-  return SSL_set1_host(ssl, buf) == 1;
+  return X509_VERIFY_PARAM_set1_host(SSL_get0_param(ssl), buf, 0) == 1;
 }
 
 static cttp_result conn_open(void* ctx, cttp_socket sock, cttp_str peer, void** out) {

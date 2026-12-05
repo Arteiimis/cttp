@@ -4,7 +4,21 @@
 #include <stdlib.h>
 #include <string.h>
 
+enum {
+  SUP_FILE_ENTRIES = 4
+};
+
+static struct {
+  char const* path;
+  cttp_str text;
+} sup_files[SUP_FILE_ENTRIES];
+
 cttp_str sup_file(char const* path) {
+  if (!path) return CTTP_NIL;
+  for (size_t i = 0; i < SUP_FILE_ENTRIES; i++) {
+    if (sup_files[i].path == CTTP_NULL) break;
+    if (strcmp(sup_files[i].path, path) == 0) return sup_files[i].text;
+  }
   FILE* f = fopen(path, "rb");
   if (!f) return CTTP_NIL;
   (void)fseek(f, 0, SEEK_END);
@@ -22,7 +36,14 @@ cttp_str sup_file(char const* path) {
   size_t got = fread(data, 1, (size_t)size, f);
   fclose(f);
   data[got] = '\0';
-  return (cttp_str){.data = data, .len = got};
+  cttp_str text = {.data = data, .len = got};
+  for (size_t i = 0; i < SUP_FILE_ENTRIES; i++) {
+    if (sup_files[i].path != CTTP_NULL) continue;
+    sup_files[i].path = path;
+    sup_files[i].text = text;
+    break;
+  }
+  return text;
 }
 
 static int hex_digit(char c) {
