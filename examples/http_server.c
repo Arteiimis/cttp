@@ -2,8 +2,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "cttp/cttp_server.h"
-#include "cttp/cttp_tls.h"
+#include "cttp/server.h"
+#include "cttp/tls.h"
 
 static volatile sig_atomic_t g_stop;
 

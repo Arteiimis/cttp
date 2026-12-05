@@ -2,8 +2,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "cttp/cttp.h"
-#include "cttp/cttp_net.h"
+#include "cttp/core.h"
+#include "cttp/net.h"
 
 #define ECHO_STATUS_BAD_REQUEST 400u
 

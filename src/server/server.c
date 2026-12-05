@@ -1,9 +1,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "cttp/cttp_h2.h"
-#include "cttp/cttp_net.h"
-#include "cttp/cttp_server.h"
+#include "cttp/h2.h"
+#include "cttp/net.h"
+#include "cttp/server.h"
 
 enum {
   CTTP_REPLY_BATCH = 16,

@@ -3,7 +3,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
-#include "cttp/cttp_net.h"
+#include "cttp/net.h"
 
 static SOCKET sock_of(cttp_socket s) {
   return (SOCKET)(uintptr_t)s.handle;

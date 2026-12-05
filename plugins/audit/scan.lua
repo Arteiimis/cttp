@@ -1,3 +1,11 @@
+local SHIM = {
+  ["include/cttp/port.h"] = true,
+}
+
+function is_layer(file)
+  return is_public(file) and not SHIM[file]
+end
+
 function is_public(file)
   return file:startswith("include/") and file:endswith(".h")
 end
@@ -112,6 +120,17 @@ end
 local function count_of(text, pattern)
   local _, count = text:gsub(pattern, "")
   return count
+end
+
+function includes(lines)
+  local found = {}
+  for number, line in ipairs(lines) do
+    local path = line:match('^%s*#%s*include%s*"([^"]+)"')
+    if path then
+      found[#found + 1] = { line = number, path = path }
+    end
+  end
+  return found
 end
 
 function constructs(lines)

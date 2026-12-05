@@ -1,7 +1,7 @@
 #include <string.h>
 
-#include "cttp/cttp_h2.h"
-#include "cttp_h2_internal.h"
+#include "cttp/h2.h"
+#include "h2_internal.h"
 
 static char const PREFACE[] = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
 enum {

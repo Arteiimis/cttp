@@ -352,7 +352,7 @@ jobs:
         run: |
           # build.ccache must be off. With it xmake compiles a preprocessed
           # translation unit, so llvm-cov attributes the OpenSSL headers' inline
-          # bodies to cttp_tls.c: 16% and 670 "functions" for a file that is
+          # bodies to tls.c: 16% and 670 "functions" for a file that is
           # 90% covered and whose every function runs.
           xmake f -c -y --cttp_toolchain=clang -m debug \
             --policies=build.ccache:n \

@@ -6,13 +6,13 @@ Every signature on this page is compared against the headers by `xmake audit`, s
 
 | layer | archive | header | include when |
 | --- | --- | --- | --- |
-| core | `cttp` | `cttp/cttp.h` | parsing or composing HTTP/1.1 bytes |
-| platform | `cttp_net` | `cttp/cttp_net.h` | you want sockets and a clock |
-| h2 | `cttp_h2` | `cttp/cttp_h2.h` | h2 frames above your own transport |
-| tls | `cttp_tls` | `cttp/cttp_tls.h` | TLS under the socket layer |
-| server | `cttp_server` | `cttp/cttp_server.h` | you want a server, not a layer |
+| core | `cttp` | `cttp/core.h` | parsing or composing HTTP/1.1 bytes |
+| platform | `cttp_net` | `cttp/net.h` | you want sockets and a clock |
+| h2 | `cttp_h2` | `cttp/h2.h` | h2 frames above your own transport |
+| tls | `cttp_tls` | `cttp/tls.h` | TLS under the socket layer |
+| server | `cttp_server` | `cttp/server.h` | you want a server, not a layer |
 
-Each header includes `cttp/cttp.h` and nothing else from the library, so including two headers never pulls in a third.
+Each layer header includes `cttp/core.h` and nothing else from the library, so including two of them never pulls in a third and none of them reaches back to an entry point. `cttp/cttp.h` is that entry: one include for the whole API, while the five headers above stay available to a translation unit that should see less than everything.
 
 ## core
 

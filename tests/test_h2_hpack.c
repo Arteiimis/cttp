@@ -3,8 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "../src/h2/cttp_h2_internal.h"
-#include "cttp/cttp_h2.h"
+#include "../src/h2/h2_internal.h"
+#include "cttp/h2.h"
 
 SUITE("h2_hpack")
 

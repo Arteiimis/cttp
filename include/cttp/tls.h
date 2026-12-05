@@ -1,5 +1,5 @@
 /**
- * @file cttp_tls.h
+ * @file tls.h
  * @brief TLS on top of the socket layer, via OpenSSL.
  *
  * Nothing else in the library sees OpenSSL: this layer installs a transport table
@@ -13,7 +13,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#include "cttp/cttp.h"
+#include "cttp/core.h"
 
 typedef struct cttp_tls cttp_tls;
 

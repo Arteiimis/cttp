@@ -4,9 +4,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../src/h2/cttp_h2_internal.h"
-#include "cttp/cttp_h2.h"
-#include "cttp/cttp_net.h"
+#include "../src/h2/h2_internal.h"
+#include "cttp/h2.h"
+#include "cttp/net.h"
 
 SUITE("h2_conn")
 

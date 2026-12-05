@@ -125,7 +125,7 @@ LLVM_PROFILE_FILE=$PWD/build/coverage/%p.profraw xmake run tests
 xmake coverage --check        # add --html for build/coverage/html
 ```
 
-`--policies=build.ccache:n` is not optional. With the build cache on, xmake compiles a preprocessed translation unit whose name is not the source file, and llvm-cov then attributes the OpenSSL headers' inline bodies to `cttp_tls.c`: that file reports 16% and 670 "functions" instead of 90% and 12. Same code, wrong attribution.
+`--policies=build.ccache:n` is not optional. With the build cache on, xmake compiles a preprocessed translation unit whose name is not the source file, and llvm-cov then attributes the OpenSSL headers' inline bodies to `tls.c`: that file reports 16% and 670 "functions" instead of 90% and 12. Same code, wrong attribution.
 
 An instrumented build and a normal one do not share objects: `xmake f -c` clears the configuration and keeps the compiled files, so a `cttp.lib` built with `-fprofile-instr-generate` still references `__llvm_profile_runtime` after the next configure and `xmake audit` reports it as a platform symbol. Remove `build/` before going back.
 

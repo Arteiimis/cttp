@@ -1,8 +1,8 @@
 #include <string.h>
 
-#include "cttp/cttp_h2.h"
-#include "cttp_h2_huff.h"
-#include "cttp_h2_internal.h"
+#include "cttp/h2.h"
+#include "h2_huff.h"
+#include "h2_internal.h"
 
 static cttp_header const STATIC_TABLE[61] = {
   {.name = CTTP_LIT_INIT(":authority"), .value = CTTP_NIL_INIT},

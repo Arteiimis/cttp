@@ -2,7 +2,7 @@
 #include <string.h>
 #include <time.h>
 
-#include "cttp/cttp.h"
+#include "cttp/core.h"
 
 static double now_ns(void) {
   struct timespec ts;

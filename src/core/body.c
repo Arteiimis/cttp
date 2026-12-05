@@ -1,4 +1,4 @@
-#include "cttp/cttp.h"
+#include "cttp/core.h"
 
 static int hex_value(unsigned char c) {
   if (c >= '0' && c <= '9') return c - '0';

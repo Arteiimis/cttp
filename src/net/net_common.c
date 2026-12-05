@@ -1,4 +1,4 @@
-#include "cttp/cttp_net.h"
+#include "cttp/net.h"
 
 static cttp_transport const* transport;
 

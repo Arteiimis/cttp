@@ -109,10 +109,6 @@ local function names(ctx)
   return known
 end
 
-local SHIM = {
-  ["include/cttp/cttp_port.h"] = true,
-}
-
 local ARCHIVE = {
   cttp = true,
   cttp_net = true,
@@ -156,7 +152,7 @@ function run(ctx)
     end
   end
   for _, file in ipairs(ctx.files) do
-    if scan.is_public(file) and not SHIM[file] then
+    if scan.is_layer(file) then
       local layer = file:gsub("^include/", "")
       if not text:find(layer, 1, true) then
         ctx.note(file, nil, "the layer table does not name " .. layer)

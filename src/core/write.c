@@ -1,4 +1,4 @@
-#include "cttp/cttp.h"
+#include "cttp/core.h"
 
 #include <string.h>
 

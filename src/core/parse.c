@@ -1,8 +1,8 @@
-#include "cttp/cttp.h"
+#include "cttp/core.h"
 
 #include <string.h>
 
-#include "cttp_chars.h"
+#include "chars.h"
 
 static uint64_t const SWAR_ONES = 0x0101010101010101ULL;
 static uint64_t const SWAR_HIGHS = 0x8080808080808080ULL;

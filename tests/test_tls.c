@@ -2,11 +2,11 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "../src/h2/cttp_h2_internal.h"
-#include "cttp/cttp_h2.h"
-#include "cttp/cttp_net.h"
-#include "cttp/cttp_server.h"
-#include "cttp/cttp_tls.h"
+#include "../src/h2/h2_internal.h"
+#include "cttp/h2.h"
+#include "cttp/net.h"
+#include "cttp/server.h"
+#include "cttp/tls.h"
 #include "harness.h"
 #include "support.h"
 

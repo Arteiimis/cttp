@@ -1,5 +1,5 @@
 /**
- * @file cttp_net.h
+ * @file net.h
  * @brief The platform layer: sockets and clocks, the only part of cttp that calls
  * into the OS.
  *
@@ -13,7 +13,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "cttp/cttp.h"
+#include "cttp/core.h"
 
 typedef struct cttp_socket {
   intptr_t handle; /**< Platform handle, -1 when invalid. */

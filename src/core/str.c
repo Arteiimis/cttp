@@ -1,8 +1,8 @@
-#include "cttp/cttp.h"
+#include "cttp/core.h"
 
 #include <string.h>
 
-#include "cttp_chars.h"
+#include "chars.h"
 
 unsigned char cttp_lower(unsigned char c) {
   return (c >= 'A' && c <= 'Z') ? (unsigned char)(c + ('a' - 'A')) : c;

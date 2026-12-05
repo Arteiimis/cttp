@@ -1,5 +1,5 @@
 /**
- * @file cttp_h2.h
+ * @file h2.h
  * @brief HTTP/2 (RFC 9113): frames, HPACK and the connection state machine.
  *
  * No socket and no allocation of its own: every byte the connection needs comes
@@ -13,7 +13,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "cttp/cttp.h"
+#include "cttp/core.h"
 
 /**
  * @brief An HTTP/2 connection, opaque: cttp_h2_size places it, the accessors read it.

@@ -1,5 +1,5 @@
 /**
- * @file cttp_port.h
+ * @file port.h
  * @brief The parts of C23 the MSVC C frontend does not have, behind one answer.
  *
  * MSVC 14.5x with /std:c23 has [[nodiscard]], designated initializers,
@@ -7,8 +7,8 @@
  * and not nullptr outside C++. Nothing here changes behaviour on clang, gcc or
  * Apple clang.
  */
-#ifndef CTTP_CTTP_PORT_H
-#define CTTP_CTTP_PORT_H
+#ifndef CTTP_PORT_H
+#define CTTP_PORT_H
 
 /**
  * @brief 1 when the compiler is MSVC's C frontend, 0 otherwise.

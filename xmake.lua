@@ -54,25 +54,25 @@ target("cttp")
 
 cttp_library("cttp_h2", "src/h2", "cttp")
 target("cttp_h2")
-  add_headerfiles("include/(cttp/cttp_h2.h)")
+  add_headerfiles("include/(cttp/h2.h)")
 
 target("cttp_net")
   set_kind("static")
   add_rules("cttp.warnings")
   add_deps("cttp")
-  add_files("src/net/cttp_net_common.c")
+  add_files("src/net/net_common.c")
   if is_plat("windows") then
-    add_files("src/net/cttp_net_winsock.c")
+    add_files("src/net/net_winsock.c")
     add_syslinks("ws2_32", {public = true})
   else
-    add_files("src/net/cttp_net_posix.c")
+    add_files("src/net/net_posix.c")
   end
 
 local cttp_openssl = os.getenv("CTTP_OPENSSL")
 
 cttp_library("cttp_tls", "src/tls", "cttp_net")
 target("cttp_tls")
-  add_headerfiles("include/(cttp/cttp_tls.h)")
+  add_headerfiles("include/(cttp/tls.h)")
   if is_plat("windows") then
     on_load(function (target)
       if not cttp_openssl then
@@ -98,6 +98,12 @@ target("cttp_tls")
   end
 
 cttp_library("cttp_server", "src/server", {"cttp_net", "cttp_h2"})
+
+target("headers")
+  set_kind("object")
+  add_files("tests/headers/*.c")
+  add_includedirs("include")
+  add_rules("cttp.warnings")
 
 includes("tests")
 includes("examples")

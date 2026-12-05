@@ -1,5 +1,5 @@
 /**
- * @file cttp_server.h
+ * @file server.h
  * @brief A server for HTTP/1.1 and HTTP/2 on one port: persistent connections,
  * pipelining, chunked request bodies, 100-continue, timeouts and a Date header.
  *
@@ -14,7 +14,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "cttp/cttp.h"
+#include "cttp/core.h"
 
 /**
  * @brief One connection; the handler keeps its own state here.
@@ -29,7 +29,7 @@ typedef struct cttp_stream cttp_stream;
 typedef struct cttp_server cttp_server;
 
 /**
- * @brief A TLS context from cttp_tls.h, named here to keep that header optional.
+ * @brief A TLS context from tls.h, named here to keep that header optional.
  */
 typedef struct cttp_tls cttp_tls;
 

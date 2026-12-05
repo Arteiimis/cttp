@@ -19,6 +19,8 @@ local CHECKS = {
   "comments",
   "doxygen",
   "layout",
+  "umbrella",
+  "cycles",
   "api",
   "conditions",
 }

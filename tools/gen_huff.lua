@@ -355,7 +355,7 @@ put("")
 put("#endif")
 put("")
 
-local path = "src/h2/cttp_h2_huff.h"
+local path = "src/h2/h2_huff.h"
 local f = assert(io.open(path, "wb"))
 f:write(table.concat(out, "\n"))
 f:close()

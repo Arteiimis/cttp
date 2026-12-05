@@ -6,13 +6,15 @@ Zero-copy HTTP/1.1 and HTTP/2 in C23: a parser that never allocates, a server th
 
 | layer | header | what it does |
 | --- | --- | --- |
-| core | `cttp.h` | parses and writes HTTP/1.1 bytes; opens no socket, file, thread or clock, never allocates |
-| h2 | `cttp_h2.h` | frames, HPACK, one connection carrying many streams; never touches a socket |
-| platform | `cttp_net.h` | the only code that calls the OS: non-blocking sockets, poll, clock |
-| tls | `cttp_tls.h` | OpenSSL behind a transport table; the layers above never mention it |
-| server | `cttp_server.h` | h1 and h2 on one port, keep-alive, pipelining, flow control, timeouts, `400/413/431/501/505` |
+| core | `core.h` | parses and writes HTTP/1.1 bytes; opens no socket, file, thread or clock, never allocates |
+| h2 | `h2.h` | frames, HPACK, one connection carrying many streams; never touches a socket |
+| platform | `net.h` | the only code that calls the OS: non-blocking sockets, poll, clock |
+| tls | `tls.h` | OpenSSL behind a transport table; the layers above never mention it |
+| server | `server.h` | h1 and h2 on one port, keep-alive, pipelining, flow control, timeouts, `400/413/431/501/505` |
 
 The archives are named for their headers and pull the ones before them: `cttp_h2` needs `cttp`, `cttp_server` needs `cttp_net` and `cttp_h2`. A program that never creates a TLS context never links OpenSSL, and the core archive names no platform symbol at all.
+
+`#include <cttp/cttp.h>` is the whole API in one include. The layer headers above are for a translation unit that should see less: each includes `cttp/core.h` and nothing else from the library, so including one never drags in another, and none of them reaches back to the entry.
 
 Out of scope: HTTP/3, DNS, compression, URL decoding, trailers, server push, and an HTTP client, routing, cookies or multipart. The parser is symmetric (`cttp_res_parse`), so a client is a thin layer on `cttp_net`.
 
@@ -121,15 +123,16 @@ xmake --all               # add the examples and the benchmarks
 xmake run tests           # every test, 100 of them, in about 2.5 s
 xmake run tests --tag=tls # one tag out of the vocabulary, see docs/testing.md
 xmake run tests --list    # what a selector would run, without running it
-xmake audit               # comments, doxygen, header layout, the api doc, conditions, symbols
+xmake audit               # comments, doxygen, layout, include graph, api doc, conditions, symbols
 xmake audit --source      # the tree alone, for a checkout that is not built
+xmake headers             # each public header compiled as a translation unit of its own
 xmake coverage --check    # per-layer coverage of an instrumented build, see docs/testing.md
 xmake run http_server 8099                        # h1 and h2c
 xmake run http_server 8099 tests/cert.pem tests/key.pem   # h1 and h2 over TLS
 xmake f -m release && xmake run bench_parse && xmake run bench_server
 ```
 
-POSIX builds from the same commands through `src/net/cttp_net_posix.c`; on Windows the platform layer links `ws2_32`. TLS is the only dependency outside the C library: POSIX links the system `ssl` and `crypto`, and Windows has no built-in OpenSSL path, so `CTTP_OPENSSL` must name an install with `include/openssl` and `lib/VC/x64/MD/libssl.lib` and the build refuses to configure without it. On POSIX the same variable points at a non-system OpenSSL, which is how a macOS build reaches brew's keg-only `openssl@3`.
+POSIX builds from the same commands through `src/net/net_posix.c`; on Windows the platform layer links `ws2_32`. TLS is the only dependency outside the C library: POSIX links the system `ssl` and `crypto`, and Windows has no built-in OpenSSL path, so `CTTP_OPENSSL` must name an install with `include/openssl` and `lib/VC/x64/MD/libssl.lib` and the build refuses to configure without it. On POSIX the same variable points at a non-system OpenSSL, which is how a macOS build reaches brew's keg-only `openssl@3`.
 
 ```sh
 setx CTTP_OPENSSL C:/OpenSSL-Win64   # once; open a new shell afterwards
@@ -137,7 +140,7 @@ setx CTTP_OPENSSL C:/OpenSSL-Win64   # once; open a new shell afterwards
 
 clang 19 or newer, gcc 14 or newer, or MSVC 19.5x: `xmake` takes clang by default and `xmake f --cttp_toolchain=gcc|msvc` switches. Apple clang is not enough, because C23 `constexpr` arrived in LLVM 19, so a macOS build uses `brew install llvm` and puts its `bin` first on `PATH`.
 
-MSVC's C frontend still has no `constexpr`, no fixed enum underlying type and no `nullptr`, so `cttp_port.h` spells those three as macros there: write `CTTP_NULL` instead of `nullptr` in your own code, and expect `sizeof (cttp_method)` to be 4 rather than 1. The structs that hold those fields keep the same size and layout as everywhere else.
+MSVC's C frontend still has no `constexpr`, no fixed enum underlying type and no `nullptr`, so `port.h` spells those three as macros there: write `CTTP_NULL` instead of `nullptr` in your own code, and expect `sizeof (cttp_method)` to be 4 rather than 1. The structs that hold those fields keep the same size and layout as everywhere else.
 
 The test binary links every layer, so those DLLs must be on `PATH` even for a run that selects no TLS test; [`docs/testing.md`](docs/testing.md) explains what the `tests` target does about it. Each library is one directory under `src/` (`core`, `h2`, `net`, `tls`, `server`) plus its header in `include/cttp/`, so vendoring a layer means copying two directories.
 

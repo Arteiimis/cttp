@@ -1,4 +1,4 @@
-#include "cttp/cttp_tls.h"
+#include "cttp/tls.h"
 
 #include <limits.h>
 #include <stdlib.h>
@@ -7,7 +7,7 @@
 #include <openssl/err.h>
 #include <openssl/ssl.h>
 
-#include "cttp/cttp_net.h"
+#include "cttp/net.h"
 
 struct cttp_tls {
   SSL_CTX* ctx;

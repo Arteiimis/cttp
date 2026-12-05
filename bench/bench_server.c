@@ -3,8 +3,8 @@
 #include <string.h>
 #include <time.h>
 
-#include "cttp/cttp_net.h"
-#include "cttp/cttp_server.h"
+#include "cttp/net.h"
+#include "cttp/server.h"
 
 static double now_ns(void) {
   struct timespec ts;

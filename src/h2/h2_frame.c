@@ -1,5 +1,5 @@
-#include "cttp/cttp_h2.h"
-#include "cttp_h2_internal.h"
+#include "cttp/h2.h"
+#include "h2_internal.h"
 
 enum {
   LENGTH_MAX = 0xFFFFFF

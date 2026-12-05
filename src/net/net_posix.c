@@ -12,7 +12,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "cttp/cttp_net.h"
+#include "cttp/net.h"
 
 static void* mut(char const* p) {
   return (void*)(uintptr_t)p;
