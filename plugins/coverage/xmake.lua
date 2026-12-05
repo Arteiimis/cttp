@@ -15,6 +15,7 @@ task("coverage")
     local html = option.get("html")
 
     local FLOORS = {
+      client = {lines = 80, branches = 55},
       core   = {lines = 95, branches = 81},
       h2     = {lines = 94, branches = 69},
       net    = {lines = 88, branches = 58},
@@ -78,7 +79,7 @@ task("coverage")
       raise("coverage: llvm-cov reported no functions; the profile does not match the binary")
     end
 
-    local layers = {"core", "h2", "net", "server", "tls"}
+    local layers = {"client", "core", "h2", "net", "server", "tls"}
     local acc = {}
     for _, name in ipairs(layers) do
       acc[name] = {lines = 0, lines_hit = 0, branches = 0, branches_hit = 0,
@@ -113,7 +114,7 @@ task("coverage")
     end
 
     print("layer   lines                  branches                regions                 functions")
-    for _, name in ipairs({"core", "h2", "net", "server", "tls", "total"}) do
+    for _, name in ipairs({"client", "core", "h2", "net", "server", "tls", "total"}) do
       local a = acc[name]
       print(string.format(
         "%-7s %5.1f%% (%d/%d)   %5.1f%% (%d/%d)   %5.1f%% (%d/%d)   %d/%d",
@@ -140,7 +141,7 @@ task("coverage")
     end
 
     local failures = {}
-    for _, name in ipairs({"core", "h2", "net", "server", "tls", "total"}) do
+    for _, name in ipairs({"client", "core", "h2", "net", "server", "tls", "total"}) do
       local a = acc[name]
       local floor = FLOORS[name]
       if a.lines == 0 then

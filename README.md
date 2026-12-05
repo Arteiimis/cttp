@@ -11,12 +11,13 @@ Zero-copy HTTP/1.1 and HTTP/2 in C23: a parser that never allocates, a server th
 | platform | `net.h` | the only code that calls the OS: non-blocking sockets, poll, clock |
 | tls | `tls.h` | OpenSSL behind a transport table; the layers above never mention it |
 | server | `server.h` | h1 and h2 on one port, keep-alive, pipelining, flow control, timeouts, `400/413/431/501/505` |
+| client | `client.h` | one pool, many authorities: dial, TLS, deadlines, one callback set per call |
 
 One archive holds every layer but TLS, which is the only part that needs OpenSSL: a program that never creates a TLS context never links it. The core layer names no platform symbol at all, and that is the socket layer's job.
 
 `#include <cttp/cttp.h>` is the whole API in one include. The layer headers above are for a translation unit that should see less: each includes `cttp/core.h` and nothing else from the library, so including one never drags in another, and none of them reaches back to the entry.
 
-Out of scope: HTTP/3, DNS, compression, URL decoding, trailers, server push, and an HTTP client, routing, cookies or multipart. The parser is symmetric (`cttp_res_parse`), so a client is a thin layer over `net.h`.
+Out of scope: HTTP/3, DNS, compression, URL decoding, trailers, server push, routing, cookies and multipart. A client is `client.h`; it owns the pool, the dial, TLS and the deadlines, and leaves redirects, cookies, URL parsing and name resolution to the caller, because each of them needs a type this library deliberately does not have.
 
 What each layer calls, what it costs and whose memory you are touching: [`docs/api.md`](docs/api.md).
 
@@ -123,7 +124,7 @@ Without a context, `http2` means h2c by prior knowledge.
 
 ```sh
 xmake                        # the library alone: two archives, nothing else
-xmake run tests              # build and run all 100, in about 2.5 s
+xmake run tests              # build and run all 128, in about 3 s
 xmake run http_server 8099   # h1 and h2c; add tests/cert.pem tests/key.pem for TLS
 xmake audit                  # the gates: comments, layout, include graph, api doc, conditions, symbols
 ```

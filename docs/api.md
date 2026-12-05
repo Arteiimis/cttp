@@ -11,6 +11,7 @@ Every signature on this page is compared against the headers by `xmake audit`, s
 | h2 | `cttp/h2.h` | h2 frames above your own transport |
 | tls | `cttp/tls.h` | TLS under the socket layer |
 | server | `cttp/server.h` | you want a server, not a layer |
+| client | `cttp/client.h` | you want to fetch rather than serve |
 
 One archive, `cttp`, holds every layer but TLS; `cttp_tls` is separate because OpenSSL is the only dependency outside the C library.
 
@@ -91,6 +92,35 @@ void        cttp_tls_attach(void);
 ```
 
 `cttp_tls_attach` installs the transport table once per process; `cttp_tls_open` reads the PEM bytes the config borrows: a certificate and key for a server, roots and an optional client certificate for a client. A context is policy - verification mode, ALPN list, certificate reload and ticket policy arrive as new fields - and the peer name is per connection, because that is what TLS certifies.
+
+## client
+
+```c
+cttp_result     cttp_client_open(cttp_client**, cttp_client_config const*);
+bool            cttp_client_poll(cttp_client*, int timeout_ms);
+cttp_result     cttp_client_send(cttp_client*, cttp_message const*, cttp_call**);
+bool            cttp_call_cancel(cttp_call*);
+cttp_result     cttp_call_result(cttp_call const*);
+cttp_res const* cttp_call_res(cttp_call const*);
+void*           cttp_call_user(cttp_call const*);
+void            cttp_call_set_user(cttp_call*, void*);
+void            cttp_call_set_timeout(cttp_call*, int read_ms, int write_ms);
+void            cttp_client_set_proxy(cttp_client*, cttp_ip);
+size_t          cttp_client_conns(cttp_client const*);
+void            cttp_client_close(cttp_client*);
+```
+
+| you get | it lives until |
+| --- | --- |
+| the head parsed from `cttp_call_res` | `on_finish` returns |
+| a body span passed to `on_body` | that callback returns |
+| the `cttp_call*` itself | `on_finish` returns |
+
+A call is a request in flight: `cttp_client_send` queues it, `cttp_client_poll` moves it, and `on_finish` fires exactly once, whether it completed, failed or was cancelled. The message and every view in it are borrowed until that moment, because the head reaches the socket one or more polls after the send; `CTTP_M_COPY` copies the body only.
+
+One client is one scheme and any number of authorities. `head.authority` is the `Host` field, the pool key and the name TLS verifies, so a single client serves several hosts and a caller never maps origins to clients of its own. A client with a `cttp_tls*` speaks https to every authority; a client without one speaks http, so a caller mixing them owns two clients.
+
+Not here: redirects, cookies, URL parsing, decompression and DNS. Each needs something this library deliberately lacks - a URL type, a cookie jar, a name resolver - and the resolver is the seam for the last one: `cttp_resolver.lookup` is asked once per fresh connection, so a changed answer reaches the next dial and a live connection is never re-pointed.
 
 ## server
 

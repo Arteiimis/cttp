@@ -37,7 +37,7 @@ target("cttp")
   add_rules("cttp.warnings")
   add_includedirs("include", {public = true})
   add_headerfiles("include/(cttp/*.h)")
-  add_files("src/core/*.c", "src/h2/*.c", "src/net/net_common.c", "src/server/*.c")
+  add_files("src/core/*.c", "src/h2/*.c", "src/net/net_common.c", "src/server/*.c", "src/client/*.c")
   if is_plat("windows") then
     add_files("src/net/net_winsock.c")
     add_syslinks("ws2_32", {public = true})
