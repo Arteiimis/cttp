@@ -15,21 +15,14 @@
 
 #include "cttp/cttp.h"
 
-/**
- * @brief A loaded TLS context.
- */
 typedef struct cttp_tls cttp_tls;
 
-/**
- * @brief What a context is built from: a key pair, an optional client CA and the
- * ALPN list to offer.
- */
 typedef struct cttp_tls_config {
   char const* cert;     /**< PEM certificate chain, required. */
   char const* key;      /**< PEM private key, required. */
   char const* ca;       /**< CA bundle for verify_client, null otherwise. */
   cttp_str const* alpn; /**< Protocols to offer, e.g. {"h2", "http/1.1"}. */
-  size_t alpn_count;    /**< Entries in @c alpn. */
+  size_t alpn_count;
   bool verify_client;   /**< Require and verify a client certificate. */
 } cttp_tls_config;
 

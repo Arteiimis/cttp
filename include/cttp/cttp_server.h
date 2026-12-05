@@ -24,21 +24,15 @@ typedef struct cttp_conn cttp_conn;
  * @brief One request/response exchange.
  */
 typedef struct cttp_stream cttp_stream;
-/**
- * @brief The server itself.
- */
 typedef struct cttp_server cttp_server;
 /**
  * @brief A TLS context from cttp_tls.h, named here to keep that header optional.
  */
 typedef struct cttp_tls cttp_tls;
 
-/**
- * @brief Which HTTP version a connection or a stream speaks.
- */
 typedef enum cttp_proto CTTP_ENUM_UCHAR {
-  CTTP_PROTO_H1 = 0, /**< HTTP/1.1. */
-  CTTP_PROTO_H2 = 1  /**< HTTP/2. */
+  CTTP_PROTO_H1 = 0,
+  CTTP_PROTO_H2 = 1
 } cttp_proto;
 
 /**
@@ -63,15 +57,12 @@ typedef struct cttp_handler {
   void (*on_close)(void* user, cttp_conn* c);
 } cttp_handler;
 
-/**
- * @brief Counters, read with cttp_server_stats.
- */
 typedef struct cttp_stats {
-  unsigned long long polls;   /**< Poll iterations. */
-  unsigned long long recvs;   /**< Reads from sockets. */
-  unsigned long long sends;   /**< Writes to sockets. */
-  unsigned long long replies; /**< Replies accepted. */
-  unsigned long long copied;  /**< Bodies copied for CTTP_R_COPY. */
+  unsigned long long polls;
+  unsigned long long recvs;
+  unsigned long long sends;
+  unsigned long long replies;
+  unsigned long long copied; /**< Bodies copied for CTTP_R_COPY. */
 } cttp_stats;
 
 /**
@@ -100,9 +91,6 @@ typedef struct cttp_server_config {
  * handler, or whatever the platform layer reported for the address.
  */
 [[nodiscard]] cttp_result cttp_server_open(cttp_server** out, cttp_server_config const* cfg);
-/**
- * @brief Stops the server, closing every connection.
- */
 void cttp_server_close(cttp_server* srv);
 
 /**
@@ -113,17 +101,8 @@ void cttp_server_close(cttp_server* srv);
  */
 [[nodiscard]] bool cttp_server_poll(cttp_server* srv, int timeout_ms);
 
-/**
- * @brief The port the server is listening on.
- */
 [[nodiscard]] unsigned short cttp_server_port(cttp_server const* srv);
-/**
- * @brief How many connections are open.
- */
 [[nodiscard]] size_t cttp_server_conns(cttp_server const* srv);
-/**
- * @brief A snapshot of the counters.
- */
 [[nodiscard]] cttp_stats cttp_server_stats(cttp_server const* srv);
 
 /**
@@ -131,13 +110,7 @@ void cttp_server_close(cttp_server* srv);
  * on_close; it starts as CTTP_NULL for every connection.
  */
 void cttp_conn_set_user(cttp_conn* c, void* user);
-/**
- * @brief The state cttp_conn_set_user stored.
- */
 [[nodiscard]] void* cttp_conn_user(cttp_conn const* c);
-/**
- * @brief The protocol the connection ended up speaking.
- */
 [[nodiscard]] cttp_proto cttp_conn_proto(cttp_conn const* c);
 
 /**
@@ -148,9 +121,6 @@ void cttp_conn_set_user(cttp_conn* c, void* user);
  * @brief The stream identifier: h1 reports 0, h2 its 31-bit id.
  */
 [[nodiscard]] uint64_t cttp_stream_id(cttp_stream const* s);
-/**
- * @brief The protocol of the connection the stream belongs to.
- */
 [[nodiscard]] cttp_proto cttp_stream_proto(cttp_stream const* s);
 
 /**
@@ -158,9 +128,6 @@ void cttp_conn_set_user(cttp_conn* c, void* user);
  * on_finish; it starts as CTTP_NULL for every exchange.
  */
 void cttp_stream_set_user(cttp_stream* s, void* user);
-/**
- * @brief The state cttp_stream_set_user stored.
- */
 [[nodiscard]] void* cttp_stream_user(cttp_stream const* s);
 
 /**

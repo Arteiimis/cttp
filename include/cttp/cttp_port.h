@@ -12,9 +12,6 @@
 
 /**
  * @brief 1 when the compiler is MSVC's C frontend, 0 otherwise.
- */
-/**
- * @brief 1 when the compiler is MSVC's C frontend, 0 otherwise.
  *
  * Also defines the compatibility macros the other headers use: @c CTTP_NULL, the
  * null pointer constant, and @c CTTP_ENUM_INT, @c CTTP_ENUM_UINT,

@@ -15,9 +15,6 @@
 
 #include "cttp/cttp.h"
 
-/**
- * @brief An open socket. @c transport is installed by cttp_net_set_transport.
- */
 typedef struct cttp_socket {
   intptr_t handle; /**< Platform handle, -1 when invalid. */
   void* transport; /**< Set by a transport table; recv and send then go through it. */
@@ -45,33 +42,21 @@ typedef struct cttp_transport {
  * @brief Installs the transport table, once per process; null removes it.
  */
 void cttp_net_set_transport(cttp_transport const* t);
-/**
- * @brief The transport table in force, or null.
- */
 [[nodiscard]] cttp_transport const* cttp_net_transport(void);
 
-/**
- * @brief Most slices one cttp_net_send call accepts.
- */
 enum CTTP_ENUM_SIZE {
   CTTP_NET_SLICES = 32
 };
 
-/**
- * @brief What a caller waits for, as bits in cttp_poll_fd.events.
- */
 typedef enum cttp_poll_events CTTP_ENUM_UINT {
   CTTP_POLL_READ = 1 << 0, /**< Readable, or closed: the next recv reports which. */
-  CTTP_POLL_WRITE = 1 << 1 /**< Writable. */
+  CTTP_POLL_WRITE = 1 << 1
 } cttp_poll_events;
 
-/**
- * @brief One socket in a poll set.
- */
 typedef struct cttp_poll_fd {
-  cttp_socket sock; /**< The socket to watch. */
-  unsigned events;  /**< Requested, CTTP_POLL_* bits. */
-  unsigned ready;   /**< Reported; a hangup also sets READ so the next recv sees EOF. */
+  cttp_socket sock;
+  unsigned events;
+  unsigned ready; /**< Reported; a hangup also sets READ so the next recv sees EOF. */
 } cttp_poll_fd;
 
 /**
@@ -86,9 +71,6 @@ enum CTTP_ENUM_SIZE {
  * @return False when the platform refused to initialise.
  */
 [[nodiscard]] bool cttp_net_init(void);
-/**
- * @brief Releases what cttp_net_init took; call once, after every socket closed.
- */
 void cttp_net_fini(void);
 
 /**
@@ -104,9 +86,7 @@ void cttp_net_fini(void);
 
 /**
  * @brief Opens a listening socket.
- * @param out      Receives the socket.
- * @param addr     Address to bind; @c addr.port 0 picks a free port.
- * @param backlog  Listen backlog.
+ * @param addr  Address to bind; @c addr.port 0 picks a free port.
  * @return CTTP_OK, or what the platform reported.
  */
 [[nodiscard]] cttp_result cttp_net_listen(cttp_socket* out, cttp_addr addr, int backlog);
@@ -125,7 +105,6 @@ void cttp_net_fini(void);
 
 /**
  * @brief Reads what is available.
- * @param got  Receives the byte count.
  * @return CTTP_OK with @c got > 0, CTTP_ECLOSED on an orderly close, CTTP_NEED_MORE
  * when nothing is available, CTTP_EPROTO on a hard error.
  */
@@ -149,9 +128,9 @@ void cttp_net_close(cttp_socket sock);
 
 /**
  * @brief Waits for the sockets to be ready.
- * @param fds         Entries to watch, their @c ready fields filled in.
  * @param timeout_ms  Milliseconds to wait; 0 returns at once.
- * @return The number of ready entries, 0 on timeout, -1 on error.
+ * @return The number of ready entries, their @c ready fields filled in; 0 on
+ * timeout, -1 on error.
  */
 [[nodiscard]] int cttp_net_poll(cttp_poll_fd* fds, size_t count, int timeout_ms);
 

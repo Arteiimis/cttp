@@ -11,18 +11,11 @@
 
 #include "cttp/cttp_port.h"
 
-/**
- * @brief Version of these headers: major, minor, patch, and the dotted string.
- */
 #define CTTP_VERSION_MAJOR 0
 #define CTTP_VERSION_MINOR 2
 #define CTTP_VERSION_PATCH 0
 #define CTTP_VERSION_STRING "0.2.0"
 
-/**
- * @brief Sizing defaults: field slots per message, head budget in bytes, and the
- * length of the HTTP-date that cttp_date_format writes.
- */
 #if CTTP_MSVC_C23
   #define CTTP_HEADERS_DEFAULT ((size_t)32)
   #define CTTP_HEAD_BYTES_DEFAULT ((size_t)16384)
@@ -36,13 +29,12 @@ constexpr size_t CTTP_HTTP_DATE_LEN = 29;
 /**
  * @brief Borrowed bytes, not NUL terminated.
  *
- * @c data points at the first byte and @c len counts them. The view is valid
- * only while the buffer it came from is alive and has not moved; nothing in the
- * library ever copies into it.
+ * Valid only while the buffer it came from is alive and has not moved; the
+ * library never copies into it.
  */
 typedef struct cttp_str {
-  char const* data; /**< First byte, or CTTP_NULL for an empty view. */
-  size_t len;       /**< Byte count. */
+  char const* data; /**< CTTP_NULL in an empty view. */
+  size_t len;
 } cttp_str;
 
 /**
@@ -50,9 +42,6 @@ typedef struct cttp_str {
  */
 #define CTTP_LIT(lit) ((cttp_str){.data = (lit), .len = sizeof(lit) - 1})
 
-/**
- * @brief The empty view.
- */
 #define CTTP_NIL ((cttp_str){.data = CTTP_NULL, .len = 0})
 
 /**
@@ -63,8 +52,7 @@ typedef struct cttp_str {
 #define CTTP_NIL_INIT {CTTP_NULL, 0}
 
 /**
- * @brief Views a NUL terminated string.
- * @param cstr  String to view; a null pointer yields CTTP_NIL.
+ * @param cstr  A null pointer yields CTTP_NIL.
  * @return The bytes before the terminator, borrowed from @p cstr.
  */
 [[nodiscard]] cttp_str cttp_s(char const* cstr);
@@ -73,7 +61,7 @@ typedef struct cttp_str {
  * @brief Return code of every entry point.
  */
 typedef enum cttp_result CTTP_ENUM_INT {
-  CTTP_OK = 0,           /**< Success. */
+  CTTP_OK = 0,
   CTTP_NEED_MORE = 1,    /**< The input is incomplete: feed more bytes and retry. */
   CTTP_EDONE = 2,        /**< The exchange or the body ended. */
   CTTP_EPROTO = 3,       /**< Malformed input, as the protocol defines it. */
@@ -81,19 +69,15 @@ typedef enum cttp_result CTTP_ENUM_INT {
   CTTP_ELIMIT = 5,       /**< A caller-supplied capacity ran out. */
   CTTP_EOVERFLOW = 6,    /**< A value does not fit the type it would be stored in. */
   CTTP_ENOSPC = 7,       /**< The write buffer is full. */
-  CTTP_EINVAL = 8,       /**< An argument was rejected. */
+  CTTP_EINVAL = 8,
   CTTP_ECLOSED = 9       /**< The peer closed the connection in order. */
 } cttp_result;
 
 /**
- * @brief The spelling of a result, for logs.
  * @return One of "CTTP_OK"..."CTTP_ECLOSED", or "CTTP_EUNKNOWN".
  */
 [[nodiscard]] cttp_str cttp_result_name(cttp_result r);
 
-/**
- * @brief A request method.
- */
 typedef enum cttp_method CTTP_ENUM_UCHAR {
   CTTP_M_OTHER = 0, /**< Any other token: the spelling is in cttp_req.token. */
   CTTP_M_GET,
@@ -117,60 +101,38 @@ typedef enum cttp_method CTTP_ENUM_UCHAR {
  * @return CTTP_M_OTHER for a token this library does not know.
  */
 [[nodiscard]] cttp_method cttp_method_of(cttp_str token);
-/**
- * @brief True for methods RFC 9110 calls safe to repeat.
- */
 [[nodiscard]] bool cttp_method_is_idempotent(cttp_method m);
-/**
- * @brief True for the methods whose requests may carry a body.
- */
 [[nodiscard]] bool cttp_method_allows_body(cttp_method m);
 
-/**
- * @brief How a message conveys its body (RFC 9112 6).
- */
 typedef enum cttp_body_kind CTTP_ENUM_UCHAR {
-  CTTP_BODY_NONE = 0, /**< No body at all. */
-  CTTP_BODY_LENGTH,   /**< Content-Length bytes follow. */
-  CTTP_BODY_CHUNKED,  /**< Chunked transfer coding. */
-  CTTP_BODY_EOF       /**< Until the connection closes. */
+  CTTP_BODY_NONE = 0,
+  CTTP_BODY_LENGTH,
+  CTTP_BODY_CHUNKED,
+  CTTP_BODY_EOF
 } cttp_body_kind;
 
-/**
- * @brief The framing a head declared: which rule applies, and for a length the
- * byte count.
- */
 typedef struct cttp_body {
-  cttp_body_kind kind; /**< Which rule applies. */
-  uint64_t len;        /**< Byte count for CTTP_BODY_LENGTH, 0 otherwise. */
+  cttp_body_kind kind;
+  uint64_t len; /**< Byte count for CTTP_BODY_LENGTH, 0 otherwise. */
 } cttp_body;
 
-/**
- * @brief One field line, name and value as borrowed views.
- */
 typedef struct cttp_header {
-  cttp_str name;  /**< Field name. */
+  cttp_str name;
   cttp_str value; /**< Field value, with leading and trailing OWS already gone. */
 } cttp_header;
 
-/**
- * @brief Where a socket binds or connects.
- */
 typedef struct cttp_addr {
   char const* host;    /**< Null or "" binds every interface. */
   unsigned short port; /**< Port, in host order. */
 } cttp_addr;
 
-/**
- * @brief Byte-for-byte equality, case sensitive.
- */
 [[nodiscard]] bool cttp_eq(cttp_str a, cttp_str b);
 /**
  * @brief Equality under the ASCII case folding field names use.
  */
 [[nodiscard]] bool cttp_eq_ci(cttp_str a, cttp_str b);
 /**
- * @brief The same view without leading and trailing OWS.
+ * @brief The same view, without leading and trailing SP or HTAB.
  */
 [[nodiscard]] cttp_str cttp_trim(cttp_str s);
 /**
@@ -189,7 +151,6 @@ typedef struct cttp_addr {
  */
 [[nodiscard]] bool cttp_is_target(cttp_str s);
 /**
- * @brief Parses a decimal integer.
  * @param s    Digits only; anything else is CTTP_EINVAL.
  * @param out  Receives the value.
  * @return CTTP_OK, CTTP_EINVAL, or CTTP_EOVERFLOW when the digits exceed
@@ -197,17 +158,15 @@ typedef struct cttp_addr {
  */
 [[nodiscard]] cttp_result cttp_u64(cttp_str s, uint64_t* out);
 /**
- * @brief The ASCII lower case of a byte, and the byte itself otherwise.
+ * @brief ASCII only: every other byte comes back unchanged.
  */
 [[nodiscard]] unsigned char cttp_lower(unsigned char c);
 
 /**
- * @brief Splits a comma separated list, one item per call.
  * @param list    The whole field value.
  * @param cursor  Starts at 0; advanced past the item that was returned.
- * @param item    Receives the item, OWS trimmed.
- * @return False once the list is exhausted. Empty items come back as empty
- * views, so a trailing comma is visible rather than silently accepted.
+ * @param item    The item, OWS trimmed; empty when the list holds an empty one.
+ * @return False once the list is exhausted, so a trailing comma stays visible.
  */
 [[nodiscard]] bool cttp_list_next(cttp_str list, size_t* cursor, cttp_str* item);
 /**
@@ -216,13 +175,9 @@ typedef struct cttp_addr {
 [[nodiscard]] bool cttp_list_has(cttp_str list, cttp_str token);
 
 /**
- * @brief Case-insensitive lookup of one field.
- * @param fields  Parsed field lines.
- * @param count   Number of them.
- * @param name    Field name to match.
- * @param value   Receives the value; may be null.
- * @return True when the field is present. A field with an empty value is a hit,
- * which a get returning a view would hide.
+ * @param value  Receives the value; may be null.
+ * @return True when the field is present, even with an empty value: a get that
+ * returned a view could not tell that from a miss.
  */
 [[nodiscard]] bool
 cttp_field_find(cttp_header const* fields, size_t count, cttp_str name, cttp_str* value);
@@ -240,14 +195,10 @@ cttp_field_find(cttp_header const* fields, size_t count, cttp_str name, cttp_str
   cttp_str* value
 );
 
-/**
- * @brief What the parser noticed beyond the fields, as bits in cttp_req.flags
- * and cttp_res.flags.
- */
 enum CTTP_ENUM_UINT {
-  CTTP_F_KEEP_ALIVE = 1 << 0,   /**< The connection may carry another message. */
-  CTTP_F_UPGRADE = 1 << 1,      /**< An Upgrade was offered or accepted. */
-  CTTP_F_CONTINUE = 1 << 2,     /**< Expect: 100-continue. */
+  CTTP_F_KEEP_ALIVE = 1 << 0,
+  CTTP_F_UPGRADE = 1 << 1,
+  CTTP_F_CONTINUE = 1 << 2,
   CTTP_F_OTHER_CODING = 1 << 3, /**< A transfer coding besides chunked: gzip is yours. */
   CTTP_F_INFORMATIONAL = 1 << 4 /**< A 1xx response: the final one still follows. */
 };
@@ -259,43 +210,39 @@ enum CTTP_ENUM_UINT {
  * every view come out, all of them borrowing the buffer that was parsed.
  */
 typedef struct cttp_req {
-  cttp_header* fields; /**< In: caller storage for the field lines. */
+  cttp_header* fields; /**< In: caller storage. */
   size_t field_cap;    /**< In: slots in @c fields. */
   size_t field_count;  /**< Out: fields actually parsed. */
-  cttp_method method;  /**< Known method, or CTTP_M_OTHER. */
+  cttp_method method;
   cttp_str token;      /**< Method token as sent, so CTTP_M_OTHER keeps its spelling. */
   cttp_str target;     /**< Request target, path and query together. */
-  cttp_str path;       /**< Target up to the '?'. */
-  cttp_str query;      /**< Target after the '?', empty when there is none. */
-  cttp_body body;      /**< Framing of the body that follows the head. */
-  unsigned minor;      /**< Minor version: 1 for HTTP/1.1. */
-  unsigned flags;      /**< CTTP_F_* bits. */
-  size_t head_len;     /**< Out: bytes of head consumed. */
+  cttp_str path;
+  cttp_str query;
+  cttp_body body;
+  unsigned minor;  /**< Minor version: 1 for HTTP/1.1. */
+  unsigned flags;
+  size_t head_len; /**< Out: bytes of head consumed. */
 } cttp_req;
 
 /**
  * @brief A parsed response, with the same storage rule as cttp_req.
  */
 typedef struct cttp_res {
-  cttp_header* fields; /**< In: caller storage for the field lines. */
+  cttp_header* fields; /**< In: caller storage. */
   size_t field_cap;    /**< In: slots in @c fields. */
   size_t field_count;  /**< Out: fields actually parsed. */
-  unsigned status;     /**< Status code. */
+  unsigned status;
   cttp_str reason;     /**< Reason phrase, as sent; may be empty. */
-  cttp_body body;      /**< Framing of the body that follows the head. */
+  cttp_body body;
   unsigned minor;      /**< Minor version: 1 for HTTP/1.1. */
-  unsigned flags;      /**< CTTP_F_* bits. */
+  unsigned flags;
   size_t head_len;     /**< Out: bytes of head consumed. */
 } cttp_res;
 
 /**
- * @brief Parses a request head.
- * @param r     Caller storage in, parsed request out.
- * @param data  Bytes starting at the request line.
- * @param len   How many of them are valid.
  * @return CTTP_OK once the head is whole, CTTP_NEED_MORE while it is not,
- * CTTP_EPROTO for a malformed head, CTTP_ELIMIT when @c field_cap ran out.
- * Every view borrows @p data.
+ * CTTP_EPROTO for a malformed head, CTTP_ELIMIT when @c field_cap runs out or
+ * the head passes CTTP_HEAD_BYTES_DEFAULT. Every view borrows @p data.
  */
 [[nodiscard]] cttp_result cttp_req_parse(cttp_req* r, char const* data, size_t len);
 /**
@@ -337,44 +284,34 @@ void cttp_res_skip_body(cttp_res* r);
  */
 [[nodiscard]] size_t cttp_date_format(int64_t unix_seconds, char out[CTTP_HTTP_DATE_LEN]);
 
-/**
- * @brief Where a chunked decoder is, one value per character the grammar can be in.
- */
 typedef enum cttp_chunk_state CTTP_ENUM_UCHAR {
-  CTTP_CH_SIZE_FIRST = 0, /**< First byte of a chunk size line. */
-  CTTP_CH_SIZE_HEX,       /**< More size digits. */
-  CTTP_CH_SIZE_OWS,       /**< Optional OWS after the size. */
-  CTTP_CH_SIZE_EXT,       /**< Chunk extension, skipped to CRLF. */
-  CTTP_CH_SIZE_LF,        /**< Waiting for the LF of a size line. */
-  CTTP_CH_DATA,           /**< Copying payload to the caller. */
-  CTTP_CH_DATA_CR,        /**< CR after the payload. */
-  CTTP_CH_DATA_LF,        /**< LF after the payload CR. */
-  CTTP_CH_TRAILER,        /**< Trailer fields, skipped to the final CRLF. */
-  CTTP_CH_DONE            /**< The body ended. */
+  CTTP_CH_SIZE_FIRST = 0,
+  CTTP_CH_SIZE_HEX,
+  CTTP_CH_SIZE_OWS,
+  CTTP_CH_SIZE_EXT,
+  CTTP_CH_SIZE_LF,
+  CTTP_CH_DATA,
+  CTTP_CH_DATA_CR,
+  CTTP_CH_DATA_LF,
+  CTTP_CH_TRAILER,
+  CTTP_CH_DONE
 } cttp_chunk_state;
 
 /**
  * @brief Decoder state, caller owned, driven by cttp_body_next.
  */
 typedef struct cttp_body_decoder {
-  cttp_body_kind kind;          /**< Framing this decoder was built for. */
-  cttp_chunk_state chunk_state; /**< Position in the chunked grammar. */
-  uint64_t remaining;           /**< Bytes still expected in the current chunk. */
-  size_t trailer_bytes;         /**< Trailer bytes absorbed so far. */
-  bool at_line_start;           /**< True after a CRLF. */
-  bool done;                    /**< The body ended. */
+  cttp_body_kind kind;
+  cttp_chunk_state chunk_state;
+  uint64_t remaining; /**< Bytes still expected in the current chunk. */
+  size_t trailer_bytes;
+  bool at_line_start;
+  bool done;
 } cttp_body_decoder;
 
-/**
- * @brief Prepares a decoder for the framing a head declared.
- */
 void cttp_body_init(cttp_body_decoder* d, cttp_body const* body);
 
 /**
- * @brief Decodes the next slice of body from a buffer.
- * @param d     Decoder built by cttp_body_init.
- * @param data  Bytes to consume.
- * @param len   How many of them are valid.
  * @param used  Receives how much of @p data the call consumed.
  * @param span  Receives a view of payload, never a copy.
  * @return CTTP_OK with a non-empty @p span, @c used covering framing plus that
@@ -391,10 +328,10 @@ cttp_body_next(cttp_body_decoder* d, char const* data, size_t len, size_t* used,
  * for the caller to inspect. Every entry point tolerates a null writer.
  */
 typedef struct cttp_writer {
-  char* data;      /**< Buffer. */
-  size_t cap;      /**< Bytes in it. */
-  size_t len;      /**< Bytes written so far. */
-  cttp_result err; /**< CTTP_OK, CTTP_ENOSPC or CTTP_EINVAL. */
+  char* data;
+  size_t cap;
+  size_t len;
+  cttp_result err;
 } cttp_writer;
 
 /**
@@ -406,9 +343,6 @@ void cttp_writer_init(cttp_writer* w, char* data, size_t cap);
  * @brief Rewinds @c len to 0 and clears @c err, keeping the buffer.
  */
 void cttp_writer_reset(cttp_writer* w);
-/**
- * @brief Bytes written so far.
- */
 [[nodiscard]] size_t cttp_writer_len(cttp_writer const* w);
 /**
  * @brief Bytes still free; a failed writer reports zero.
@@ -426,13 +360,7 @@ void cttp_writer_reset(cttp_writer* w);
  * @return False when the writer is null, already failed, or full.
  */
 [[nodiscard]] bool cttp_put(cttp_writer* w, void const* data, size_t len);
-/**
- * @brief Appends a borrowed view.
- */
 [[nodiscard]] bool cttp_put_str(cttp_writer* w, cttp_str s);
-/**
- * @brief Appends a decimal integer.
- */
 [[nodiscard]] bool cttp_put_u64(cttp_writer* w, uint64_t value);
 /**
  * @brief Appends a lower case hexadecimal integer, no prefix.
@@ -449,9 +377,6 @@ void cttp_writer_reset(cttp_writer* w);
  * @return False with CTTP_EINVAL for an empty payload, which would end the body.
  */
 [[nodiscard]] bool cttp_put_chunk(cttp_writer* w, cttp_str payload);
-/**
- * @brief Appends the last chunk: a zero size and the closing CRLF pair.
- */
 [[nodiscard]] bool cttp_put_last_chunk(cttp_writer* w);
 
 /**
@@ -459,38 +384,35 @@ void cttp_writer_reset(cttp_writer* w);
  */
 #define CTTP_LEN_NONE UINT64_MAX
 
-/**
- * @brief Bits in cttp_head.flags.
- */
 enum CTTP_ENUM_UINT {
-  CTTP_H_KEEP_ALIVE = 1 << 0, /**< Send "Connection: keep-alive" rather than close. */
-  CTTP_H_HEAD = 1 << 1,       /**< Response to HEAD: declare the length, send no body. */
-  CTTP_H_UPGRADE = 1 << 2     /**< Send "Connection: Upgrade". */
+  CTTP_H_KEEP_ALIVE = 1 << 0,
+  CTTP_H_HEAD = 1 << 1, /**< Response to HEAD: declare the length, send no body. */
+  CTTP_H_UPGRADE = 1 << 2
 };
 
 /**
  * @brief One head, in either direction.
  *
- * Everything about a head that is not framing lives here: field order, the Date
- * rule, the bodyless rule and the HEAD rule are decided in cttp_head_put, so this
- * is the only place an HTTP/1.1 head is shaped.
+ * @c status picks the direction: non-zero writes a response, 0 writes a request
+ * from @c method, @c token and @c target. Field order, the Date rule, the
+ * bodyless rule and the HEAD rule are decided in cttp_head_put, so this is the
+ * only place an HTTP/1.1 head is shaped.
  */
 typedef struct cttp_head {
-  unsigned status;           /**< Response direction; 0 writes a request instead. */
-  cttp_str reason;           /**< Response; empty asks for the canonical phrase. */
-  cttp_method method;        /**< Request direction. */
-  cttp_str token;            /**< Request direction, the method token for CTTP_M_OTHER. */
-  cttp_str target;           /**< Request direction, the request target. */
+  unsigned status;
+  cttp_str reason;           /**< Empty asks for the canonical phrase. */
+  cttp_method method;
+  cttp_str token;            /**< The method token when @c method is CTTP_M_OTHER. */
+  cttp_str target;
   cttp_str content_type;     /**< Empty writes no Content-Type field. */
   uint64_t len;              /**< CTTP_LEN_NONE means chunked (h1) or no CL (h2, h3). */
   cttp_header const* fields; /**< Extra fields, borrowed until the head is sent. */
-  size_t field_count;        /**< How many of @c fields to write. */
+  size_t field_count;
   int64_t date;              /**< Unix seconds for the Date field; 0 writes none. */
-  unsigned flags;            /**< CTTP_H_* bits. */
+  unsigned flags;
 } cttp_head;
 
 /**
- * @brief Writes a head. @c h->status != 0 writes a response, 0 writes a request.
  * @return False when the arguments are rejected or the writer is full.
  */
 [[nodiscard]] bool cttp_head_put(cttp_writer* w, cttp_head const* h);
@@ -503,13 +425,10 @@ typedef struct cttp_head {
  * never has to block or hold the whole body.
  */
 typedef struct cttp_source {
-  void* ctx;                                        /**< Passed to @c read. */
+  void* ctx;
   size_t (*read)(void* ctx, char* dst, size_t cap); /**< Pulls bytes; 0 ends the body. */
 } cttp_source;
 
-/**
- * @brief Bits in cttp_reply.flags.
- */
 enum CTTP_ENUM_UINT {
   CTTP_R_COPY = 1 << 0 /**< Copy the body into the connection buffer; borrow it otherwise. */
 };
@@ -525,10 +444,10 @@ enum CTTP_ENUM_UINT {
  * or to the exact total.
  */
 typedef struct cttp_reply {
-  cttp_head head;     /**< Status, fields and framing. */
-  cttp_str body;      /**< One-shot body, borrowed unless CTTP_R_COPY. */
-  cttp_source source; /**< Streaming body; wins when @c source.read is set. */
-  unsigned flags;     /**< CTTP_R_COPY. */
+  cttp_head head;
+  cttp_str body; /**< One-shot body, borrowed unless CTTP_R_COPY. */
+  cttp_source source;
+  unsigned flags;
 } cttp_reply;
 
 #endif
