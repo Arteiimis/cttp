@@ -122,6 +122,7 @@ xmake run tests           # every test, 100 of them, in about 2.5 s
 xmake run tests --tag=tls # one tag out of the vocabulary, see docs/testing.md
 xmake run tests --list    # what a selector would run, without running it
 xmake nodeps              # the core archive names no platform symbol
+xmake audit               # source constraints: doxygen only in the public headers
 xmake coverage --check    # per-layer coverage of an instrumented build, see docs/testing.md
 xmake run http_server 8099                        # h1 and h2c
 xmake run http_server 8099 tests/cert.pem tests/key.pem   # h1 and h2 over TLS

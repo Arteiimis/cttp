@@ -1,11 +1,12 @@
 name: ci
 
-# Four compilers on three operating systems, plus the two checks that are not a
-# build: the format gate and the sanitizer run. Every row builds the library,
-# runs the suite and proves the core archive names no platform symbol, because a
-# compiler that only *builds* this tree has already shipped a broken parser once
-# (MSVC: __BYTE_ORDER__ is missing, so the SWAR scan reversed its byte order and
-# every parsed view landed outside the caller's buffer).
+# Four compilers on three operating systems, plus the three checks that are not
+# a build: the format gate, the source audit and the sanitizer run. Every row
+# builds the library, runs the suite and proves the core archive names no
+# platform symbol, because a compiler that only *builds* this tree has already
+# shipped a broken parser once (MSVC: __BYTE_ORDER__ is missing, so the SWAR scan
+# reversed its byte order and every parsed view landed outside the caller's
+# buffer).
 #
 # Toolchain installation is most of the wall clock, so: xmake comes from its own
 # release installer and is cached (16 MB, ~3 s to restore), brew on macOS, and
@@ -44,6 +45,29 @@ jobs:
           sudo apt-get install -y --no-install-recommends clang-format-23
       - name: every file matches .clang-format
         run: git ls-files -z '*.c' '*.h' | xargs -0 clang-format-23 --dry-run --Werror
+
+  audit:
+    name: source audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        id: xmake
+        with:
+          path: ~/.local
+          key: xmake-3.1.3-${{ runner.os }}-${{ runner.arch }}
+      - name: install xmake
+        if: steps.xmake.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o /tmp/xmake.run https://github.com/xmake-io/xmake/releases/download/v3.1.3/xmake-v3.1.3.gz.run
+          sh /tmp/xmake.run -q
+      - name: xmake on PATH
+        run: |
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/xmake" --version | head -1
+      - name: comments and the constraints xmake audit codifies
+        run: xmake audit
 
   linux:
     name: linux ${{ matrix.cc }}-${{ matrix.version }} ${{ matrix.mode }}
@@ -352,12 +376,13 @@ jobs:
   ci-ok:
     name: ci
     if: always()
-    needs: [format, linux, linux-arm64, sanitize, windows, macos, coverage]
+    needs: [format, audit, linux, linux-arm64, sanitize, windows, macos, coverage]
     runs-on: ubuntu-24.04
     steps:
       - name: all jobs passed
         run: |
           [ "${{ needs.format.result }}" = success ]
+          [ "${{ needs.audit.result }}" = success ]
           [ "${{ needs.linux.result }}" = success ]
           [ "${{ needs.linux-arm64.result }}" = success ]
           [ "${{ needs.sanitize.result }}" = success ]
