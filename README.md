@@ -105,12 +105,14 @@ A reply carries its body one of three ways: `body`, borrowed and valid until `on
 TLS is a context plugged under the socket layer, and ALPN then picks the protocol:
 
 ```c
-cttp_tls_attach();                                  /* once per process */
+cttp_tls_attach();  /* once per process */
+cttp_tls_config tls_cfg = {
+  .cert = "tests/cert.pem", .key = "tests/key.pem",
+  .alpn = (cttp_str[]){CTTP_LIT("h2"), CTTP_LIT("http/1.1")},
+  .alpn_count = 2,
+};
 cttp_tls* tls = nullptr;
-if (cttp_tls_open(&tls, &(cttp_tls_config){
-      .cert = "tests/cert.pem", .key = "tests/key.pem",
-      .alpn = (cttp_str[]){CTTP_LIT("h2"), CTTP_LIT("http/1.1")},
-      .alpn_count = 2}) != CTTP_OK) { /* no TLS on this server */ }
+if (cttp_tls_open(&tls, &tls_cfg) != CTTP_OK) { /* no TLS on this server */ }
 ```
 
 Without a context, `http2` means h2c by prior knowledge.
@@ -118,19 +120,13 @@ Without a context, `http2` means h2c by prior knowledge.
 ## Build
 
 ```sh
-xmake                     # clang, -std=c23: five libraries and the test binary
-xmake --all               # add the examples and the benchmarks
-xmake run tests           # every test, 100 of them, in about 2.5 s
-xmake run tests --tag=tls # one tag out of the vocabulary, see docs/testing.md
-xmake run tests --list    # what a selector would run, without running it
-xmake audit               # comments, doxygen, layout, include graph, api doc, conditions, symbols
-xmake audit --source      # the tree alone, for a checkout that is not built
-xmake headers             # each public header compiled as a translation unit of its own
-xmake coverage --check    # per-layer coverage of an instrumented build, see docs/testing.md
-xmake run http_server 8099                        # h1 and h2c
-xmake run http_server 8099 tests/cert.pem tests/key.pem   # h1 and h2 over TLS
-xmake f -m release && xmake run bench_parse && xmake run bench_server
+xmake                        # five libraries, the tests, and every public header compiled on its own
+xmake run tests              # all 100, in about 2.5 s
+xmake run http_server 8099   # h1 and h2c; add tests/cert.pem tests/key.pem for TLS
+xmake audit                  # the gates: comments, layout, include graph, api doc, conditions, symbols
 ```
+
+`xmake --all` adds the examples and the benchmarks, `--tag` and `--list` take the suite apart, and `xmake coverage --check` reads a layer at a time: [docs/testing.md](docs/testing.md) has each of them.
 
 POSIX builds from the same commands through `src/net/net_posix.c`; on Windows the platform layer links `ws2_32`. TLS is the only dependency outside the C library: POSIX links the system `ssl` and `crypto`, and Windows has no built-in OpenSSL path, so `CTTP_OPENSSL` must name an install with `include/openssl` and `lib/VC/x64/MD/libssl.lib` and the build refuses to configure without it. On POSIX the same variable points at a non-system OpenSSL, which is how a macOS build reaches brew's keg-only `openssl@3`.
 

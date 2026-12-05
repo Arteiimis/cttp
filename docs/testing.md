@@ -6,7 +6,7 @@ Status: one binary, `tests`, with one macro per test and a tag selector on the c
 
 `tests/xmake.lua` builds `tests` from `tests/*.c`: the harness, `main.c` and one file per suite. `main.c` names no test and no file, so a new `tests/foo.c` adds a suite without touching the build or any list.
 
-```
+```sh
 xmake run tests                      every test, 100 of them, about 2.5 s
 xmake run tests --tag=tls            what the tag names
 xmake run tests --list-tags          the vocabulary, with counts
