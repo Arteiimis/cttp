@@ -38,13 +38,13 @@ typedef struct cttp_h2_stream cttp_h2_stream;
   #define CTTP_H2_MAX_FRAME_DEFAULT ((uint32_t)16384)
 #else
 
-constexpr size_t CTTP_H2_TABLE_DEFAULT = 4096;
-constexpr size_t CTTP_H2_ARENA_DEFAULT = 4096;
-constexpr size_t CTTP_H2_HEADERS_DEFAULT = 32;
-constexpr size_t CTTP_H2_STREAMS_DEFAULT = 16;
-constexpr size_t CTTP_H2_OUT_CAP_DEFAULT = 8192;
-constexpr size_t CTTP_H2_FRAME_HEAD = 9;
-constexpr uint32_t CTTP_H2_MAX_FRAME_DEFAULT = 16384;
+static constexpr size_t CTTP_H2_TABLE_DEFAULT = 4096;
+static constexpr size_t CTTP_H2_ARENA_DEFAULT = 4096;
+static constexpr size_t CTTP_H2_HEADERS_DEFAULT = 32;
+static constexpr size_t CTTP_H2_STREAMS_DEFAULT = 16;
+static constexpr size_t CTTP_H2_OUT_CAP_DEFAULT = 8192;
+static constexpr size_t CTTP_H2_FRAME_HEAD = 9;
+static constexpr uint32_t CTTP_H2_MAX_FRAME_DEFAULT = 16384;
 #endif
 
 typedef enum cttp_h2_type CTTP_ENUM_UCHAR {

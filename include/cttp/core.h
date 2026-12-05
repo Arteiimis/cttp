@@ -21,9 +21,9 @@
   #define CTTP_HEAD_BYTES_DEFAULT ((size_t)16384)
   #define CTTP_HTTP_DATE_LEN ((size_t)29)
 #else
-constexpr size_t CTTP_HEADERS_DEFAULT = 32;
-constexpr size_t CTTP_HEAD_BYTES_DEFAULT = 16384;
-constexpr size_t CTTP_HTTP_DATE_LEN = 29;
+static constexpr size_t CTTP_HEADERS_DEFAULT = 32;
+static constexpr size_t CTTP_HEAD_BYTES_DEFAULT = 16384;
+static constexpr size_t CTTP_HTTP_DATE_LEN = 29;
 #endif
 
 /**
