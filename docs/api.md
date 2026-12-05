@@ -90,7 +90,7 @@ void        cttp_tls_close(cttp_tls*);
 void        cttp_tls_attach(void);
 ```
 
-`cttp_tls_attach` installs the transport table once per process; `cttp_tls_open` loads certificates and builds the ALPN list from `cttp_tls_config.alpn`. A context is a value plus hidden state: certificate reload, SNI and ticket policy arrive as new fields, never as new functions.
+`cttp_tls_attach` installs the transport table once per process; `cttp_tls_open` reads the PEM bytes the config borrows: a certificate and key for a server, roots and an optional client certificate for a client. A context is policy - verification mode, ALPN list, certificate reload and ticket policy arrive as new fields - and the peer name is per connection, because that is what TLS certifies.
 
 ## server
 

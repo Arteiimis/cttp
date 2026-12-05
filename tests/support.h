@@ -42,6 +42,8 @@ bool sup_connect(cttp_server* srv, struct sup_client* cl);
 
 bool sup_dial(cttp_socket* sock, char const* host, unsigned short port);
 
+cttp_str sup_file(char const* path);
+
 size_t sup_write(cttp_server* srv, struct sup_client* cl, char const* data, size_t len);
 
 bool sup_send(cttp_server* srv, struct sup_client* cl, char const* data, size_t len);

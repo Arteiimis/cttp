@@ -1,7 +1,29 @@
 #include "support.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+cttp_str sup_file(char const* path) {
+  FILE* f = fopen(path, "rb");
+  if (!f) return CTTP_NIL;
+  (void)fseek(f, 0, SEEK_END);
+  long size = ftell(f);
+  (void)fseek(f, 0, SEEK_SET);
+  if (size <= 0) {
+    fclose(f);
+    return CTTP_NIL;
+  }
+  char* data = malloc((size_t)size + 1);
+  if (!data) {
+    fclose(f);
+    return CTTP_NIL;
+  }
+  size_t got = fread(data, 1, (size_t)size, f);
+  fclose(f);
+  data[got] = '\0';
+  return (cttp_str){.data = data, .len = got};
+}
 
 static int hex_digit(char c) {
   if (c >= '0' && c <= '9') return c - '0';

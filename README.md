@@ -107,13 +107,15 @@ TLS is a context plugged under the socket layer, and ALPN then picks the protoco
 ```c
 cttp_tls_attach();  /* once per process */
 cttp_tls_config tls_cfg = {
-  .cert = "tests/cert.pem", .key = "tests/key.pem",
+  .cert = pem_cert, .key = pem_key,      /* borrowed PEM bytes, not paths */
   .alpn = (cttp_str[]){CTTP_LIT("h2"), CTTP_LIT("http/1.1")},
   .alpn_count = 2,
 };
 cttp_tls* tls = nullptr;
 if (cttp_tls_open(&tls, &tls_cfg) != CTTP_OK) { /* no TLS on this server */ }
 ```
+
+Certificate, key and trust bundle are PEM bytes the caller reads; this layer opens no file, so a key that lives in an Android asset or a Windows resource never touches the disk. A client context is the same struct with `role = CTTP_TLS_CLIENT`, and the name it verifies arrives per connection: `cttp_net_wrap` hands the authority to the transport, so one context serves every origin a client talks to.
 
 Without a context, `http2` means h2c by prior knowledge.
 

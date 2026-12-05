@@ -117,6 +117,27 @@ static void on_finish(void* user, cttp_stream* s) {
   cttp_stream_set_user(s, CTTP_NULL);
 }
 
+static cttp_str read_pem(char const* path) {
+  FILE* f = fopen(path, "rb");
+  if (!f) return CTTP_NIL;
+  (void)fseek(f, 0, SEEK_END);
+  long size = ftell(f);
+  (void)fseek(f, 0, SEEK_SET);
+  if (size <= 0) {
+    fclose(f);
+    return CTTP_NIL;
+  }
+  char* data = malloc((size_t)size + 1);
+  if (!data) {
+    fclose(f);
+    return CTTP_NIL;
+  }
+  size_t got = fread(data, 1, (size_t)size, f);
+  fclose(f);
+  data[got] = '\0';
+  return (cttp_str){.data = data, .len = got};
+}
+
 int main(int argc, char** argv) {
   unsigned short port = 8080;
   if (argc > 1) port = (unsigned short)atoi(argv[1]);
@@ -125,12 +146,12 @@ int main(int argc, char** argv) {
   if (argc > 3) {
     cttp_tls_attach();
     cttp_tls_config tcfg = {
-      .cert = argv[2],
-      .key = argv[3],
+      .cert = read_pem(argv[2]),
+      .key = read_pem(argv[3]),
       .alpn = (cttp_str[]){CTTP_LIT("h2"), CTTP_LIT("http/1.1")},
       .alpn_count = 2,
     };
-    if (cttp_tls_open(&tls, &tcfg) != CTTP_OK) {
+    if (tcfg.cert.len == 0 || tcfg.key.len == 0 || cttp_tls_open(&tls, &tcfg) != CTTP_OK) {
       fprintf(stderr, "cttp: cannot load %s and %s\n", argv[2], argv[3]);
       return 1;
     }

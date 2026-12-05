@@ -63,6 +63,18 @@ struct client {
   size_t len;
 };
 
+static cttp_str pem_cert(void) {
+  static cttp_str cached;
+  if (cached.len == 0) cached = sup_file(CTTP_TEST_CERT);
+  return cached;
+}
+
+static cttp_str pem_key(void) {
+  static cttp_str cached;
+  if (cached.len == 0) cached = sup_file(CTTP_TEST_KEY);
+  return cached;
+}
+
 static SSL_CTX* g_client_ctx;
 static char g_h2_payload[16384];
 static char g_h2_arena[4096];
@@ -193,8 +205,8 @@ static cttp_server* start(cttp_tls* tls, struct app* app) {
 TEST(tls_h1, "tls,net") {
   cttp_tls_attach();
   cttp_tls_config tcfg = {
-    .cert = CTTP_TEST_CERT,
-    .key = CTTP_TEST_KEY,
+    .cert = pem_cert(),
+    .key = pem_key(),
     .alpn = (cttp_str[]){CTTP_LIT("h2"), CTTP_LIT("http/1.1")},
     .alpn_count = 2,
   };
@@ -254,8 +266,8 @@ TEST(tls_h1, "tls,net") {
 TEST(tls_h2, "tls,net") {
   cttp_tls_attach();
   cttp_tls_config tcfg = {
-    .cert = CTTP_TEST_CERT,
-    .key = CTTP_TEST_KEY,
+    .cert = pem_cert(),
+    .key = pem_key(),
     .alpn = (cttp_str[]){CTTP_LIT("h2"), CTTP_LIT("http/1.1")},
     .alpn_count = 2,
   };
@@ -386,7 +398,7 @@ TEST(alpn, "tls,net") {
   struct app app;
   struct client cl;
 
-  cttp_tls_config none = {.cert = CTTP_TEST_CERT, .key = CTTP_TEST_KEY};
+  cttp_tls_config none = {.cert = pem_cert(), .key = pem_key()};
   cttp_tls* tls = tls_context(&none);
   CHECK(tls != CTTP_NULL);
   if (!tls) return;
@@ -408,8 +420,8 @@ TEST(alpn, "tls,net") {
   cttp_tls_close(tls);
 
   cttp_tls_config cfg = {
-    .cert = CTTP_TEST_CERT,
-    .key = CTTP_TEST_KEY,
+    .cert = pem_cert(),
+    .key = pem_key(),
     .alpn = (cttp_str[]){CTTP_LIT("h2"), CTTP_LIT("http/1.1")},
     .alpn_count = 2,
   };
@@ -436,9 +448,9 @@ TEST(alpn, "tls,net") {
 
 TEST(client_cert, "tls,net") {
   cttp_tls_config cfg = {
-    .cert = CTTP_TEST_CERT,
-    .key = CTTP_TEST_KEY,
-    .ca = CTTP_TEST_CERT,
+    .cert = pem_cert(),
+    .key = pem_key(),
+    .ca = pem_cert(),
     .verify_client = true,
   };
   cttp_tls* tls = tls_context(&cfg);
@@ -487,8 +499,8 @@ TEST(client_cert, "tls,net") {
 
 TEST(close_notify, "tls,net") {
   cttp_tls_config cfg = {
-    .cert = CTTP_TEST_CERT,
-    .key = CTTP_TEST_KEY,
+    .cert = pem_cert(),
+    .key = pem_key(),
     .alpn = (cttp_str[]){CTTP_LIT("http/1.1")},
     .alpn_count = 1,
   };
@@ -523,22 +535,201 @@ TEST(close_notify, "tls,net") {
   cttp_tls_close(tls);
 }
 
+static bool client_tls(cttp_server* srv, cttp_socket* sock, cttp_tls* ctx, cttp_str peer, cttp_str* proto) {
+  sock->handle = -1;
+  if (!sup_dial(sock, "127.0.0.1", cttp_server_port(srv))) return false;
+  if (cttp_net_wrap(sock, ctx, peer) != CTTP_OK) return false;
+  int64_t deadline = cttp_net_ms() + 5000;
+  for (;;) {
+    bool want = false;
+    cttp_result r = cttp_net_handshake(*sock, &want);
+    if (r == CTTP_OK) break;
+    if (r != CTTP_NEED_MORE) return false;
+    cttp_poll_fd fd = {.sock = *sock, .events = want ? CTTP_POLL_WRITE : CTTP_POLL_READ};
+    if (cttp_net_poll(&fd, 1, 5) < 0) return false;
+    if (!cttp_server_poll(srv, 5)) return false;
+    if (cttp_net_ms() > deadline) return false;
+  }
+  if (proto) *proto = cttp_net_proto(*sock);
+  return true;
+}
+
+TEST(client_verify, "tls,net") {
+  cttp_tls_attach();
+  cttp_tls_config server_cfg = {
+    .cert = pem_cert(),
+    .key = pem_key(),
+    .alpn = (cttp_str[]){CTTP_LIT("http/1.1")},
+    .alpn_count = 1,
+  };
+  cttp_tls* server_tls = CTTP_NULL;
+  CHECK_RESULT(cttp_tls_open(&server_tls, &server_cfg), CTTP_OK);
+  cttp_tls_config client_cfg = {
+    .ca = pem_cert(),
+    .role = CTTP_TLS_CLIENT,
+    .alpn = (cttp_str[]){CTTP_LIT("http/1.1")},
+    .alpn_count = 1,
+  };
+  cttp_tls* client_ctx = CTTP_NULL;
+  CHECK_RESULT(cttp_tls_open(&client_ctx, &client_cfg), CTTP_OK);
+  struct app app;
+  memset(&app, 0, sizeof app);
+  cttp_server* srv = server_tls ? start(server_tls, &app) : CTTP_NULL;
+  CHECK(srv != CTTP_NULL);
+  if (!srv || !client_ctx) {
+    cttp_tls_close(server_tls);
+    cttp_tls_close(client_ctx);
+    return;
+  }
+
+  cttp_socket sock = {.handle = -1};
+  cttp_str proto = CTTP_NIL;
+  CHECK(client_tls(srv, &sock, client_ctx, CTTP_LIT("localhost"), &proto));
+  CHECK_STR(proto, "http/1.1");
+  cttp_net_close(sock);
+
+  cttp_socket by_ip = {.handle = -1};
+  proto = CTTP_NIL;
+  CHECK(client_tls(srv, &by_ip, client_ctx, CTTP_LIT("127.0.0.1"), &proto));
+  CHECK_STR(proto, "http/1.1");
+  cttp_net_close(by_ip);
+
+  cttp_socket chain_only = {.handle = -1};
+  CHECK(client_tls(srv, &chain_only, client_ctx, CTTP_NIL, CTTP_NULL));
+  cttp_net_close(chain_only);
+
+  cttp_socket wrong_name = {.handle = -1};
+  CHECK(!client_tls(srv, &wrong_name, client_ctx, CTTP_LIT("nope.example"), CTTP_NULL));
+  cttp_net_close(wrong_name);
+
+  cttp_server_close(srv);
+  cttp_tls_close(client_ctx);
+  cttp_tls_close(server_tls);
+}
+
+TEST(client_verify_fails, "tls,net") {
+  cttp_tls_attach();
+  cttp_tls_config server_cfg = {.cert = pem_cert(), .key = pem_key()};
+  cttp_tls* server_tls = CTTP_NULL;
+  CHECK_RESULT(cttp_tls_open(&server_tls, &server_cfg), CTTP_OK);
+  cttp_tls_config client_cfg = {.role = CTTP_TLS_CLIENT};
+  cttp_tls* client_ctx = CTTP_NULL;
+  CHECK_RESULT(cttp_tls_open(&client_ctx, &client_cfg), CTTP_OK);
+  struct app app;
+  memset(&app, 0, sizeof app);
+  cttp_server* srv = server_tls ? start(server_tls, &app) : CTTP_NULL;
+  CHECK(srv != CTTP_NULL);
+  if (!srv || !client_ctx) {
+    cttp_tls_close(server_tls);
+    cttp_tls_close(client_ctx);
+    return;
+  }
+
+  cttp_socket sock = {.handle = -1};
+  CHECK(!client_tls(srv, &sock, client_ctx, CTTP_LIT("localhost"), CTTP_NULL));
+  cttp_net_close(sock);
+
+  cttp_server_close(srv);
+  cttp_tls_close(client_ctx);
+  cttp_tls_close(server_tls);
+}
+
+TEST(client_insecure, "tls,net") {
+  cttp_tls_attach();
+  cttp_tls_config server_cfg = {.cert = pem_cert(), .key = pem_key()};
+  cttp_tls* server_tls = CTTP_NULL;
+  CHECK_RESULT(cttp_tls_open(&server_tls, &server_cfg), CTTP_OK);
+  cttp_tls_config client_cfg = {.role = CTTP_TLS_CLIENT, .insecure = true};
+  cttp_tls* client_ctx = CTTP_NULL;
+  CHECK_RESULT(cttp_tls_open(&client_ctx, &client_cfg), CTTP_OK);
+  struct app app;
+  memset(&app, 0, sizeof app);
+  cttp_server* srv = server_tls ? start(server_tls, &app) : CTTP_NULL;
+  CHECK(srv != CTTP_NULL);
+  if (!srv || !client_ctx) {
+    cttp_tls_close(server_tls);
+    cttp_tls_close(client_ctx);
+    return;
+  }
+
+  cttp_socket sock = {.handle = -1};
+  CHECK(client_tls(srv, &sock, client_ctx, CTTP_NIL, CTTP_NULL));
+  cttp_net_close(sock);
+
+  cttp_server_close(srv);
+  cttp_tls_close(client_ctx);
+  cttp_tls_close(server_tls);
+}
+
+TEST(client_cert_required, "tls,net") {
+  cttp_tls_attach();
+  cttp_tls_config server_cfg = {
+    .cert = pem_cert(),
+    .key = pem_key(),
+    .ca = pem_cert(),
+    .verify_client = true,
+  };
+  cttp_tls* server_tls = CTTP_NULL;
+  CHECK_RESULT(cttp_tls_open(&server_tls, &server_cfg), CTTP_OK);
+  cttp_tls_config with_cert = {.role = CTTP_TLS_CLIENT, .ca = pem_cert(), .cert = pem_cert(), .key = pem_key()};
+  cttp_tls* client_ctx = CTTP_NULL;
+  CHECK_RESULT(cttp_tls_open(&client_ctx, &with_cert), CTTP_OK);
+  cttp_tls_config without = {.role = CTTP_TLS_CLIENT, .ca = pem_cert()};
+  cttp_tls* bare_ctx = CTTP_NULL;
+  CHECK_RESULT(cttp_tls_open(&bare_ctx, &without), CTTP_OK);
+  struct app app;
+  memset(&app, 0, sizeof app);
+  cttp_server* srv = server_tls ? start(server_tls, &app) : CTTP_NULL;
+  CHECK(srv != CTTP_NULL);
+  if (!srv || !client_ctx || !bare_ctx) {
+    cttp_server_close(srv);
+    cttp_tls_close(bare_ctx);
+    cttp_tls_close(client_ctx);
+    cttp_tls_close(server_tls);
+    return;
+  }
+
+  cttp_socket sock = {.handle = -1};
+  CHECK(client_tls(srv, &sock, client_ctx, CTTP_LIT("localhost"), CTTP_NULL));
+  cttp_net_close(sock);
+
+  cttp_socket bare = {.handle = -1};
+  CHECK(client_tls(srv, &bare, bare_ctx, CTTP_LIT("localhost"), CTTP_NULL));
+  char const* get = "GET /text HTTP/1.1\r\nHost: localhost\r\n\r\n";
+  size_t sent = 0;
+  (void)cttp_net_send(bare, &(cttp_str){.data = get, .len = strlen(get)}, 1, &sent);
+  char reply[32];
+  size_t got = 0;
+  cttp_result r = CTTP_NEED_MORE;
+  for (int i = 0; i < 200 && r == CTTP_NEED_MORE; i++) {
+    r = cttp_net_recv(bare, reply, sizeof reply, &got);
+    if (r == CTTP_NEED_MORE) (void)cttp_server_poll(srv, 5);
+  }
+  CHECK(r != CTTP_OK);
+  cttp_net_close(bare);
+
+  cttp_server_close(srv);
+  cttp_tls_close(bare_ctx);
+  cttp_tls_close(client_ctx);
+  cttp_tls_close(server_tls);
+}
+
 TEST(bad_cert, "tls,net") {
   cttp_tls_attach();
   cttp_tls* tls = CTTP_NULL;
 
-  cttp_tls_config missing = {.cert = "no-such-cert.pem", .key = CTTP_TEST_KEY};
+  cttp_tls_config missing = {.cert = CTTP_LIT("not a pem"), .key = pem_key()};
   CHECK_RESULT(cttp_tls_open(&tls, &missing), CTTP_EPROTO);
   CHECK(tls == CTTP_NULL);
 
-  cttp_tls_config bad_key = {.cert = CTTP_TEST_CERT, .key = "no-such-key.pem"};
+  cttp_tls_config bad_key = {.cert = pem_cert(), .key = CTTP_LIT("not a pem")};
   CHECK_RESULT(cttp_tls_open(&tls, &bad_key), CTTP_EPROTO);
   CHECK(tls == CTTP_NULL);
 
   cttp_tls_config bad_ca = {
-    .cert = CTTP_TEST_CERT,
-    .key = CTTP_TEST_KEY,
-    .ca = "no-such-ca.pem",
+    .cert = pem_cert(),
+    .key = pem_key(),
+    .ca = CTTP_LIT("not a pem"),
     .verify_client = true,
   };
   CHECK_RESULT(cttp_tls_open(&tls, &bad_ca), CTTP_EPROTO);
@@ -546,8 +737,10 @@ TEST(bad_cert, "tls,net") {
 
   CHECK_RESULT(cttp_tls_open(&tls, CTTP_NULL), CTTP_EINVAL);
   CHECK_RESULT(cttp_tls_open(CTTP_NULL, &bad_ca), CTTP_EINVAL);
-  cttp_tls_config no_cert = {.key = CTTP_TEST_KEY};
+  cttp_tls_config no_cert = {.key = pem_key(), .cert = CTTP_NIL};
   CHECK_RESULT(cttp_tls_open(&tls, &no_cert), CTTP_EINVAL);
+  cttp_tls_config client_half = {.role = CTTP_TLS_CLIENT, .cert = pem_cert()};
+  CHECK_RESULT(cttp_tls_open(&tls, &client_half), CTTP_EINVAL);
 }
 
 static void suite_setup(void) {
