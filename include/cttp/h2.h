@@ -22,6 +22,12 @@ typedef struct cttp_h2_conn cttp_h2_conn;
 
 typedef struct cttp_h2_stream cttp_h2_stream;
 
+/**
+ * @brief True when a stream's source answered CTTP_NEED_MORE and waits to be
+ * pulled again: a poll that owns such a connection caps its sleep.
+ */
+[[nodiscard]] bool cttp_h2_source_waiting(cttp_h2_conn const* c);
+
 #if CTTP_MSVC_C23
   #define CTTP_H2_TABLE_DEFAULT ((size_t)4096)
   #define CTTP_H2_ARENA_DEFAULT ((size_t)4096)

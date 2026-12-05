@@ -29,6 +29,7 @@ struct cttp_h2_stream {
   uint64_t src_sent;
   uint64_t src_declared;
   bool src_done;
+  bool src_waiting;
   size_t slot;
   uint32_t id;
   int64_t send_window;
@@ -239,6 +240,7 @@ static void stream_close(cttp_h2_conn* c, cttp_h2_stream* s) {
   s->send_pos = 0;
   s->src = (cttp_source){};
   s->src_done = false;
+  s->src_waiting = false;
 }
 
 static bool flow_in(cttp_h2_conn* c, cttp_h2_stream* s, size_t bytes) {
@@ -284,12 +286,24 @@ static bool pump_source(cttp_h2_conn* c, cttp_h2_stream* s) {
 
     size_t start = c->out_len;
     char* dst = c->out + start + CTTP_H2_FRAME_HEAD;
-    size_t n = s->src.read(s->src.ctx, dst, cap);
-    if (n > cap) n = cap;
+    size_t n = 0;
+    cttp_result r = s->src.read(s->src.ctx, dst, cap, &n);
+    if (r == CTTP_NEED_MORE || (r == CTTP_OK && n == 0)) {
+      s->src_waiting = true;
+      return true;
+    }
+    if (r != CTTP_OK && r != CTTP_EDONE) {
+      s->src_done = true;
+      s->src_waiting = false;
+      (void)queue_rst(c, s->id, CTTP_H2_INTERNAL_ERROR);
+      return true;
+    }
+    if (n > cap || (r == CTTP_EDONE && n != 0)) return false;
+    s->src_waiting = false;
     s->src_sent += n;
 
     cttp_writer w = out_writer(c);
-    bool end = n == 0;
+    bool end = r == CTTP_EDONE;
     if (!cttp_h2_put_data(&w, s->id, n, end)) return false;
     if (!out_commit(c, start, CTTP_H2_FRAME_HEAD + n, s, CTTP_NIL, end)) return false;
     s->send_window -= (int64_t)n;
@@ -302,7 +316,6 @@ static bool pump_source(cttp_h2_conn* c, cttp_h2_stream* s) {
       }
       return true;
     }
-    if (n == 0) return true;
   }
 }
 
@@ -444,6 +457,7 @@ bool cttp_h2_reply(cttp_h2_conn* c, cttp_h2_stream* s, cttp_message const* r) {
     if (!out_commit(c, start, cttp_writer_len(&w), s, CTTP_NIL, false)) return false;
     s->src = r->source;
     s->src_done = false;
+    s->src_waiting = false;
     s->src_sent = 0;
     s->src_declared = declared;
   } else {
@@ -919,6 +933,14 @@ void cttp_h2_close(cttp_h2_conn* c) {
 bool cttp_h2_want_write(cttp_h2_conn* c) {
   if (!c) return false;
   return c->out_count > 0;
+}
+
+bool cttp_h2_source_waiting(cttp_h2_conn const* c) {
+  if (!c) return false;
+  for (size_t i = 0; i < c->stream_cap; i++) {
+    if (c->streams[i].src_waiting) return true;
+  }
+  return false;
 }
 
 uint32_t cttp_h2_stream_id(cttp_h2_stream const* s) {

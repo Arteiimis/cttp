@@ -79,6 +79,7 @@ struct cttp_conn {
   void* transport;
   cttp_source src;
   bool src_active;
+  bool src_waiting;
   bool h2_mode;
   unsigned char sniff;
   cttp_h2_conn* h2;
@@ -185,26 +186,34 @@ static bool conn_pump_source(struct cttp_conn* c) {
     size_t cap = space - 32;
     if (cap > sizeof scratch) cap = sizeof scratch;
 
-    size_t n = c->src.read(c->src.ctx, scratch, cap);
-    if (n > cap) n = cap;
+    size_t n = 0;
+    cttp_result r = c->src.read(c->src.ctx, scratch, cap, &n);
+    if (r == CTTP_NEED_MORE || (r == CTTP_OK && n == 0)) {
+      c->src_waiting = true;
+      return true;
+    }
+    if (r != CTTP_OK && r != CTTP_EDONE) return false;
+    if (n > cap || (r == CTTP_EDONE && n != 0)) return false;
+    c->src_waiting = false;
+
+    bool last = r == CTTP_EDONE;
     if (c->reply_count == 0 && !conn_reserve_entry(c)) return false;
 
-    conn_reply* r = &c->replies[c->reply_count - 1];
+    conn_reply* reply = &c->replies[c->reply_count - 1];
     cttp_writer w;
     cttp_writer_init(&w, c->out + c->out_len, space);
     bool ok;
-    if (n == 0) {
+    if (last) {
       ok = cttp_put_last_chunk(&w);
-      c->src_active = false;
     } else {
       ok = cttp_put_chunk(&w, (cttp_str){.data = scratch, .len = n});
     }
     if (!ok) return true;
     size_t added = cttp_writer_len(&w);
-    r->head_len += added;
+    reply->head_len += added;
     c->out_len += added;
     c->reply_bytes += added;
-    if (!c->src_active) return true;
+    if (last) c->src_active = false;
   }
   return true;
 }
@@ -233,6 +242,7 @@ static bool conn_reply_put(struct cttp_conn* c, cttp_message const* r) {
   if (streaming) {
     c->src = r->source;
     c->src_active = true;
+    c->src_waiting = false;
     conn_count_reply(c);
     return conn_pump_source(c);
   }
@@ -434,6 +444,7 @@ static enum conn_step conn_parse_head(cttp_server* srv, struct cttp_conn* c) {
   c->stream.responded = false;
   c->stream.finished = false;
   c->src_active = false;
+  c->src_waiting = false;
   c->keep_alive = (c->req.flags & CTTP_F_KEEP_ALIVE) != 0;
   cttp_body_init(&c->dec, &c->req.body);
   c->state = CTTP_CONN_BODY;
@@ -669,7 +680,7 @@ static bool conn_advance(cttp_server* srv, struct cttp_conn* c) {
       continue;
     }
     if (c->src_active) {
-      c->want_write = true;
+      c->want_write = !c->src_waiting;
       return true;
     }
 
@@ -896,6 +907,15 @@ bool cttp_server_poll(cttp_server* srv, int timeout_ms) {
   if (!srv) return false;
   srv->stats.polls++;
 
+  int wait = timeout_ms;
+  for (size_t i = 0; i < srv->max_conns; i++) {
+    struct cttp_conn* c = &srv->conns[i];
+    if (c->state == CTTP_CONN_IDLE) continue;
+    bool waiting = c->src_waiting || (c->h2_mode && cttp_h2_source_waiting(c->h2));
+    if (!waiting) continue;
+    wait = wait < 0 || wait > CTTP_POLL_TICK_MS ? CTTP_POLL_TICK_MS : wait;
+  }
+
   size_t count = 0;
   srv->pfds[count] = (cttp_poll_fd){.sock = srv->listener, .events = CTTP_POLL_READ};
   srv->slots[count] = SIZE_MAX;
@@ -911,7 +931,7 @@ bool cttp_server_poll(cttp_server* srv, int timeout_ms) {
     count++;
   }
 
-  int ready = cttp_net_poll(srv->pfds, count, timeout_ms);
+  int ready = cttp_net_poll(srv->pfds, count, wait);
   if (ready < 0) return false;
 
   for (size_t k = 0; k < count && ready > 0; k++) {
@@ -928,6 +948,14 @@ bool cttp_server_poll(cttp_server* srv, int timeout_ms) {
       continue;
     }
     if ((srv->pfds[k].ready & CTTP_POLL_READ) && !conn_readable(srv, c)) conn_close(srv, c);
+  }
+
+  for (size_t i = 0; i < srv->max_conns; i++) {
+    struct cttp_conn* c = &srv->conns[i];
+    if (c->state == CTTP_CONN_IDLE) continue;
+    bool waiting = c->src_waiting || (c->h2_mode && cttp_h2_source_waiting(c->h2));
+    if (!waiting) continue;
+    if (!conn_advance(srv, c)) conn_close(srv, c);
   }
 
   int64_t now = cttp_net_ms();

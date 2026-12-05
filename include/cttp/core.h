@@ -438,13 +438,16 @@ typedef struct cttp_head {
 /**
  * @brief A body that is not in memory yet.
  *
- * @c read fills @p dst with at most @p cap bytes and returns how many it wrote; 0
- * means the body ended. It is called only while the output buffer has room, so it
- * never has to block or hold the whole body.
+ * @c read writes at most @p cap bytes into @p dst and reports how many through
+ * @p written: CTTP_OK with a count above zero is payload, CTTP_OK with zero is
+ * read as CTTP_NEED_MORE, CTTP_NEED_MORE means nothing is ready yet, CTTP_EDONE
+ * ends the body, and any other code fails the exchange. It is called only while
+ * the output buffer has room, and only on the thread that owns the connection,
+ * so it never has to block and needs no lock.
  */
 typedef struct cttp_source {
   void* ctx;
-  size_t (*read)(void* ctx, char* dst, size_t cap); /**< Pulls bytes; 0 ends the body. */
+  cttp_result (*read)(void* ctx, char* dst, size_t cap, size_t* written); /**< Pulls bytes; CTTP_EDONE ends the body with @c written at zero. */
 } cttp_source;
 
 enum CTTP_ENUM_UINT {

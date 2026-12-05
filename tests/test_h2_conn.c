@@ -54,13 +54,21 @@ static bool respond(cttp_h2_stream* s, unsigned status, cttp_str body, unsigned 
 static size_t g_src_left;
 static bool g_source_reply;
 static bool g_source_ok;
+static unsigned g_src_waits;
+static bool g_src_blocked;
 
-static size_t src_read(void* ctx, char* dst, size_t cap) {
+static cttp_result src_read(void* ctx, char* dst, size_t cap, size_t* written) {
   (void)ctx;
+  *written = 0;
+  if (g_src_blocked || g_src_waits > 0) {
+    if (g_src_waits > 0) g_src_waits--;
+    return CTTP_NEED_MORE;
+  }
   size_t n = g_src_left < cap ? g_src_left : cap;
   memset(dst, 'v', n);
   g_src_left -= n;
-  return n;
+  *written = n;
+  return n == 0 ? CTTP_EDONE : CTTP_OK;
 }
 
 static void on_request(void* user, cttp_h2_stream* s) {
@@ -147,6 +155,8 @@ static void reset_counters(void) {
   g_source_reply = false;
   g_source_ok = false;
   g_src_left = 0;
+  g_src_waits = 0;
+  g_src_blocked = false;
   g_silent = false;
   g_check_access = false;
   g_reply = (cttp_str){.data = "ok", .len = 2};
@@ -473,6 +483,33 @@ TEST(respond_source, "h2") {
     if (f.type == CTTP_H2_DATA && (f.flags & CTTP_H2_FLAG_END_STREAM) != 0) end_frames++;
   }
   CHECK(end_frames == 1);
+  CHECK(g_finishes == 1);
+}
+
+TEST(respond_source_waits, "h2") {
+  CHECK(start());
+  CHECK(handshake());
+
+  g_source_reply = true;
+  g_src_left = 10;
+  g_src_waits = 1;
+  g_src_blocked = true;
+
+  char buf[512];
+  size_t len = simple_request(buf, sizeof buf, "/stream", true);
+  CHECK_RESULT(feed(buf, len), CTTP_OK);
+  CHECK(g_source_ok);
+  CHECK(cttp_h2_source_waiting(g_conn));
+
+  (void)drain();
+  CHECK_U64(sup_data_bytes(g_sink, g_sink_len), 0);
+  CHECK(cttp_h2_source_waiting(g_conn));
+
+  g_src_waits = 0;
+  g_src_blocked = false;
+  (void)drain();
+  CHECK_U64(sup_data_bytes(g_sink, g_sink_len), 10);
+  CHECK(!cttp_h2_source_waiting(g_conn));
   CHECK(g_finishes == 1);
 }
 

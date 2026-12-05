@@ -103,9 +103,9 @@ void        cttp_server_close(cttp_server*);
 | --- | --- | --- |
 | borrowed | `reply.body` | `on_finish` |
 | copied | `reply.body` + `CTTP_M_COPY` | the call returns |
-| streamed | `reply.source.read` | it returns 0, or the exchange dies |
+| streamed | `reply.source.read` | it returns `CTTP_EDONE`, or the exchange dies |
 
-A streamed body declares no length on h1 (`head.len` must be `CTTP_LEN_NONE`, which means chunked); h2 takes an exact total and resets the stream when the source produces a different number of bytes.
+A streamed body declares no length on h1 (`head.len` must be `CTTP_LEN_NONE`, which means chunked); h2 takes an exact total and resets the stream when the source produces a different number of bytes. A source with nothing ready answers `CTTP_NEED_MORE` and the exchange waits for the next poll, so a producer on another thread never has to block the loop or end a body it has not finished.
 
 A copied body has to fit the space `cttp_stream_space` reports: when it does not, the call returns false, queues nothing, and the handler may answer again smaller. A body of any size belongs on the `source` path, which is pulled one output buffer at a time.
 
@@ -119,7 +119,7 @@ A copied body has to fit the space `cttp_stream_space` reports: when it does not
   (void)cttp_stream_reply(s, &r);
 
 /* streamed: the handler keeps its state in cttp_stream_user(s) */
-static size_t read_body(void* ctx, char* dst, size_t cap) { /* 0 ends the body */ }
+static cttp_result read_body(void* ctx, char* dst, size_t cap, size_t* written) { /* CTTP_EDONE ends it */ }
 
 static void on_request_streaming(void* user, cttp_stream* s) {
   cttp_message r = {

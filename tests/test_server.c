@@ -81,12 +81,36 @@ enum {
 
 static size_t g_stream_left;
 
-static size_t stream_read(void* ctx, char* dst, size_t cap) {
+static cttp_result stream_read(void* ctx, char* dst, size_t cap, size_t* written) {
   (void)ctx;
   size_t n = g_stream_left < cap ? g_stream_left : cap;
   memset(dst, 's', n);
   g_stream_left -= n;
-  return n;
+  *written = n;
+  return n == 0 ? CTTP_EDONE : CTTP_OK;
+}
+
+static unsigned g_wait_stage;
+
+static cttp_result wait_read(void* ctx, char* dst, size_t cap, size_t* written) {
+  (void)ctx;
+  *written = 0;
+  unsigned stage = g_wait_stage++;
+  if (stage < 2) return CTTP_OK;
+  if (stage == 2) return CTTP_NEED_MORE;
+  if (stage > 3) return CTTP_EDONE;
+  size_t n = cap < 5 ? cap : 5;
+  memset(dst, 'w', n);
+  *written = n;
+  return CTTP_OK;
+}
+
+static cttp_result fail_read(void* ctx, char* dst, size_t cap, size_t* written) {
+  (void)ctx;
+  (void)dst;
+  (void)cap;
+  *written = 0;
+  return CTTP_EPROTO;
 }
 
 static void app_request(void* user, cttp_stream* s) {
@@ -168,6 +192,24 @@ static void app_request(void* user, cttp_stream* s) {
       .head =
         {.status = 200, .content_type = CTTP_LIT("application/octet-stream"), .len = CTTP_LEN_NONE},
       .source = {.ctx = CTTP_NULL, .read = stream_read},
+    };
+    (void)cttp_stream_reply(s, &r);
+    return;
+  }
+  if (cttp_eq(req->path, CTTP_LIT("/wait"))) {
+    g_wait_stage = 0;
+    cttp_message r = {
+      .head =
+        {.status = 200, .content_type = CTTP_LIT("application/octet-stream"), .len = CTTP_LEN_NONE},
+      .source = {.ctx = CTTP_NULL, .read = wait_read},
+    };
+    (void)cttp_stream_reply(s, &r);
+    return;
+  }
+  if (cttp_eq(req->path, CTTP_LIT("/fail"))) {
+    cttp_message r = {
+      .head = {.status = 200, .len = CTTP_LEN_NONE},
+      .source = {.ctx = CTTP_NULL, .read = fail_read},
     };
     (void)cttp_stream_reply(s, &r);
     return;
@@ -484,6 +526,45 @@ TEST(stream_source, "server,net,slow") {
   sup_close(&cl);
   cttp_server_close(srv);
 }
+TEST(source_waiting, "server,net") {
+  cttp_server_config cfg = test_cfg();
+  cfg.read_ms = 5000;
+  cttp_server* srv = start_server(cfg);
+  CHECK(srv != CTTP_NULL);
+  if (!srv) return;
+
+  sup_client cl;
+  sup_reply r;
+  CHECK(sup_connect(srv, &cl));
+  CHECK(SEND(srv, &cl, "GET /wait HTTP/1.1\r\nHost: h\r\n\r\n"));
+  CHECK(sup_next_reply(srv, &cl, &r));
+  CHECK(r.status == 200);
+  CHECK(r.body_len == 5);
+  CHECK(memcmp(r.body, "wwwww", 5) == 0);
+  CHECK(g_wait_stage >= 5);
+  CHECK(cttp_server_conns(srv) == 1);
+
+  sup_close(&cl);
+  cttp_server_close(srv);
+}
+
+TEST(source_failure, "server,net") {
+  cttp_server_config cfg = test_cfg();
+  cfg.read_ms = 5000;
+  cttp_server* srv = start_server(cfg);
+  CHECK(srv != CTTP_NULL);
+  if (!srv) return;
+
+  sup_client cl;
+  sup_reply r;
+  CHECK(sup_connect(srv, &cl));
+  CHECK(SEND(srv, &cl, "GET /fail HTTP/1.1\r\nHost: h\r\n\r\n"));
+  CHECK(!sup_next_reply(srv, &cl, &r));
+
+  sup_close(&cl);
+  cttp_server_close(srv);
+}
+
 TEST(not_found, "server,net") {
   cttp_server* srv = start_server(test_cfg());
   CHECK(srv != CTTP_NULL);

@@ -68,6 +68,14 @@ enum CTTP_ENUM_SIZE {
 };
 
 /**
+ * @brief Longest a poll sleeps while a body source is waiting: the source
+ * resumes on its own thread, so no socket readiness would wake the loop.
+ */
+enum CTTP_ENUM_INT {
+  CTTP_POLL_TICK_MS = 8
+};
+
+/**
  * @brief Starts the platform layer: Winsock on Windows, nothing elsewhere.
  * @return False when the platform refused to initialise.
  */

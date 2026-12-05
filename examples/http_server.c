@@ -35,12 +35,13 @@ static void fill_big(void) {
   for (size_t i = 0; i < sizeof g_big; i++) g_big[i] = (char)('a' + (int)(i % 26));
 }
 
-static size_t stream_read(void* ctx, char* dst, size_t cap) {
+static cttp_result stream_read(void* ctx, char* dst, size_t cap, size_t* written) {
   (void)ctx;
   size_t n = g_stream_left < cap ? g_stream_left : cap;
   for (size_t i = 0; i < n; i++) dst[i] = (char)('a' + (int)(i % 26));
   g_stream_left -= n;
-  return n;
+  *written = n;
+  return n == 0 ? CTTP_EDONE : CTTP_OK;
 }
 
 static bool reply(cttp_stream* s, unsigned status, cttp_str type, cttp_str body) {
