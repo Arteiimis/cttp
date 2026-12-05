@@ -2,10 +2,6 @@
 
 #include <string.h>
 
-/* A writer is the one handle every encoding function takes, so a null writer is
-   the failure mode a caller hits first: a handler may hold a stream with no
-   buffer, and every entry point has to survive that instead of faulting. */
-
 void cttp_writer_init(cttp_writer* w, char* data, size_t cap) {
   if (!w) return;
   *w = (cttp_writer){.data = data, .cap = data ? cap : 0};
@@ -103,8 +99,6 @@ bool cttp_put_last_chunk(cttp_writer* w) {
   return cttp_put(w, "0\r\n\r\n", 5);
 }
 
-/* ---------------------------------------------------------------- the head */
-
 static bool put_status_digits(cttp_writer* w, unsigned status) {
   char buf[3] = {
     (char)('0' + (int)(status / 100)),
@@ -139,14 +133,10 @@ static bool put_request_line(cttp_writer* w, cttp_head const* h) {
 
 static bool put_date(cttp_writer* w, int64_t unix_seconds) {
   char buf[CTTP_HTTP_DATE_LEN];
-  /* The buffer is exactly the size the formatter declares, so this cannot be
-     short of room: the only failure it reports is a null buffer. */
   size_t len = cttp_date_format(unix_seconds, buf);
   return cttp_put(w, "Date: ", 6) && cttp_put(w, buf, len) && cttp_put(w, "\r\n", 2);
 }
 
-/* Field order is fixed here so every reply looks the same: Date, Connection,
-   Content-Type, whatever the caller added, then the framing. */
 static bool put_response_fields(cttp_writer* w, cttp_head const* h) {
   if (h->date != 0 && !put_date(w, h->date)) return false;
   if (!put_field_lit(
@@ -167,8 +157,6 @@ static bool put_response_fields(cttp_writer* w, cttp_head const* h) {
   bool bodyless = !cttp_status_body(h->status);
   if (bodyless) return true;
   if (h->len == CTTP_LEN_NONE) {
-    /* A HEAD reply whose length is unknown: declare neither framing rather than
-       promise a chunked body that will never be sent. */
     if (h->flags & CTTP_H_HEAD) return true;
     return put_field_lit(w, "Transfer-Encoding", 17, CTTP_LIT("chunked"));
   }

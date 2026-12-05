@@ -1,20 +1,3 @@
--- Mutation testing for the suite itself: break the source in a way a user could
--- plausibly break it, and check that some test turns red. A surviving mutation
--- is a behavior the tests do not constrain, which is a review finding, not a
--- build failure.
---
--- Run it by hand (it rewrites source files and rebuilds them):
---   xmake mutate
---
--- Each row is (file, line, old, new). The line number is checked against `old`
--- before anything is written: if the code moved, the run stops with "stale
--- mutation" instead of quietly mutating whatever now lives on that line. That is
--- the failure mode this table exists to avoid - a mutation aimed by pattern hit
--- the neighbouring branch once and reported a gap that was not there.
---
--- The tree must be clean before the run; every file is restored with git
--- checkout after each row, and again at the end.
-
 task("mutate")
   set_category("plugin")
   set_menu {
@@ -49,7 +32,6 @@ task("mutate")
       raise("mutate: the working tree is not clean; commit or stash first")
     end
 
-    -- label, file, line, old, new
     local MUTATIONS = {
       {"body-done-early", "src/core/cttp_body.c", 176, "if (dec->done) return CTTP_EDONE;", "if (dec->done) return CTTP_NEED_MORE;"},
       {"body-eof-at-eof", "src/core/cttp_body.c", 185, "return CTTP_NEED_MORE;", "return CTTP_EDONE;"},
@@ -81,12 +63,6 @@ task("mutate")
       {"client-cert", "src/tls/cttp_tls.c", 107, " | SSL_VERIFY_FAIL_IF_NO_PEER_CERT", ""},
     }
 
-    -- Rows that were here and cannot be: H1-versus-H2 in conn.sniff decides
-    -- nothing once set (the dispatch reads h2_mode), and SSL_ERROR_ZERO_RETURN
-    -- versus EPROTO from the TLS recv both close the connection, so no test can
-    -- see the difference. Both are notes about the source, not about the suite.
-
-    -- A row with line 0 is placed by a unique search; every other row is pinned.
     local function locate(file, line, old)
       local text = io.readfile(file)
       if not text then raise("mutate: cannot read " .. file) end
@@ -142,8 +118,6 @@ task("mutate")
       return ok
     end
 
-    -- Every name asked for must exist, otherwise --only=mistyped runs nothing
-    -- and reports zero of zero killed, which reads like success.
     if only then
       local known = {}
       for _, row in ipairs(MUTATIONS) do known[row[1]] = true end
@@ -152,9 +126,6 @@ task("mutate")
       end
     end
 
-    -- The table asks a question about a green suite. Without this, a suite that
-    -- is already red (a missing OpenSSL DLL is enough) makes every row look
-    -- killed.
     if not succeeds({"-y"}) then raise("mutate: the tree does not build") end
     if not succeeds({"run", "tests", "--quiet"}) then
       raise("mutate: the suite is red before any mutation; fix it first")
@@ -174,7 +145,6 @@ task("mutate")
             os.execv(git, {"checkout", "--", file})
             count = count + 1
             if not built then
-              -- A row the compiler rejects proves nothing about the suite.
               print(string.format("BROKEN    %s (does not compile)", label))
               table.insert(broken, label)
             elseif noticed then
@@ -194,7 +164,6 @@ task("mutate")
       }
     }
 
-    -- belt and braces: the tree must be exactly where it started
     os.execv(git, {"checkout", "--", "."})
     if #broken > 0 then
       raise("mutate: " .. #broken .. " row(s) do not compile: " .. table.concat(broken, ", "))

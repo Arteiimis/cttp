@@ -5,8 +5,6 @@
 
 #include "cttp/cttp_net.h"
 
-/* Winsock takes mutable buffers and unsigned handles; these two helpers keep
-   the const and sign conversions in one place instead of at every call. */
 static SOCKET sock_of(cttp_socket s) {
   return (SOCKET)(uintptr_t)s.handle;
 }
@@ -32,7 +30,6 @@ static cttp_result from_wsa(void) {
 
 static cttp_result set_nonblocking(SOCKET s) {
   u_long mode = 1u;
-  /* FIONBIO expands to an unsigned long; ioctlsocket wants a long command. */
   return ioctlsocket(s, (long)FIONBIO, &mode) == 0 ? CTTP_OK : CTTP_EPROTO;
 }
 

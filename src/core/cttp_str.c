@@ -156,7 +156,6 @@ bool cttp_method_allows_body(cttp_method m) {
   }
 }
 
-/* Days to y/m/d, after Howard Hinnant's civil_from_days. */
 static void civil_from_days(int64_t days, int64_t* year, unsigned* month, unsigned* day) {
   int64_t z = days + 719468;
   int64_t era = (z >= 0 ? z : z - 146096) / 146097;
@@ -197,7 +196,6 @@ size_t cttp_date_format(int64_t unix_seconds, char out[CTTP_HTTP_DATE_LEN]) {
   unsigned day;
   civil_from_days(days, &year, &month, &day);
 
-  /* 1970-01-01 was a Thursday and Sunday is index 0. */
   unsigned weekday = (unsigned)(((days % 7) + 11) % 7);
   unsigned hour = (unsigned)(secs / 3600);
   unsigned minute = (unsigned)((secs % 3600) / 60);

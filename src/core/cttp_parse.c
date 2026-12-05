@@ -4,25 +4,15 @@
 
 #include "cttp_chars.h"
 
-/* Word-at-a-time scanning. A header line is almost all printable bytes, so the
-   parser steps eight bytes per iteration and only looks at individual bytes
-   around a hit. The masks never miss a hit; a false positive only costs a byte
-   loop over the eight bytes it flagged. */
 static uint64_t const SWAR_ONES = 0x0101010101010101ULL;
 static uint64_t const SWAR_HIGHS = 0x8080808080808080ULL;
 static uint64_t const SWAR_CR_ONES = 0x0D0D0D0D0D0D0D0DULL;
 static uint64_t const SWAR_SP_ONES = 0x2020202020202020ULL;
 static uint64_t const SWAR_DEL_ONES = 0x7F7F7F7F7F7F7F7FULL;
-static uint64_t const SWAR_LOW20_ONES = 0x2020202020202020ULL; /* bytes < 0x20 */
-static uint64_t const SWAR_LOW21_ONES = 0x2121212121212121ULL; /* bytes < 0x21 */
+static uint64_t const SWAR_LOW20_ONES = 0x2020202020202020ULL;
+static uint64_t const SWAR_LOW21_ONES = 0x2121212121212121ULL;
 static uint64_t const SWAR_QMARK_ONES = 0x3F3F3F3F3F3F3F3FULL;
 
-/* The same scan sixteen bytes at a time where the target has SSE2, which is
-   every x86-64 build. It is a compiler feature, not a platform call: the
-   archive still references nothing outside memcpy and friends. clang defines
-   __SSE2__, and _M_X64 even when targeting MSVC, so the MSVC branch must ask
-   only when the compiler is not clang: -mno-sse2 would otherwise leave the
-   intrinsics in a function compiled without them. */
 #if defined(__SSE2__) \
   || (defined(_MSC_VER) && !defined(__clang__) && (defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)))
   #include <emmintrin.h>
@@ -31,9 +21,6 @@ static uint64_t const SWAR_QMARK_ONES = 0x3F3F3F3F3F3F3F3FULL;
   #define CT_HAS_SSE2 0
 #endif
 
-/* No __BYTE_ORDER__ under MSVC, and getting this wrong moves every parsed view
-   by seven bytes, silently: the scan finds the CR and then reads the wrong one.
-   Every Windows target MSVC can build for is little-endian. */
 #if CTTP_MSVC_C23 || (defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__))
 enum {
   CT_LITTLE_ENDIAN = 1
@@ -44,10 +31,6 @@ enum {
 };
 #endif
 
-/* Count trailing zeros. The SWAR scan asks for the first flagged bit of a
-   word, the SSE2 scan of a sixteen-byte mask; both call sites pass a value
-   already known non-zero. The 32-bit one exists only where there is an SSE2
-   mask to index, so an arm64 build does not carry a function nothing calls. */
 #if CTTP_MSVC_C23
   #include <intrin.h>
   #if defined(_M_X64) || defined(_M_IX86)
@@ -98,36 +81,26 @@ struct framing {
   bool expect_continue;
 };
 
-/* Bytes equal to `want`, high bit set in the mask. */
 inline static uint64_t swar_eq(uint64_t w, uint64_t want) {
   uint64_t x = w ^ want;
   return (x - SWAR_ONES) & ~x & SWAR_HIGHS;
 }
 
-/* Bytes below the broadcast constant, high bit set in the mask. Bytes with the
-   high bit set are never reported, which is what lets 0x80-0xFF pass here. */
 inline static uint64_t swar_below(uint64_t w, uint64_t below_ones) {
   return (w - below_ones) & ~w & SWAR_HIGHS;
 }
 
-/* Index of the first flagged byte in load order. */
 inline static size_t low_hit(uint64_t hit) {
   size_t at = (size_t)(cttp_ctz64(hit) >> 3);
   return CT_LITTLE_ENDIAN ? at : (size_t)7 - at;
 }
 
-/* A short buffer that ends before the head does is either incomplete or over the
-   head budget, never a parse error: the caller feeds more bytes. */
 static cttp_result head_scan(char const* buf, size_t len, size_t* head_len) {
   if (!buf || !head_len) return CTTP_EINVAL;
   size_t limit = len < CTTP_HEAD_BYTES_DEFAULT ? len : CTTP_HEAD_BYTES_DEFAULT;
   size_t i = 0;
 
   while (i + 4 <= limit) {
-    /* Jump to the next CR one machine word at a time: header lines are almost
-       all CR-free, so most steps skip eight bytes instead of one. The zero-byte
-       trick can flag a byte next to a real zero, but never below it, so the
-       lowest flagged byte is always a genuine CR. */
     while (i + 8 <= limit) {
       uint64_t w;
       memcpy(&w, buf + i, sizeof w);
@@ -150,17 +123,14 @@ static cttp_result head_scan(char const* buf, size_t len, size_t* head_len) {
 }
 
 enum scan_rule {
-  SCAN_VALUE = 0,  /* up to CR, field-content only */
-  SCAN_TARGET = 1, /* up to SP, target bytes only */
+  SCAN_VALUE = 0,
+  SCAN_TARGET = 1,
 };
 
 inline static bool scan_byte_ok(enum scan_rule rule, unsigned char c) {
   return rule == SCAN_TARGET ? is_target_char(c) : is_field_content_char(c);
 }
 
-/* Position of the byte that ends the region: the CR of a field value or the SP
-   after a request target. Returns CTTP_NULL with *err set when a forbidden byte
-   comes first (EPROTO) or the buffer runs out (NEED_MORE). */
 static char const* scan_region(
   char const* p,
   char const* end,
@@ -176,8 +146,6 @@ static char const* scan_region(
 
 #if CT_HAS_SSE2
   {
-    /* A byte is flagged when it is at or below SP (the stop byte is included)
-       or is DEL. Saturating subtraction gives the unsigned compare SSE2 lacks. */
     __m128i const limit = _mm_set1_epi8((char)(rule == SCAN_TARGET ? 0x20 : 0x1F));
     __m128i const del = _mm_set1_epi8(0x7F);
     __m128i const zero = _mm_setzero_si128();
@@ -200,7 +168,7 @@ static char const* scan_region(
           *err = CTTP_EPROTO;
           return CTTP_NULL;
         }
-        mask &= mask - 1; /* HTAB is legal inside a value: look at the next one */
+        mask &= mask - 1;
       }
       i += 16;
     }
@@ -210,8 +178,6 @@ static char const* scan_region(
   while (i + 8 <= n) {
     uint64_t w;
     memcpy(&w, p + i, sizeof w);
-    /* One mask does both jobs: the stop byte is itself below the limit, so any
-       word with nothing flagged has neither a stop nor a forbidden byte. */
     uint64_t hit = swar_below(w, below_ones) | swar_eq(w, SWAR_DEL_ONES);
     if (hit == 0) {
       i += 8;
@@ -220,12 +186,10 @@ static char const* scan_region(
     size_t k = low_hit(hit);
     unsigned char c = (unsigned char)p[i + k];
     if (c == (unsigned char)stop) {
-      /* Everything before k was unflagged, so it passed the rule already. */
       *err = CTTP_OK;
       return p + i + k;
     }
     if (rule == SCAN_VALUE && c == '\t') {
-      /* HTAB is legal inside a value, so look at the rest of this word. */
       for (size_t j = k + 1; j < 8; j++) {
         unsigned char d = (unsigned char)p[i + j];
         if (d == (unsigned char)stop) {
@@ -258,7 +222,6 @@ static char const* scan_region(
   return CTTP_NULL;
 }
 
-/* Position of the wanted byte in the first n bytes, or CTTP_NULL. */
 static char const* find_byte(char const* p, size_t n, uint64_t want_ones) {
   size_t i = 0;
   while (i + 8 <= n) {
@@ -274,7 +237,6 @@ static char const* find_byte(char const* p, size_t n, uint64_t want_ones) {
   return CTTP_NULL;
 }
 
-/* Position of the CR ending a line whose bytes are validated elsewhere. */
 static char const* find_cr(char const* p, char const* end, cttp_result* err) {
   size_t n = (size_t)(end - p);
   size_t i = 0;
@@ -304,14 +266,10 @@ static cttp_result parse_version(cttp_str version, unsigned* minor) {
   if (version.data[5] != '1') return CTTP_EUNSUPPORTED;
   if (version.data[6] != '.') return CTTP_EPROTO;
   if (version.data[7] < '0' || version.data[7] > '9') return CTTP_EPROTO;
-  /* A higher minor version than we speak is processed as HTTP/1.1. */
   *minor = version.data[7] >= '1' ? 1u : 0u;
   return CTTP_OK;
 }
 
-/* METHOD SP TARGET SP HTTP/1.x CRLF, all in one pass. `end` is the end of the
-   caller's buffer and head_scan() has already found CRLFCRLF inside it, so a
-   start line with no room for its version is malformed, never incomplete. */
 static cttp_result
 parse_start_line(char const* buf, char const* end, cttp_req* out, char const** next) {
   char const* p = buf;
@@ -328,7 +286,6 @@ parse_start_line(char const* buf, char const* end, cttp_req* out, char const** n
   if (tstop == tstart) return CTTP_EPROTO;
 
   p = tstop + 1;
-  /* The shortest well-formed start line puts exactly ten bytes here. */
   if ((size_t)(end - p) < 10) return CTTP_EPROTO;
   unsigned minor = 0;
   cttp_result v = parse_version((cttp_str){.data = p, .len = 8}, &minor);
@@ -368,10 +325,6 @@ static cttp_result parse_status_line(cttp_res* res, cttp_str line) {
   return CTTP_OK;
 }
 
-/* Classifies a field for framing while it is still hot, so framing costs one
-   pass over the head instead of a second walk of the header records. Length
-   first: these four names differ in length, so a header that is none of them
-   costs a single compare instead of four case-insensitive ones. */
 static cttp_result fram_add(struct framing* out, cttp_header const* h) {
   cttp_str name = h->name;
   cttp_str value = h->value;
@@ -405,7 +358,6 @@ static cttp_result fram_add(struct framing* out, cttp_header const* h) {
   }
   if (name.len == 10) {
     if (!cttp_eq_ci(name, CTTP_LIT("connection"))) return CTTP_OK;
-    /* One walk for all three tokens, because a list walk outnumbers the compares. */
     size_t cursor = 0;
     cttp_str item;
     while (cttp_list_next(value, &cursor, &item)) {
@@ -422,9 +374,6 @@ static cttp_result fram_add(struct framing* out, cttp_header const* h) {
   return CTTP_OK;
 }
 
-/* Field lines up to the empty one, which is where the head ends: names are
-   token bytes, values are field-content, and each one is classified for framing
-   as soon as it is parsed. */
 static cttp_result parse_fields(
   char const* p,
   char const* end,
@@ -449,8 +398,6 @@ static cttp_result parse_fields(
     char const* name = p;
     while (p < end && CTTP_TCHAR[(unsigned char)*p] != 0) p++;
     if (p == end) return CTTP_EPROTO;
-    /* SP and HTAB are not token bytes, so a folded continuation line is
-       rejected here like any other malformed field name. */
     if (p == name || *p != ':') return CTTP_EPROTO;
     size_t name_len = (size_t)(p - name);
     p++;
@@ -478,7 +425,6 @@ static cttp_result parse_fields(
 static cttp_result
 decide_body(struct framing const* f, cttp_body* body, bool is_request, bool* other_coding) {
   *other_coding = false;
-  /* both framings at once is the request smuggling pattern, never accepted */
   if (f->has_te && f->has_cl) return CTTP_EPROTO;
 
   if (f->has_te) {
@@ -529,8 +475,6 @@ static void split_target(cttp_str target, cttp_str* path, cttp_str* query) {
 
 cttp_result cttp_req_parse(cttp_req* out, char const* buf, size_t len) {
   if (!out || !buf || (!out->fields && out->field_cap > 0)) return CTTP_EINVAL;
-  /* Only the body and flags need clearing up front: every other field is
-     assigned. */
   out->body = (cttp_body){};
   out->flags = 0;
 
@@ -640,8 +584,6 @@ bool cttp_field_find(cttp_header const* fields, size_t count, cttp_str name, ctt
   return cttp_field_next(fields, count, name, &cursor, value);
 }
 
-/* -------------------------------------------------- request from a field list */
-
 static bool is_lower_name(cttp_str name) {
   if (!cttp_is_token(name)) return false;
   for (size_t i = 0; i < name.len; i++) {
@@ -675,10 +617,8 @@ cttp_result cttp_req_from_fields(cttp_req* r) {
     cttp_str name = r->fields[i].name;
     cttp_str value = r->fields[i].value;
     if (name.len > 0 && name.data[0] == ':') {
-      if (regular) return CTTP_EPROTO; /* pseudo-header after a regular field */
+      if (regular) return CTTP_EPROTO;
       if (cttp_eq(name, CTTP_LIT(":authority"))) {
-        /* Validated and dropped: the request has no authority field, and h1
-           shaped callers read the host from a header instead. */
         if (value.len == 0) return CTTP_EPROTO;
         continue;
       }
@@ -687,7 +627,7 @@ cttp_result cttp_req_from_fields(cttp_req* r) {
       else if (cttp_eq(name, CTTP_LIT(":path"))) slot = &path;
       else if (cttp_eq(name, CTTP_LIT(":scheme"))) slot = &scheme;
       else return CTTP_EPROTO;
-      if (slot->len != 0) return CTTP_EPROTO; /* repeated pseudo-header */
+      if (slot->len != 0) return CTTP_EPROTO;
       *slot = value;
       continue;
     }
@@ -708,7 +648,7 @@ cttp_result cttp_req_from_fields(cttp_req* r) {
   }
 
   if (method.len == 0 || path.len == 0 || scheme.len == 0) return CTTP_EPROTO;
-  if (path.data[0] != '/') return CTTP_EPROTO; /* only origin-form is served */
+  if (path.data[0] != '/') return CTTP_EPROTO;
 
   r->method = cttp_method_of(method);
   r->token = method;

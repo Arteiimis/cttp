@@ -43,7 +43,6 @@ static size_t stream_read(void* ctx, char* dst, size_t cap) {
   return n;
 }
 
-/* One reply value covers every body shape. */
 static bool reply(cttp_stream* s, unsigned status, cttp_str type, cttp_str body) {
   cttp_reply r = {
     .head = {.status = status, .content_type = type},
@@ -52,8 +51,6 @@ static bool reply(cttp_stream* s, unsigned status, cttp_str type, cttp_str body)
   return cttp_stream_reply(s, &r);
 }
 
-/* A body that only exists during the call: the copy form puts it in the
-   connection buffer, so the same handler serves h1 and h2. */
 static void send_text(cttp_stream* s, unsigned status, char const* text, size_t len) {
   cttp_reply r = {
     .head = {.status = status, .content_type = CTTP_LIT("text/plain")},
@@ -86,14 +83,13 @@ static void on_request(void* user, cttp_stream* s) {
     return;
   }
   if (req->method == CTTP_M_POST && cttp_eq(req->path, CTTP_LIT("/upload"))) {
-    /* Per-exchange state belongs to the stream; freed in on_finish. */
     struct upload_state* st = cttp_stream_user(s);
     if (!st) {
       st = calloc(1, sizeof *st);
       cttp_stream_set_user(s, st);
     }
     if (st) st->bytes = 0;
-    return; /* answered on the last body span */
+    return;
   }
   (void)reply(s, 404, CTTP_LIT("text/plain"), CTTP_LIT("not found\n"));
 }
@@ -124,8 +120,6 @@ int main(int argc, char** argv) {
   unsigned short port = 8080;
   if (argc > 1) port = (unsigned short)atoi(argv[1]);
 
-  /* http_server <port> [cert.pem key.pem]: with a certificate it speaks TLS and
-     ALPN decides h2 versus h1, without one it stays plain (h1 and h2c). */
   cttp_tls* tls = CTTP_NULL;
   if (argc > 3) {
     cttp_tls_attach();

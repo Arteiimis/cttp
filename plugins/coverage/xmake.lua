@@ -1,21 +1,3 @@
--- Coverage report and gate for the layering the project already has.
---
--- Configure with instrumentation first:
---   xmake f -c -y -m debug --policies=build.ccache:n \
---     --cflags="-fprofile-instr-generate -fcoverage-mapping" \
---     --ldflags="-fprofile-instr-generate"
---   mkdir -p build/coverage
---   LLVM_PROFILE_FILE=$PWD/build/coverage/%p.profraw xmake run tests
---
--- Every build.ccache must be off: with it xmake compiles a preprocessed
--- translation unit whose name is not the source file, so llvm-cov attributes
--- the OpenSSL headers' inline bodies to cttp_tls.c and reports it at 16% with
--- 670 "functions". Turning the cache off puts the numbers back (this is not a
--- coverage improvement, it is the same code measured honestly).
---
--- The floors only go up. A change that raises coverage raises the floor in the
--- same commit; a change that lowers it has to explain itself in review.
-
 task("coverage")
   set_category("plugin")
   set_menu {
@@ -32,11 +14,6 @@ task("coverage")
     local check = option.get("check")
     local html = option.get("html")
 
-    -- Per layer, in percent. Measured on clang-23 / Windows with the suite as
-    -- it stands (core 96.9/83.4, h2 96.8/71.6, net 91.6/63.2, server 92.4/69.4,
-    -- tls 90.3/62.9, total 95.3/74.2, regions 87.9); the floors sit a point or
-    -- two under, because a different compiler or platform moves the
-    -- denominators.
     local FLOORS = {
       core   = {lines = 95, branches = 81},
       h2     = {lines = 94, branches = 69},
@@ -63,8 +40,6 @@ task("coverage")
       raise("coverage: llvm-profdata and llvm-cov must be on PATH")
     end
 
-    -- The directory this project is configured for, so a tree built with
-    -- -o build-cov is measured instead of whatever sits in build/.
     local config = import("core.project.config")
     config.load()
     local builddir = config.builddir()
@@ -73,9 +48,6 @@ task("coverage")
     if #bins == 0 then bins = os.files(path.join(builddir, "**/tests")) end
     if #bins == 0 then raise("coverage: no test binary under " .. builddir .. "; run xmake -y") end
     if #bins > 1 then
-      -- More than one configuration on disk: take the newest and say so. The
-      -- wrong one cannot pass silently, because the data checks below reject a
-      -- binary whose profile does not match.
       table.sort(bins, function (a, b) return os.mtime(a) > os.mtime(b) end)
       print("coverage: using " .. bins[1] .. " out of " .. #bins .. " test binaries")
     end
@@ -93,10 +65,6 @@ task("coverage")
     table.insert(merge_args, merged)
     os.execv(profdata, merge_args)
 
-    -- Absolute paths on both sides: a relative -instr-profile is taken apart by
-    -- llvm-cov on Windows ("could not read profile data").
-    -- No -summary-only: it drops the per-function list, which is what the
-    -- zero-execution rule needs. The file rows carry the summaries either way.
     local text = os.iorunv(cov, {"export", bin, "-instr-profile=" .. merged})
     local data = json.decode(text)
     if not data or not data.data or not data.data[1] then
@@ -157,8 +125,6 @@ task("coverage")
       ))
     end
 
-    -- The gate that keeps a whole function from rotting untested: every
-    -- function defined in src/**/*.c must run at least once.
     local dead = {}
     for _, fn in ipairs(report.functions or {}) do
       if fn.count == 0 and fn.filenames and fn.filenames[1] then
@@ -178,7 +144,6 @@ task("coverage")
       local a = acc[name]
       local floor = FLOORS[name]
       if a.lines == 0 then
-        -- Nothing matched: without this the zero layer reports 100% and passes.
         table.insert(failures, name .. ": no source file matched src/" .. name .. "/")
       end
       local lines = percent(a.lines_hit, a.lines)

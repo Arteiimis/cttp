@@ -1,4 +1,3 @@
-/* Demo server: the platform layer owns the sockets, cttp only sees bytes. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,7 +27,6 @@ static bool send_all(cttp_socket sock, cttp_str const* parts, size_t count) {
     size_t sent = 0;
     cttp_result r = cttp_net_send(sock, batch, n, &sent);
     if (r == CTTP_OK) {
-      /* account for what left, possibly across both slices */
       for (;;) {
         size_t remain = parts[i].len - off;
         if (sent < remain) {
@@ -63,7 +61,6 @@ static bool read_more(cttp_socket sock, char* buf, size_t* have, size_t cap) {
   return false;
 }
 
-/* One reply head and one body, sent as two slices: the body never moves. */
 static bool send_reply(cttp_socket sock, unsigned status, cttp_str body, bool keep_alive) {
   char head[512];
   cttp_writer w;
@@ -81,7 +78,6 @@ static bool send_reply(cttp_socket sock, unsigned status, cttp_str body, bool ke
 }
 
 static void serve(cttp_socket sock) {
-  /* head and body share one buffer so the views stay valid; no byte is ever moved */
   char in[CTTP_HEAD_BYTES_DEFAULT];
   size_t have = 0;
 

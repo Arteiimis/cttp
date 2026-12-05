@@ -3,11 +3,6 @@
 
 #include <stdbool.h>
 
-/* Byte classes shared by the parser, the writer and the string helpers, so each
-   rule is written once. Internal: not part of the installed headers. */
-
-/* 1 for every byte RFC 9110 allows in a token. The table is a lookup so the
-   parser's hot loop costs one load per byte instead of a compare chain. */
 static unsigned char const CTTP_TCHAR[256] = {
   ['!'] = 1, ['#'] = 1, ['$'] = 1, ['%'] = 1, ['&'] = 1, ['\''] = 1, ['*'] = 1, ['+'] = 1,
   ['-'] = 1, ['.'] = 1, ['0'] = 1, ['1'] = 1, ['2'] = 1, ['3'] = 1,  ['4'] = 1, ['5'] = 1,
@@ -25,7 +20,6 @@ inline static bool is_tchar(unsigned char c) {
   return CTTP_TCHAR[c] != 0;
 }
 
-/* field-content: HTAB, SP and every visible byte, but not DEL and not other CTL */
 inline static bool is_field_content_char(unsigned char c) {
   return (c >= 0x20 || c == '\t') && c != 0x7F;
 }

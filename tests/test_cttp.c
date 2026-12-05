@@ -5,8 +5,6 @@
 
 SUITE("core")
 
-/* The parser takes its field storage from the message, so the tests keep the
-   old shape: storage first, then one call. */
 static cttp_result
 parse_request(char const* raw, size_t len, cttp_req* req, cttp_header* fields, size_t cap) {
   req->fields = fields;
@@ -68,8 +66,6 @@ TEST(views_alias_source, "core") {
   CHECK(slice.data[0] == 'H');
 }
 
-/* The head scan is internal now: a parse either asks for more bytes, finds the
-   head, or refuses it. */
 TEST(head_incomplete, "core") {
   cttp_header fields[4];
   cttp_req req;
@@ -186,7 +182,6 @@ TEST(header_find, "core") {
   CHECK(cttp_field_find(fields, req.field_count, CTTP_LIT("x-pad"), &value));
   CHECK(value.len == 0);
   CHECK(!cttp_field_find(fields, req.field_count, CTTP_LIT("x-missing"), &value));
-  /* presence only, no out pointer */
   CHECK(cttp_field_find(fields, req.field_count, CTTP_LIT("host"), CTTP_NULL));
   CHECK(!cttp_field_find(CTTP_NULL, 0, CTTP_LIT("host"), &value));
 }
@@ -205,13 +200,11 @@ TEST(writers_survive_null, "core") {
   cttp_writer_reset(CTTP_NULL);
   cttp_writer_init(CTTP_NULL, buf, sizeof buf);
 
-  /* a null data pointer with a capacity must not be written through */
   cttp_writer w;
   cttp_writer_init(&w, CTTP_NULL, 64);
   CHECK(!cttp_put(&w, "x", 1));
   CHECK(cttp_writer_err(&w) == CTTP_ENOSPC);
 
-  /* a non-empty view with no bytes behind it is invalid, not a short buffer */
   cttp_writer_init(&w, buf, sizeof buf);
   CHECK(!cttp_put_str(&w, (cttp_str){.data = CTTP_NULL, .len = 3}));
   CHECK(cttp_writer_err(&w) == CTTP_EINVAL);
@@ -570,9 +563,6 @@ TEST(date, "core") {
   CHECK(strstr(out, "Date: Thu, 01 Jan 1970 00:00:01 GMT\r\n") != CTTP_NULL);
 }
 
-/* Every n below the head length must be an exact "need more bytes", not one of
-   three acceptable outcomes: nothing else can be true of a prefix that stops
-   before the terminator. */
 TEST(truncation, "core") {
   char const* raw = "POST /p?q=1 HTTP/1.1\r\nHost: h\r\nContent-Length: 3\r\nX-A: b\r\n\r\nabc";
   size_t len = strlen(raw);
@@ -593,8 +583,6 @@ TEST(truncation, "core") {
   CHECK_RESULT(parse_request(raw, head_len, &req, fields, 8), CTTP_OK);
 }
 
-/* 200k mutated requests, checking the properties a parser must keep on every
-   input it accepts rather than only "the enum is one of six". */
 TEST(fuzz, "core,fuzz") {
   char const* seed = "POST /p?q=1 HTTP/1.1\r\nHost: h\r\nContent-Length: 3\r\nTransfer-Encoding: "
                      "identity\r\n\r\nabc";
@@ -630,13 +618,10 @@ TEST(fuzz, "core,fuzz") {
     );
     if (r != CTTP_OK) continue;
 
-    /* An accepted head sits inside the input and every view borrows it. */
     CHECK(req.head_len > 0 && req.head_len <= len);
     if (req.head_len == 0 || req.head_len > len) continue;
     cttp_str views[4] = {req.token, req.target, req.path, req.query};
     for (int k = 0; k < 4; k++) {
-      /* The one view that is not the caller's memory: an empty path is
-         normalized to the literal "/". */
       bool synthesized = k == 2
         && req.path.len == 1
         && req.path.data[0] == '/'
@@ -648,7 +633,6 @@ TEST(fuzz, "core,fuzz") {
       CHECK(view_inside(fields[i].value, buf, len));
     }
 
-    /* The same bytes parse the same way: no state leaked between calls. */
     cttp_header fields2[8];
     cttp_req again;
     CHECK_RESULT(parse_request(buf, len, &again, fields2, 8), CTTP_OK);
@@ -784,13 +768,11 @@ TEST(writer_validation, "core") {
   CHECK(cttp_writer_err(&w) == CTTP_EINVAL);
   CHECK(cttp_writer_len(&w) == 0);
 
-  /* A reason phrase with a control byte is refused before anything is written. */
   cttp_writer_reset(&w);
   cttp_head bad_reason = {.status = 200, .reason = CTTP_LIT("OK\r\nInjected: 1")};
   CHECK(!cttp_head_put(&w, &bad_reason));
   CHECK(cttp_writer_len(&w) == 0);
 
-  /* A method the enum does not know needs a token; a bad one is refused. */
   cttp_writer_reset(&w);
   cttp_head unknown = {.method = CTTP_M_OTHER, .target = CTTP_LIT("/x")};
   CHECK(!cttp_head_put(&w, &unknown));
@@ -807,13 +789,11 @@ TEST(writer_validation, "core") {
   buf[cttp_writer_len(&w)] = '\0';
   CHECK(strcmp(buf, "PURGE /x HTTP/1.1\r\n\r\n") == 0);
 
-  /* A zero-length chunk would be the terminator, not a chunk. */
   cttp_writer_reset(&w);
   CHECK(!cttp_put_chunk(&w, CTTP_LIT("")));
   CHECK(cttp_writer_err(&w) == CTTP_EINVAL);
   CHECK(cttp_writer_len(&w) == 0);
 
-  /* A head is required, and counted fields need storage behind them. */
   cttp_writer_reset(&w);
   CHECK(!cttp_head_put(&w, CTTP_NULL));
   CHECK(cttp_writer_err(&w) == CTTP_EINVAL);
@@ -821,7 +801,6 @@ TEST(writer_validation, "core") {
   CHECK(!cttp_head_put(&w, &counted));
   CHECK(cttp_writer_err(&w) == CTTP_EINVAL);
 
-  /* A status is three digits in 100..599. */
   cttp_writer_reset(&w);
   cttp_head low = {.status = 99};
   CHECK(!cttp_head_put(&w, &low));
@@ -831,7 +810,6 @@ TEST(writer_validation, "core") {
   CHECK(cttp_writer_err(&w) == CTTP_EINVAL);
   CHECK(cttp_writer_len(&w) == 0);
 
-  /* A head that does not fit fails as a whole, half-way through the fields. */
   char small[48];
   cttp_writer tiny;
   cttp_writer_init(&tiny, small, sizeof small);
@@ -887,8 +865,6 @@ TEST(method_queries, "core") {
   CHECK_STR(cttp_result_name(CTTP_EPROTO), "CTTP_EPROTO");
 }
 
-/* Every enum member has a usable name and the name maps back. A new member
-   without a row in the table fails here instead of quietly returning nothing. */
 TEST(error_names, "core") {
   cttp_str names[10];
   for (unsigned r = 0; r <= 9; r++) {
@@ -904,7 +880,6 @@ TEST(error_names, "core") {
     CHECK(name.len > 0);
     CHECK(cttp_method_of(name) == (cttp_method)m);
   }
-  /* the unknown method has no canonical spelling */
   CHECK(cttp_method_name(CTTP_M_OTHER).len == 0);
 
   CHECK_STR(cttp_reason(100), "Continue");
@@ -929,8 +904,6 @@ TEST(error_names, "core") {
   CHECK(!cttp_is_token(CTTP_LIT("X Test")));
 }
 
-/* The two body framings that only the server can finish: EOF ends at the close
-   and an explicit none is done before it starts. */
 TEST(body_eof_none, "core") {
   cttp_body eof = {.kind = CTTP_BODY_EOF};
   cttp_body_decoder dec;
@@ -942,7 +915,6 @@ TEST(body_eof_none, "core") {
   CHECK(used == 3 && span.len == 3 && memcmp(span.data, "abc", 3) == 0);
   CHECK_RESULT(cttp_body_next(&dec, "de", 2, &used, &span), CTTP_OK);
   CHECK(used == 2 && span.len == 2 && memcmp(span.data, "de", 2) == 0);
-  /* a closed stream is the caller's news, not the decoder's */
   CHECK_RESULT(cttp_body_next(&dec, "", 0, &used, &span), CTTP_NEED_MORE);
   CHECK(used == 0);
 
@@ -951,7 +923,6 @@ TEST(body_eof_none, "core") {
   CHECK_RESULT(cttp_body_next(&dec, "x", 1, &used, &span), CTTP_EDONE);
   CHECK(used == 0 && span.len == 0);
 
-  /* the last chunk ends the body where the next message would begin */
   cttp_body chunked = {.kind = CTTP_BODY_CHUNKED};
   cttp_body_init(&dec, &chunked);
   char const* body = "1\r\na\r\n0\r\n\r\nNEXT";
@@ -963,19 +934,15 @@ TEST(body_eof_none, "core") {
   at += used;
   CHECK(at == 11);
   CHECK(strncmp(body + at, "NEXT", 4) == 0);
-  /* done stays done */
   CHECK_RESULT(cttp_body_next(&dec, body + at, 4, &used, &span), CTTP_EDONE);
   CHECK(used == 0);
 }
 
-/* The limits a start line enforces, including the version prefix that used to
-   be answered with NEED_MORE from an unreachable branch. */
 TEST(head_limits, "core") {
   cttp_header fields[8];
   cttp_req req;
   char raw[128];
 
-  /* 32 method bytes is the cap; one more is a DoS guard, not a long method */
   char const* tail = " / HTTP/1.1\r\n\r\n";
   memset(raw, 'M', 32);
   memcpy(raw + 32, tail, strlen(tail));
@@ -985,13 +952,11 @@ TEST(head_limits, "core") {
   memcpy(raw + 33, tail, strlen(tail));
   CHECK_RESULT(parse_request(raw, 33 + strlen(tail), &req, fields, 8), CTTP_EPROTO);
 
-  /* a one-byte method is a token like any other */
   char const* one = "X / HTTP/1.1\r\n\r\n";
   CHECK_RESULT(parse_request(one, strlen(one), &req, fields, 8), CTTP_OK);
   CHECK(req.method == CTTP_M_OTHER);
   CHECK_STR(req.token, "X");
 
-  /* the version must be HTTP/1.<digit>, and a short one is malformed */
   char const* bad_minor = "GET / HTTP/1.x\r\n\r\n";
   CHECK_RESULT(parse_request(bad_minor, strlen(bad_minor), &req, fields, 8), CTTP_EPROTO);
   char const* short_version = "GET / HTTP/\r\n\r\n";
@@ -999,7 +964,6 @@ TEST(head_limits, "core") {
   char const* http2 = "GET / HTTP/2.0\r\n\r\n";
   CHECK_RESULT(parse_request(http2, strlen(http2), &req, fields, 8), CTTP_EUNSUPPORTED);
 
-  /* the head budget: one byte short asks for more, at the budget it is over */
   static char big[CTTP_HEAD_BYTES_DEFAULT];
   memset(big, 'a', sizeof big);
   req.fields = fields;
@@ -1008,8 +972,6 @@ TEST(head_limits, "core") {
   CHECK_RESULT(cttp_req_parse(&req, big, CTTP_HEAD_BYTES_DEFAULT), CTTP_ELIMIT);
 }
 
-/* HTAB inside a value, and a CR that lands in the byte tail: the two places the
-   word-at-a-time scan has to fall back to a loop. */
 TEST(scan_edges, "core") {
   for (size_t pad = 0; pad < 24; pad++) {
     char raw[160];
@@ -1027,7 +989,6 @@ TEST(scan_edges, "core") {
     if (fields[0].value.len == 5) CHECK(memcmp(fields[0].value.data, "a\tb\tc", 5) == 0);
   }
 
-  /* short response heads put the CR of the status line in the tail */
   char const* heads[] = {
     "HTTP/1.1 200 OK\r\n\r\n",
     "HTTP/1.1 200 \r\n\r\n",

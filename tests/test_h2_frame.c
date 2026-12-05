@@ -10,7 +10,7 @@ SUITE("h2_frame")
 
 TEST(parse, "h2") {
   char bytes[64];
-  size_t len = sup_hex("000000040100000000", bytes, sizeof bytes); /* SETTINGS ack */
+  size_t len = sup_hex("000000040100000000", bytes, sizeof bytes);
   CHECK(len == 9);
 
   cttp_h2_frame frame;
@@ -39,7 +39,6 @@ TEST(parse, "h2") {
   CHECK(used == 13);
   CHECK(frame.payload == bytes + CTTP_H2_FRAME_HEAD);
 
-  /* reserved id bit, oversized frame */
   len = sup_hex("000000000080000001", bytes, sizeof bytes);
   CHECK_RESULT(
     cttp_h2_frame_next(bytes, len, CTTP_H2_MAX_FRAME_DEFAULT, &frame, &used),
@@ -107,23 +106,18 @@ TEST(writers, "h2") {
   sup_expect_hex(&w, "000003010400000007616263");
 }
 
-/* Every refusal in the frame encoder, and the two boundaries that separate a
-   complete frame from one byte short of it. */
 TEST(rejects, "h2") {
   char buf[256];
   cttp_writer w;
 
-  /* A payload longer than 24 bits cannot be framed. */
   cttp_writer_init(&w, buf, sizeof buf);
   CHECK(!cttp_h2_put_data(&w, 1, 0x1000000u, false));
   CHECK(cttp_writer_len(&w) == 0);
 
-  /* An unknown control type has no wire form. */
   cttp_writer_init(&w, buf, sizeof buf);
   cttp_h2_ctl ctl = {.type = 0x0au};
   CHECK(!cttp_h2_put_ctl(&w, &ctl));
 
-  /* SETTINGS carries settings or the ack bit, never both. */
   cttp_h2_setting one = {.id = CTTP_H2_SET_ENABLE_PUSH, .value = 0};
   ctl = (cttp_h2_ctl){
     .type = CTTP_H2_SETTINGS,
@@ -133,23 +127,19 @@ TEST(rejects, "h2") {
   };
   CHECK(!cttp_h2_put_ctl(&w, &ctl));
 
-  /* A PING without its eight-byte tag would be a malformed frame. */
   ctl = (cttp_h2_ctl){.type = CTTP_H2_PING};
   CHECK(!cttp_h2_put_ctl(&w, &ctl));
 
-  /* No room for the nine-byte head. */
   char tiny[8];
   cttp_writer_init(&w, tiny, sizeof tiny);
   cttp_h2_frame f = {.type = CTTP_H2_HEADERS, .stream_id = 1};
   CHECK(!cttp_h2_frame_reserve(&w, &f));
   CHECK(cttp_writer_len(&w) == 0);
 
-  /* A commit whose reservation is gone (nothing was reserved here). */
   cttp_writer_init(&w, buf, sizeof buf);
   f = (cttp_h2_frame){.type = CTTP_H2_HEADERS, .stream_id = 1, .at = 0};
   CHECK(!cttp_h2_frame_commit(&w, &f));
 
-  /* Nine bytes of head plus the payload is the exact boundary. */
   char bytes[32];
   size_t len = sup_hex("00000400000000000100000000", bytes, sizeof bytes);
   cttp_h2_frame frame;
@@ -192,8 +182,6 @@ TEST(roundtrip, "h2") {
   CHECK(frame.type == CTTP_H2_GOAWAY && frame.stream_id == 0 && frame.length == 8);
 }
 
-/* 200k random buffers, with the properties that must hold on every one of them
-   rather than only "the result is one of three enums". */
 TEST(fuzz, "h2,fuzz") {
   char bytes[64];
   sup_rng_seed(987654321);
@@ -213,8 +201,6 @@ TEST(fuzz, "h2,fuzz") {
     CHECK(frame.payload >= bytes && frame.payload + frame.length <= bytes + len);
     if (used != CTTP_H2_FRAME_HEAD + frame.length || used > len) continue;
 
-    /* The same bytes must parse the same way: nothing is read from somewhere
-       else, and no byte of the input is consumed by accident. */
     cttp_h2_frame again;
     size_t used_again = 0;
     CHECK_RESULT(

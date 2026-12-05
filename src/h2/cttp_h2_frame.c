@@ -1,10 +1,6 @@
 #include "cttp/cttp_h2.h"
 #include "cttp_h2_internal.h"
 
-/* The frame layer: a nine byte head, a 24-bit length, a 31-bit stream id, and
-   one rule per frame type. Parsing copies nothing, writing goes through the
-   same writer the rest of the library uses. */
-
 enum {
   LENGTH_MAX = 0xFFFFFF
 };

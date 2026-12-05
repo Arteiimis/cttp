@@ -28,7 +28,7 @@ static void app_request(void* user, cttp_stream* s) {
     CHECK(cttp_stream_reply(s, &ok));
     return;
   }
-  if (cttp_eq(req->path, CTTP_LIT("/echo"))) return; /* answered on the last span */
+  if (cttp_eq(req->path, CTTP_LIT("/echo"))) return;
   cttp_reply missing =
     {.head = {.status = 404, .content_type = CTTP_LIT("text/plain")}, .body = CTTP_LIT("no")};
   CHECK(cttp_stream_reply(s, &missing));
@@ -75,7 +75,6 @@ static bool client_open(cttp_server* srv, struct client* cl) {
   return cttp_net_connect(&cl->sock, (cttp_addr){"127.0.0.1", cttp_server_port(srv)}) == CTTP_OK;
 }
 
-/* one poll step */
 static bool pump(cttp_server* srv) {
   return cttp_server_poll(srv, 5);
 }
@@ -229,9 +228,6 @@ TEST(tls_h1, "tls,net") {
   for (int i = 0; i < 200 && cttp_server_conns(srv) > 0; i++) (void)cttp_server_poll(srv, 5);
   CHECK(cttp_server_conns(srv) == 0);
 
-  /* A plain TCP client on the TLS port fails the handshake, and that is a
-     dropped connection: asserting only "poll did not fail" is what let this
-     path sit untested. */
   struct client bad;
   CHECK(client_open(srv, &bad));
   CHECK(cttp_server_poll(srv, 20));
@@ -365,7 +361,6 @@ TEST(tls_h2, "tls,net") {
   cttp_tls_close(tls);
 }
 
-/* A context from the config, or null: the tests never keep a failed one. */
 static cttp_tls* tls_context(cttp_tls_config const* cfg) {
   cttp_tls_attach();
   cttp_tls* tls = CTTP_NULL;
@@ -387,14 +382,11 @@ static SSL_CTX* client_ctx_with_cert(void) {
   return ctx;
 }
 
-/* Both ALPN edges: no configured list, and a client that shares nothing with
-   it. Neither is an error, and in both cases the connection is h1. */
 TEST(alpn, "tls,net") {
   char const* get = "GET /text HTTP/1.1\r\nHost: localhost\r\n\r\n";
   struct app app;
   struct client cl;
 
-  /* (a) nothing configured: the offer is simply not answered */
   cttp_tls_config none = {.cert = CTTP_TEST_CERT, .key = CTTP_TEST_KEY};
   cttp_tls* tls = tls_context(&none);
   CHECK(tls != CTTP_NULL);
@@ -416,7 +408,6 @@ TEST(alpn, "tls,net") {
   }
   cttp_tls_close(tls);
 
-  /* (b) a client whose only protocol is unknown: same answer */
   cttp_tls_config cfg = {
     .cert = CTTP_TEST_CERT,
     .key = CTTP_TEST_KEY,
@@ -444,8 +435,6 @@ TEST(alpn, "tls,net") {
   cttp_tls_close(tls);
 }
 
-/* verify_client: a peer without a certificate is refused, a peer that presents
-   the configured one is served. */
 TEST(client_cert, "tls,net") {
   cttp_tls_config cfg = {
     .cert = CTTP_TEST_CERT,
@@ -469,12 +458,10 @@ TEST(client_cert, "tls,net") {
   struct client cl;
   int closes_before = app.closes;
   CHECK(client_open(srv, &cl));
-  /* TLS 1.3 lets the client finish its side before the server's alert arrives,
-     so the refusal may show up on the first read rather than on the handshake. */
   if (tls_start(srv, &cl, "http/1.1")) {
     char const* probe = "GET /text HTTP/1.1\r\nHost: localhost\r\n\r\n";
     (void)tls_send(srv, &cl, probe, strlen(probe));
-    CHECK(!tls_expect(srv, &cl, "HTTP/1.1 200")); /* no client certificate */
+    CHECK(!tls_expect(srv, &cl, "HTTP/1.1 200"));
   }
   client_close(&cl);
   for (int i = 0; i < 200 && cttp_server_conns(srv) > 0; i++) (void)cttp_server_poll(srv, 5);
@@ -499,8 +486,6 @@ TEST(client_cert, "tls,net") {
   cttp_tls_close(tls);
 }
 
-/* An orderly TLS shutdown is an orderly connection close: EOF on the transport,
-   the connection dropped, on_close exactly once. */
 TEST(close_notify, "tls,net") {
   cttp_tls_config cfg = {
     .cert = CTTP_TEST_CERT,
@@ -529,7 +514,7 @@ TEST(close_notify, "tls,net") {
   CHECK(tls_expect(srv, &cl, "HTTP/1.1 200"));
   CHECK(app.closes == 0);
 
-  (void)SSL_shutdown(cl.ssl); /* sends close_notify */
+  (void)SSL_shutdown(cl.ssl);
   for (int i = 0; i < 400 && cttp_server_conns(srv) > 0; i++) (void)cttp_server_poll(srv, 5);
   CHECK(cttp_server_conns(srv) == 0);
   CHECK(app.closes == 1);
@@ -539,8 +524,6 @@ TEST(close_notify, "tls,net") {
   cttp_tls_close(tls);
 }
 
-/* A context that cannot be built reports the failure and hands back nothing to
-   free: a caller must not have to guess. */
 TEST(bad_cert, "tls,net") {
   cttp_tls_attach();
   cttp_tls* tls = CTTP_NULL;
@@ -549,12 +532,10 @@ TEST(bad_cert, "tls,net") {
   CHECK_RESULT(cttp_tls_open(&tls, &missing), CTTP_EPROTO);
   CHECK(tls == CTTP_NULL);
 
-  /* the key must match the certificate */
   cttp_tls_config bad_key = {.cert = CTTP_TEST_CERT, .key = "no-such-key.pem"};
   CHECK_RESULT(cttp_tls_open(&tls, &bad_key), CTTP_EPROTO);
   CHECK(tls == CTTP_NULL);
 
-  /* a verification store that does not exist is refused while opening */
   cttp_tls_config bad_ca = {
     .cert = CTTP_TEST_CERT,
     .key = CTTP_TEST_KEY,
@@ -564,14 +545,12 @@ TEST(bad_cert, "tls,net") {
   CHECK_RESULT(cttp_tls_open(&tls, &bad_ca), CTTP_EPROTO);
   CHECK(tls == CTTP_NULL);
 
-  /* and the arguments the contract calls invalid */
   CHECK_RESULT(cttp_tls_open(&tls, CTTP_NULL), CTTP_EINVAL);
   CHECK_RESULT(cttp_tls_open(CTTP_NULL, &bad_ca), CTTP_EINVAL);
   cttp_tls_config no_cert = {.key = CTTP_TEST_KEY};
   CHECK_RESULT(cttp_tls_open(&tls, &no_cert), CTTP_EINVAL);
 }
 
-/* opened only when a TLS test is selected */
 static void suite_setup(void) {
   cttp_tls_attach();
   g_client_ctx = SSL_CTX_new(TLS_client_method());

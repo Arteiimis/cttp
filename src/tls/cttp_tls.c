@@ -11,8 +11,6 @@
 
 struct cttp_tls {
   SSL_CTX* ctx;
-  /* The ALPN list in wire form (length byte, protocol), the server's own
-     preference order. */
   unsigned char alpn[96];
   size_t alpn_len;
 };
@@ -27,7 +25,6 @@ static int clamp_int(size_t n) {
   return n > (size_t)INT_MAX ? INT_MAX : (int)n;
 }
 
-/* Serves the first configured protocol the client also offers. */
 static int alpn_select(
   SSL* ssl,
   unsigned char const** out,
@@ -60,8 +57,6 @@ static int alpn_select(
   return SSL_TLSEXT_ERR_NOACK;
 }
 
-/* Static, because the socket layer keeps the pointer: a compound literal would
-   dangle as soon as the expression that made it ended. */
 static void* conn_open(void* ctx, cttp_socket sock);
 static cttp_result conn_handshake(void* conn, bool* want_write);
 static bool conn_is_h2(void* conn);
@@ -144,8 +139,6 @@ static void* conn_open(void* ctx, cttp_socket sock) {
     return CTTP_NULL;
   }
   SSL_set_mode(c->ssl, SSL_MODE_ENABLE_PARTIAL_WRITE | SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER);
-  /* A winsock SOCKET is 64 bits wide but always fits in 32 on Windows, which is
-     the width SSL_set_fd wants. */
   if (SSL_set_fd(c->ssl, (int)sock.handle) != 1) {
     SSL_free(c->ssl);
     free(c);
@@ -234,7 +227,7 @@ static void conn_close(void* conn) {
   struct cttp_tls_conn* c = conn;
   if (!c) return;
   if (c->ssl) {
-    (void)SSL_shutdown(c->ssl); /* best effort: one call, the socket goes away next */
+    (void)SSL_shutdown(c->ssl);
     SSL_free(c->ssl);
   }
   free(c);

@@ -25,14 +25,11 @@ static char g_case[HARNESS_NAME] = "";
 static struct row g_rows[HARNESS_ROWS];
 static int g_row_count;
 
-/* The tag vocabulary, one bit each. docs/testing.md explains the bits; this
-   table is the vocabulary itself. */
 static char const* const TAG_NAMES[] = {"core", "h2", "net", "tls", "server", "fuzz", "slow"};
 enum {
   TAG_COUNT = sizeof TAG_NAMES / sizeof TAG_NAMES[0]
 };
 
-/* Registration order is link order; prepare() sorts by file and line. */
 static struct cttp_test* g_head;
 static struct cttp_test const* g_order[HARNESS_TESTS];
 static unsigned g_masks[HARNESS_TESTS];
@@ -50,7 +47,6 @@ static void rows_flush(void) {
 
 void harness_case(char const* name) {
   rows_flush();
-  /* g_case outlives the caller's buffer. */
   snprintf(g_case, sizeof g_case, "%s", name);
   g_cases++;
 }
@@ -83,8 +79,6 @@ void harness_check_u64(
   g_checks++;
   if (actual == expected) {
     if (g_quiet) return;
-    /* The values are not part of the row key, so a passing wide check prints
-       once per site like every other passing check. */
     for (int i = 0; i < g_row_count; i++) {
       if (g_rows[i].expr == expr && g_rows[i].line == line) {
         g_rows[i].count++;
@@ -128,7 +122,6 @@ void harness_register(struct cttp_test* t) {
   g_head = t;
 }
 
-/* "h2,fuzz" -> the two bits. */
 static bool tag_mask(char const* list, unsigned* out) {
   unsigned mask = 0;
   char const* at = list;
@@ -243,7 +236,6 @@ struct selection {
   bool quiet;
 };
 
-/* --flag=value and --flag value both work. */
 static bool flag_value(char const* arg, char const* flag, char const** value) {
   size_t len = strlen(flag);
   if (strncmp(arg, flag, len) != 0) return false;
@@ -258,7 +250,6 @@ static bool flag_value(char const* arg, char const* flag, char const** value) {
   return false;
 }
 
-/* One value, either glued to the flag or in the next argument. */
 static bool take_value(int* i, int argc, char* argv[], char const* value, char const** out) {
   char const* v = value;
   if (v == CTTP_NULL) {
@@ -275,8 +266,6 @@ static bool number(char const* text, long* out) {
   char* end = CTTP_NULL;
   errno = 0;
   long value = strtol(text, &end, 10);
-  /* ERANGE is how a number too large for a long arrives here, and pretending it
-     is LONG_MAX would silently accept a count nobody typed. */
   if (errno == ERANGE) return false;
   if (end == text || *end != '\0' || value < 0) return false;
   *out = value;
@@ -356,7 +345,7 @@ static int parse(int argc, char* argv[], struct selection* sel) {
       sel->help = true;
       continue;
     }
-    if (strcmp(argv[i], "--") == 0) continue; /* tolerate a bare -- */
+    if (strcmp(argv[i], "--") == 0) continue;
     fprintf(stderr, "tests: unknown argument %s\n", argv[i]);
     usage(stderr);
     return 2;
@@ -392,8 +381,6 @@ int harness_run(int argc, char* argv[]) {
     struct cttp_suite const* open = CTTP_NULL;
     for (size_t i = 0; i < g_count; i++) {
       struct cttp_test const* t = g_order[i];
-      /* A name that does not fit would be truncated silently, and the printed
-         name is what --name matches against, so fail loudly instead. */
       int n = snprintf(full, sizeof full, "%s/%s", t->suite->name, t->name);
       if (n < 0 || (size_t)n >= sizeof full) {
         fprintf(
@@ -411,7 +398,6 @@ int harness_run(int argc, char* argv[]) {
         printf("%-40s %s\n", full, t->tags);
         continue;
       }
-      /* Fixtures follow the selection. */
       if (open != t->suite) {
         if (open != CTTP_NULL && open->teardown != CTTP_NULL) open->teardown();
         open = t->suite;
@@ -431,8 +417,6 @@ int harness_run(int argc, char* argv[]) {
     fprintf(stderr, "tests: --expect=%ld but %d tests were selected\n", sel.expect, selected);
     return 2;
   }
-  /* --list answers the same question -- what would run -- so it is checked the
-     same way: a selector that matches nothing is a mistake, not an empty list. */
   if (sel.list) return 0;
   return harness_report();
 }

@@ -7,7 +7,6 @@
 
 #include "cttp/cttp.h"
 
-/* Tests register before main: a constructor, or .CRT$XCU on MSVC. */
 struct cttp_suite {
   char const* name;
   void (*setup)(void);
@@ -29,7 +28,6 @@ int harness_run(int argc, char* argv[]);
 
 void harness_case(char const* name);
 void harness_check(bool ok, char const* file, int line, char const* expr);
-/* Wide comparison: a size_t result never passes through int on the way in. */
 void harness_check_u64(
   uint64_t actual,
   uint64_t expected,
@@ -65,7 +63,6 @@ bool harness_str_is(cttp_str s, char const* lit);
   #error "no pre-main registration hook: build with clang, gcc or msvc"
 #endif
 
-/* One per file, above the first TEST. */
 #define SUITE(name_) static struct cttp_suite g_suite = {.name = name_};
 
 #define SETUP(fn)                    \

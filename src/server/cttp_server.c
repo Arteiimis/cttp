@@ -5,22 +5,18 @@
 #include "cttp/cttp_net.h"
 #include "cttp/cttp_server.h"
 
-/* Replies are queued and written in batches: one syscall per batch instead of
-   one per response, which is what a loopback or a busy NIC charges for. */
 enum {
-  /* Two slices per reply, so this must stay within cttp_net_send's limit. */
-  CTTP_REPLY_BATCH = 16, /* replies per send, and so per send call */
-  CTTP_OUT_RESERVE = 512 /* free head room kept before a handler runs */
+  CTTP_REPLY_BATCH = 16,
+  CTTP_OUT_RESERVE = 512
 };
 
 enum conn_state {
   CTTP_CONN_IDLE = 0,
-  CTTP_CONN_TLS, /* handshaking: no bytes are parsed yet */
+  CTTP_CONN_TLS,
   CTTP_CONN_HEAD,
   CTTP_CONN_BODY,
 };
 
-/* What one step of the state machine wants next. */
 enum conn_step {
   CONN_WAIT = 0,
   CONN_CONTINUE,
@@ -33,19 +29,15 @@ enum flush_result {
   FLUSH_ERROR,
 };
 
-/* One queued response: a head slice inside `out` plus a borrowed body. */
 typedef struct conn_reply {
   size_t head_off;
   size_t head_len;
   cttp_str body;
 } conn_reply;
 
-/* h1 drives exactly one exchange per connection, so the stream is a member
-   rather than something allocated: the handler sees the same object on every
-   request, which is what "one stream per connection" means. */
 struct cttp_stream {
   struct cttp_conn* conn;
-  cttp_h2_stream* h2; /* null on h1, where the stream is the connection */
+  cttp_h2_stream* h2;
   void* user;
   uint64_t id;
   bool responded;
@@ -62,15 +54,10 @@ struct cttp_conn {
   cttp_server* srv;
   cttp_socket sock;
   enum conn_state state;
-  /* Receive buffer: the head of the current message sits at buf[start] and its
-     body accumulates right behind it, so no parsed view is invalidated by a
-     move. Bytes already answered stay put until the batch is on the wire. */
   char* buf;
   size_t cap;
   size_t have;
   size_t start;
-  /* Response: heads and copied bodies are appended to out, borrowed bodies are
-     slices of the caller's memory. */
   char* out;
   size_t out_cap;
   size_t out_len;
@@ -88,13 +75,10 @@ struct cttp_conn {
   bool keep_alive;
   bool want_write;
   cttp_stream stream;
-  void* user;      /* cttp_conn_user */
-  void* transport; /* handshaken connection from the transport table, or null */
-  /* A pulled response body: chunked on h1, read as the buffer drains. */
+  void* user;
+  void* transport;
   cttp_source src;
   bool src_active;
-  /* HTTP/2: one connection carries many exchanges, so the protocol state and one
-     stream object per slot live in memory allocated when the preface says h2. */
   bool h2_mode;
   unsigned char sniff;
   cttp_h2_conn* h2;
@@ -125,10 +109,6 @@ static char const BUSY_RESPONSE[] = "HTTP/1.1 503 Service Unavailable\r\n"
                                     "Content-Length: 0\r\n"
                                     "\r\n";
 
-/* ---------------------------------------------------------------- responses */
-
-/* Composes and queues one head. `len` is what the head declares, which is not
-   always what follows (a HEAD reply declares the length the body would have). */
 static bool conn_queue_head(
   struct cttp_conn* c,
   cttp_head const* head,
@@ -154,7 +134,6 @@ static bool conn_queue_head(
   return true;
 }
 
-/* A fresh entry for bytes that will be appended to `out` later. */
 static bool conn_reserve_entry(struct cttp_conn* c) {
   if (c->reply_count >= CTTP_REPLY_BATCH) return false;
   conn_reply* r = &c->replies[c->reply_count++];
@@ -167,11 +146,9 @@ static bool conn_reserve_entry(struct cttp_conn* c) {
 static void conn_count_reply(struct cttp_conn* c) {
   c->stream.responded = true;
   c->srv->stats.replies++;
-  /* A slow reader gets the same window as a slow writer. */
   c->deadline_ms = cttp_net_ms() + c->timeout_ms;
 }
 
-/* Answers with a status line and the reason phrase as the body, then closes. */
 static bool conn_error(struct cttp_conn* c, unsigned status) {
   if (c->reply_count >= CTTP_REPLY_BATCH) return false;
   if (c->out_cap - c->out_len < 128) return false;
@@ -200,8 +177,6 @@ static bool conn_body_complete(struct cttp_conn const* c) {
   return c->req.body.kind == CTTP_BODY_LENGTH && c->req.body.len == 0;
 }
 
-/* Reads one chunk of a pulled body into the batch. Stops when the buffer is
-   nearly full, so the caller flushes and comes back. */
 static bool conn_pump_source(struct cttp_conn* c) {
   char scratch[2048];
   while (c->src_active) {
@@ -224,7 +199,7 @@ static bool conn_pump_source(struct cttp_conn* c) {
     } else {
       ok = cttp_put_chunk(&w, (cttp_str){.data = scratch, .len = n});
     }
-    if (!ok) return true; /* out of room after all: the next call retries */
+    if (!ok) return true;
     size_t added = cttp_writer_len(&w);
     r->head_len += added;
     c->out_len += added;
@@ -234,7 +209,6 @@ static bool conn_pump_source(struct cttp_conn* c) {
   return true;
 }
 
-/* One reply value, three body shapes. The head is composed once, here. */
 static bool conn_reply_put(struct cttp_conn* c, cttp_reply const* r) {
   if (!c || c->state == CTTP_CONN_IDLE || !c->have_request || c->stream.responded) return false;
   if (r->head.status < 100 || r->head.status > 599) return false;
@@ -244,8 +218,6 @@ static bool conn_reply_put(struct cttp_conn* c, cttp_reply const* r) {
   bool bodyless = !cttp_status_body(r->head.status) || c->req.method == CTTP_M_HEAD;
   bool streaming = r->source.read != CTTP_NULL && !bodyless;
 
-  /* A pulled body is chunked here, so an exact total has no framing to live in:
-     refuse it instead of writing a length the stream cannot honour. */
   uint64_t declared = r->head.len;
   if (streaming) {
     if (declared != 0 && declared != CTTP_LEN_NONE) return false;
@@ -271,7 +243,6 @@ static bool conn_reply_put(struct cttp_conn* c, cttp_reply const* r) {
       cttp_writer w;
       cttp_writer_init(&w, c->out + c->out_len, c->out_cap - c->out_len);
       if (!cttp_put(&w, r->body.data, r->body.len)) {
-        /* Nothing may stay queued from a failed reply: the handler retries. */
         c->reply_count--;
         c->out_len -= entry->head_len;
         c->reply_bytes -= entry->head_len;
@@ -289,8 +260,6 @@ static bool conn_reply_put(struct cttp_conn* c, cttp_reply const* r) {
   conn_count_reply(c);
   return true;
 }
-
-/* ------------------------------------------------------------------ streams */
 
 cttp_req const* cttp_stream_req(cttp_stream const* s) {
   if (!s) return CTTP_NULL;
@@ -337,11 +306,9 @@ size_t cttp_stream_space(cttp_stream const* s) {
   if (s->h2) return cttp_h2_space(s->conn->h2);
   struct cttp_conn const* c = s->conn;
   if (c->state == CTTP_CONN_IDLE) return 0;
-  if (c->reply_count >= CTTP_REPLY_BATCH) return 0; /* the batch flushes on poll */
+  if (c->reply_count >= CTTP_REPLY_BATCH) return 0;
   return c->out_cap - c->out_len;
 }
-
-/* ------------------------------------------------------------------ sending */
 
 static bool conn_should_flush(struct cttp_conn const* c) {
   if (c->reply_count == 0) return false;
@@ -350,8 +317,6 @@ static bool conn_should_flush(struct cttp_conn const* c) {
   return c->out_cap - c->out_len < CTTP_OUT_RESERVE;
 }
 
-/* Sends whatever the h2 connection has queued: frame heads from its own buffer,
-   payloads taken straight from the handler's memory. */
 static enum flush_result h2_flush(struct cttp_conn* c) {
   cttp_str parts[CTTP_NET_SLICES];
   for (;;) {
@@ -409,29 +374,19 @@ static void conn_compact(struct cttp_conn* c) {
   c->start = 0;
 }
 
-/* The batch is on the wire: drop what was answered and reset the batch. */
 static bool conn_after_flush(cttp_server* srv, struct cttp_conn* c) {
-  /* A completed flush means there is nothing left to wait for on the write
-     side. Leaving this set parks the connection on write interest forever,
-     because a batch that is not full is only flushed when input runs out. */
   c->want_write = false;
   if (!c->keep_alive) return false;
 
-  /* An interim 100-continue is a queued reply too, but it does not end the
-     exchange; only a final response does. A streamed body ends after its last
-     chunk, not after the head. */
   bool answered = c->stream.responded && !c->stream.finished && !c->src_active;
   c->reply_count = 0;
   c->reply_bytes = 0;
   c->sent_total = 0;
   c->out_len = 0;
-  /* Before the buffer may move: the request views are still live until here. */
   if (answered) {
     c->stream.finished = true;
     if (srv->cfg.handler.on_finish) srv->cfg.handler.on_finish(srv->cfg.handler.user, &c->stream);
   }
-  /* Only between messages is it safe to slide the buffer: a message in flight
-     still has views pointing into it. */
   if (c->state == CTTP_CONN_HEAD) conn_compact(c);
   c->keep_alive = true;
   int64_t now = cttp_net_ms();
@@ -439,13 +394,11 @@ static bool conn_after_flush(cttp_server* srv, struct cttp_conn* c) {
   return true;
 }
 
-/* ------------------------------------------------------------------ reading */
-
 static bool host_ok(struct cttp_conn const* c) {
   size_t cursor = 0;
   cttp_str host;
   if (!cttp_field_next(c->req.fields, c->req.field_count, CTTP_LIT("host"), &cursor, &host)) {
-    return c->req.minor < 1; /* HTTP/1.0 may omit it */
+    return c->req.minor < 1;
   }
   if (host.len == 0) return false;
   return !cttp_field_next(c->req.fields, c->req.field_count, CTTP_LIT("host"), &cursor, &host);
@@ -469,7 +422,6 @@ static enum conn_step conn_parse_head(cttp_server* srv, struct cttp_conn* c) {
     return conn_error(c, status) ? CONN_CONTINUE : CONN_CLOSE;
   }
 
-  /* Refuse what cannot be decoded or stored before reading a byte of body. */
   if (c->req.flags & CTTP_F_OTHER_CODING) return conn_error(c, 501) ? CONN_CONTINUE : CONN_CLOSE;
   if (c->req.body.kind == CTTP_BODY_LENGTH && c->req.body.len > srv->cfg.max_body) {
     return conn_error(c, 413) ? CONN_CONTINUE : CONN_CLOSE;
@@ -489,8 +441,6 @@ static enum conn_step conn_parse_head(cttp_server* srv, struct cttp_conn* c) {
 
   if (srv->cfg.handler.on_request) srv->cfg.handler.on_request(srv->cfg.handler.user, &c->stream);
 
-  /* The client is waiting for permission before it sends the body. Queue the
-     interim head like any other reply so it keeps its place in the batch. */
   if (!c->stream.responded && (c->req.flags & CTTP_F_CONTINUE) && !conn_body_complete(c)) {
     size_t len = sizeof CONTINUE_HEAD - 1;
     if (c->reply_count < CTTP_REPLY_BATCH && c->out_cap - c->out_len >= len) {
@@ -540,7 +490,6 @@ static enum conn_step conn_read_body(cttp_server* srv, struct cttp_conn* c) {
     }
     if (!c->stream.responded) return conn_error(c, 500) ? CONN_CONTINUE : CONN_CLOSE;
 
-    /* The message is answered; the next one starts right behind it. */
     c->start += c->head_len + c->body_used;
     c->head_len = 0;
     c->body_used = 0;
@@ -548,8 +497,6 @@ static enum conn_step conn_read_body(cttp_server* srv, struct cttp_conn* c) {
     return CONN_CONTINUE;
   }
 }
-
-/* ---------------------------------------------------------------- http/2 */
 
 static void h2_on_open(void* user, cttp_h2_conn* h2) {
   (void)user;
@@ -599,8 +546,6 @@ static void h2_free(struct cttp_conn* c) {
   c->streams = CTTP_NULL;
 }
 
-/* One block for the connection's streams, fields, arena, hpack table, output
-   buffer and header block; one block for the connection object itself. */
 static bool h2_setup(struct cttp_conn* c) {
   cttp_server* srv = c->srv;
   cttp_h2_config cfg = {
@@ -648,7 +593,7 @@ static bool h2_advance(cttp_server* srv, struct cttp_conn* c) {
     cttp_result r = cttp_h2_feed(c->h2, c->buf + c->start, avail, &used);
     c->start += used;
     if (r != CTTP_OK && r != CTTP_NEED_MORE) {
-      (void)h2_flush(c); /* the GOAWAY that feed queued */
+      (void)h2_flush(c);
       return false;
     }
   }
@@ -668,11 +613,8 @@ static bool h2_advance(cttp_server* srv, struct cttp_conn* c) {
   return true;
 }
 
-/* Runs the connection until it needs I/O; false means drop it. */
 static bool conn_advance(cttp_server* srv, struct cttp_conn* c);
 
-/* Drives a TLS handshake; the socket layer routes recv and send through the
-   same transport table once the connection is up. */
 static bool conn_tls_advance(cttp_server* srv, struct cttp_conn* c) {
   cttp_transport const* t = cttp_net_transport();
   if (!t) return false;
@@ -707,13 +649,12 @@ static bool conn_advance(cttp_server* srv, struct cttp_conn* c) {
     } else if (matched < avail) {
       c->sniff = SNIFF_H1;
     } else {
-      return true; /* still a prefix of the preface: wait for more bytes */
+      return true;
     }
   }
   if (c->h2_mode) return h2_advance(srv, c);
 
   for (;;) {
-    /* A pulled body owns the batch until its last chunk is queued. */
     if (c->src_active && !conn_pump_source(c)) return false;
 
     if (conn_should_flush(c)) {
@@ -727,7 +668,6 @@ static bool conn_advance(cttp_server* srv, struct cttp_conn* c) {
       if (!conn_after_flush(srv, c)) return false;
       continue;
     }
-    /* Mid-stream with room free: wait for writability rather than for a read. */
     if (c->src_active) {
       c->want_write = true;
       return true;
@@ -744,7 +684,6 @@ static bool conn_advance(cttp_server* srv, struct cttp_conn* c) {
     if (step == CONN_CLOSE) return false;
     if (step == CONN_CONTINUE) continue;
 
-    /* Nothing more to parse: push what is queued before waiting for input. */
     enum flush_result fr = conn_flush(c);
     if (fr == FLUSH_MORE) {
       c->want_write = true;
@@ -756,7 +695,6 @@ static bool conn_advance(cttp_server* srv, struct cttp_conn* c) {
 }
 
 static bool conn_readable(cttp_server* srv, struct cttp_conn* c) {
-  /* During a handshake the transport reads the socket itself. */
   if (c->state == CTTP_CONN_TLS) return conn_advance(srv, c);
   if (c->have == c->cap) conn_compact(c);
   size_t space = c->cap - c->have;
@@ -774,13 +712,9 @@ static bool conn_readable(cttp_server* srv, struct cttp_conn* c) {
   return conn_advance(srv, c);
 }
 
-/* ------------------------------------------------------------- connections */
-
 static void conn_close(cttp_server* srv, struct cttp_conn* c) {
   if (c->state == CTTP_CONN_IDLE) return;
 
-  /* Closing with unread input makes the stack answer with RST, which can throw
-     away the response that was just written, so take what the peer already sent. */
   if (!c->keep_alive) {
     char scratch[1024];
     for (int i = 0; i < 8; i++) {
@@ -789,8 +723,6 @@ static void conn_close(cttp_server* srv, struct cttp_conn* c) {
     }
   }
 
-  /* An exchange cut off mid-flight still ends here, so a handler that frees in
-     on_finish never leaks. */
   if (c->h2_mode) {
     cttp_h2_close(c->h2);
   } else if (c->have_request && !c->stream.finished && srv->cfg.handler.on_finish) {
@@ -873,8 +805,6 @@ static void accept_ready(cttp_server* srv) {
   }
 }
 
-/* ---------------------------------------------------------------- lifecycle */
-
 cttp_result cttp_server_open(cttp_server** out, cttp_server_config const* cfg) {
   if (!out) return CTTP_EINVAL;
   *out = CTTP_NULL;
@@ -897,7 +827,6 @@ cttp_result cttp_server_open(cttp_server** out, cttp_server_config const* cfg) {
 
   srv->max_conns = srv->cfg.max_conns;
   srv->max_streams = srv->cfg.max_streams;
-  /* The h2 out buffer follows out_cap up to the 8 KiB the encoder expects. */
   srv->h2_out_cap = srv->cfg.out_cap > 8192 ? srv->cfg.out_cap : 8192;
   srv->conn_cap = CTTP_HEAD_BYTES_DEFAULT + srv->cfg.max_body;
 
@@ -927,7 +856,6 @@ void cttp_server_close(cttp_server* srv) {
     if (srv->conns[i].state == CTTP_CONN_IDLE) continue;
     if (srv->conns[i].h2_mode) cttp_h2_close(srv->conns[i].h2);
     if (!srv->conns[i].h2_mode && srv->conns[i].have_request && !srv->conns[i].stream.finished) {
-      /* An exchange cut off by shutdown still ends, so on_finish frees it. */
       if (srv->cfg.handler.on_finish) {
         srv->cfg.handler.on_finish(srv->cfg.handler.user, &srv->conns[i].stream);
       }
@@ -963,8 +891,6 @@ size_t cttp_server_conns(cttp_server const* srv) {
 cttp_stats cttp_server_stats(cttp_server const* srv) {
   return srv ? srv->stats : (cttp_stats){};
 }
-
-/* -------------------------------------------------------------------- poll */
 
 bool cttp_server_poll(cttp_server* srv, int timeout_ms) {
   if (!srv) return false;

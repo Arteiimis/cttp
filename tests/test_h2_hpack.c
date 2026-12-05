@@ -23,11 +23,6 @@ static char g_arena2[ARENA_CAP];
 static char g_block2[4096];
 static cttp_header g_fields2[FIELD_CAP];
 
-/* Where the decoder is allowed to point. A name or value is a view into the
-   caller's block, into the caller's arena, or at a static-table literal - and a
-   static literal is a fixed address, so the check is by identity, not by
-   "somewhere outside the dynamic table", which any wild pointer would pass.
-   The addresses are captured by decoding each static entry once. */
 #define STATIC_ENTRIES 61
 struct static_view {
   char const* data;
@@ -77,7 +72,6 @@ static void reset(cttp_h2_hpack* hp, size_t limit) {
   if (hp->cap > limit) hp->cap = limit;
 }
 
-/* The context shape the tests read best: decode one block into g_fields. */
 static cttp_result decode_into(
   cttp_h2_hpack* hp,
   cttp_str block,
@@ -206,23 +200,19 @@ TEST(literals, "h2") {
   size_t used = 0;
   reset(&hp, 4096);
 
-  /* C.2.1 */
   CHECK_RESULT(
     decode(&hp, "400a637573746f6d2d6b65790d637573746f6d2d686561646572", &f, &n, ARENA_CAP, &used),
     CTTP_OK
   );
   char const* const c21[] = {"custom-key", "custom-header"};
   expect_fields(f, n, c21, PAIRS(c21));
-  /* a plain literal is a view */
   CHECK(f[0].name.data >= g_block && f[0].name.data < g_block + sizeof g_block);
   CHECK(used == 0);
 
-  /* C.2.2 */
   CHECK_RESULT(decode(&hp, "040c2f73616d706c652f70617468", &f, &n, ARENA_CAP, &used), CTTP_OK);
   char const* const c22[] = {":path", "/sample/path"};
   expect_fields(f, n, c22, PAIRS(c22));
 
-  /* C.2.3 */
   CHECK_RESULT(
     decode(&hp, "100870617373776f726406736563726574", &f, &n, ARENA_CAP, &used),
     CTTP_OK
@@ -230,7 +220,6 @@ TEST(literals, "h2") {
   char const* const c23[] = {"password", "secret"};
   expect_fields(f, n, c23, PAIRS(c23));
 
-  /* C.2.4 */
   CHECK_RESULT(decode(&hp, "8282", &f, &n, ARENA_CAP, &used), CTTP_OK);
   char const* const c24[] = {":method", "GET", ":method", "GET"};
   expect_fields(f, n, c24, PAIRS(c24));
@@ -279,7 +268,6 @@ TEST(requests_huffman, "h2") {
     CTTP_OK
   );
   expect_fields(f, n, REQ_FIRST, PAIRS(REQ_FIRST));
-  /* Huffman strings land in the arena */
   CHECK(f[3].value.data >= g_arena && f[3].value.data < g_arena + ARENA_CAP);
   CHECK(used > 0);
 
@@ -298,7 +286,7 @@ TEST(responses_plain, "h2") {
   cttp_header* f = CTTP_NULL;
   size_t n = 0;
   size_t used = 0;
-  reset(&hp, 256); /* peer's table size, C.5 */
+  reset(&hp, 256);
 
   CHECK_RESULT(
     decode(
@@ -314,7 +302,6 @@ TEST(responses_plain, "h2") {
   );
   expect_fields(f, n, RES_FIRST, PAIRS(RES_FIRST));
 
-  /* dynamic table only */
   CHECK_RESULT(decode(&hp, "4803333037c1c0bf", &f, &n, ARENA_CAP, &used), CTTP_OK);
   expect_fields(f, n, RES_SECOND, PAIRS(RES_SECOND));
 
@@ -380,15 +367,15 @@ TEST(table_size, "h2") {
   size_t used = 0;
   reset(&hp, 4096);
 
-  CHECK_RESULT(decode(&hp, "3fe11f", &f, &n, ARENA_CAP, &used), CTTP_OK); /* 4096 */
+  CHECK_RESULT(decode(&hp, "3fe11f", &f, &n, ARENA_CAP, &used), CTTP_OK);
   CHECK(f == g_fields);
   CHECK(hp.cap == 4096);
   CHECK(n == 0);
 
-  CHECK_RESULT(decode(&hp, "3f61", &f, &n, ARENA_CAP, &used), CTTP_OK); /* 128 */
+  CHECK_RESULT(decode(&hp, "3f61", &f, &n, ARENA_CAP, &used), CTTP_OK);
   CHECK(hp.cap == 128);
 
-  CHECK_RESULT(decode(&hp, "3fe21f", &f, &n, ARENA_CAP, &used), CTTP_EPROTO); /* 4097 */
+  CHECK_RESULT(decode(&hp, "3fe21f", &f, &n, ARENA_CAP, &used), CTTP_EPROTO);
   CHECK(hp.cap == 128);
 }
 
@@ -399,15 +386,14 @@ TEST(errors, "h2") {
   size_t used = 0;
   reset(&hp, 4096);
 
-  CHECK_RESULT(decode(&hp, "80", &f, &n, ARENA_CAP, &used), CTTP_EPROTO);     /* index 0 */
-  CHECK_RESULT(decode(&hp, "ff", &f, &n, ARENA_CAP, &used), CTTP_EPROTO);     /* truncated int */
-  CHECK_RESULT(decode(&hp, "00", &f, &n, ARENA_CAP, &used), CTTP_EPROTO);     /* no name */
-  CHECK_RESULT(decode(&hp, "0081ff", &f, &n, ARENA_CAP, &used), CTTP_EPROTO); /* padding */
+  CHECK_RESULT(decode(&hp, "80", &f, &n, ARENA_CAP, &used), CTTP_EPROTO);
+  CHECK_RESULT(decode(&hp, "ff", &f, &n, ARENA_CAP, &used), CTTP_EPROTO);
+  CHECK_RESULT(decode(&hp, "00", &f, &n, ARENA_CAP, &used), CTTP_EPROTO);
+  CHECK_RESULT(decode(&hp, "0081ff", &f, &n, ARENA_CAP, &used), CTTP_EPROTO);
   CHECK_RESULT(decode(&hp, "ffffffffff7f", &f, &n, ARENA_CAP, &used), CTTP_EOVERFLOW);
   CHECK_RESULT(decode(&hp, "828684410f777777", &f, &n, ARENA_CAP, &used), CTTP_EPROTO);
 
   size_t len = sup_hex("828684410f7777772e6578616d706c652e636f6d", g_block, sizeof g_block);
-  /* a field cap of two cannot hold four fields */
   CHECK_RESULT(
     cttp_h2_hpack_get(&(cttp_h2_hpack_ctx){
       .hp = &hp,
@@ -444,7 +430,6 @@ TEST(encoder, "h2") {
   size_t used = 0;
   char buf[256];
 
-  /* 200 is static: one byte */
   cttp_writer w;
   cttp_writer_init(&w, buf, sizeof buf);
   CHECK(h2_encode_status(&w, 200));
@@ -490,12 +475,9 @@ TEST(encoder, "h2") {
   );
   char const* const encoded[] = {":status", "418", "x-test", "yes", "cache-control", "no-cache"};
   expect_fields(g_fields, n, encoded, PAIRS(encoded));
-  CHECK(used == 0); /* literals without indexing stay views */
+  CHECK(used == 0);
 }
 
-/* Every status the server can answer with crosses the encoder and comes back.
-   The static table is the only place a status can lose its value, so the exact
-   index byte is asserted for each one that has an entry. */
 TEST(status_codes, "h2") {
   struct {
     unsigned status;
@@ -508,7 +490,7 @@ TEST(status_codes, "h2") {
     {400, 0x8c},
     {404, 0x8d},
     {500, 0x8e},
-    {418, 0x08}, /* not in the static table: literal, name index 8 */
+    {418, 0x08},
   };
 
   for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
@@ -546,7 +528,6 @@ TEST(status_codes, "h2") {
     }
   }
 
-  /* 999 is the last status the encoder accepts, 1000 is not a status at all. */
   char buf[16];
   cttp_writer w;
   cttp_writer_init(&w, buf, sizeof buf);
@@ -555,9 +536,6 @@ TEST(status_codes, "h2") {
   CHECK(!h2_encode_status(&w, 1000));
 }
 
-/* A value that does not fit the seven-bit string length prefix: 300 bytes take
-   three bytes of length, which is what exercises the multi-byte integer path on
-   both sides of the encoder. */
 TEST(long_literals, "h2") {
   static char value[300];
   for (size_t i = 0; i < sizeof value; i++) value[i] = (char)('a' + (i % 26));
@@ -566,7 +544,6 @@ TEST(long_literals, "h2") {
   cttp_writer w;
   cttp_writer_init(&w, buf, sizeof buf);
   CHECK(h2_encode_field(&w, CTTP_LIT("x-long"), (cttp_str){value, sizeof value}));
-  /* 0x00 literal, 0x05 name length, "x-long", 0x7F 300 continues as 0xAD 0x01 */
   CHECK(cttp_writer_len(&w) > 11);
   CHECK((unsigned char)buf[8] == 0x7f);
   CHECK((unsigned char)buf[9] == 0xad);
@@ -595,7 +572,6 @@ TEST(long_literals, "h2") {
   CHECK_U64(g_fields[0].value.len, sizeof value);
   CHECK(memcmp(g_fields[0].value.data, value, sizeof value) == 0);
 
-  /* The same header through the encoder one more time comes back identical. */
   char again[512];
   cttp_writer w2;
   cttp_writer_init(&w2, again, sizeof again);
@@ -604,9 +580,6 @@ TEST(long_literals, "h2") {
   CHECK(memcmp(again, buf, cttp_writer_len(&w)) == 0);
 }
 
-/* Random blocks, with the invariants a decoder must keep regardless of input:
-   every view points into memory the caller owns, the arena stays inside its
-   budget, and a block that decodes re-encodes to the same fields. */
 TEST(fuzz, "h2,fuzz") {
   cttp_h2_hpack hp;
   sup_rng_seed(12345);
@@ -630,14 +603,10 @@ TEST(fuzz, "h2,fuzz") {
     CHECK(r == CTTP_OK || r == CTTP_EPROTO || r == CTTP_EOVERFLOW || r == CTTP_ELIMIT);
     CHECK(count <= FIELD_CAP);
     CHECK(used <= ARENA_CAP);
-    /* the accounting the table is written against never exceeds its capacity */
     CHECK(hp.size <= hp.cap);
     CHECK(hp.used <= hp.cap);
     if (r != CTTP_OK) continue;
 
-    /* A view points into the block, into the arena, or at a static literal -
-       never into the mutable dynamic table, whose entries a later field of the
-       same block can evict. */
     snap_static();
     for (size_t i = 0; i < count; i++) {
       cttp_str pair[2] = {g_fields[i].name, g_fields[i].value};
@@ -649,7 +618,6 @@ TEST(fuzz, "h2,fuzz") {
       }
     }
 
-    /* Re-encoding then decoding yields the same field list. */
     if (count == 0 || count > 8) continue;
     cttp_writer w;
     cttp_writer_init(&w, g_block2, sizeof g_block2);

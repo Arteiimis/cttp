@@ -4,8 +4,6 @@
 
 #include "cttp/cttp.h"
 
-/* Micro benchmarks for the core. Build them in release mode: xmake f -m release. */
-
 static double now_ns(void) {
   struct timespec ts;
   (void)timespec_get(&ts, TIME_UTC);
@@ -52,8 +50,6 @@ static void build_big_request(void) {
 }
 
 static char CHUNKED[65536];
-/* The parser takes its storage from the message now; the bench keeps the old
-   call shape so the numbers stay comparable. */
 static cttp_result
 req_parse_bench(char const* raw, size_t len, cttp_req* req, cttp_header* fields, size_t cap) {
   req->fields = fields;
@@ -85,7 +81,6 @@ static void build_chunked_body(void) {
 }
 
 static void bench_request_line(void) {
-  /* The smallest thing a caller can time: one line and the empty line behind it. */
   static char const LINE[] = "GET /api/v1/items?page=2&limit=50 HTTP/1.1\r\n\r\n";
   cttp_header fields[32];
   cttp_req req;

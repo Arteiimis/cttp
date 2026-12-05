@@ -3,11 +3,6 @@
 #include "cttp/cttp_h2.h"
 #include "cttp_h2_internal.h"
 
-/* The connection: settings exchange, stream slots, flow control on both levels,
-   and an output queue that holds frame heads in one buffer while DATA payloads
-   stay views into the caller's memory. Nothing here allocates or touches a
-   socket: every byte comes from the single block the caller passed in cfg.mem. */
-
 static char const PREFACE[] = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
 enum {
   PREFACE_LEN = sizeof PREFACE - 1,
@@ -18,9 +13,6 @@ enum {
   OUT_MIN = 512
 };
 
-/* One queued output frame: bytes inside the connection's out buffer, plus the
-   borrowed payload of a DATA frame and the bookkeeping that ends a stream once
-   it is on the wire. */
 typedef struct h2_out {
   size_t at;
   size_t len;
@@ -29,21 +21,19 @@ typedef struct h2_out {
   bool end;
 } h2_out;
 
-/* One exchange. The server owns the stream array through cttp_h2_init and maps
-   a slot to its own stream object, so this struct never mentions the server. */
 struct cttp_h2_stream {
   cttp_req req;
-  cttp_str send_body;    /* borrowed until the last DATA frame is on the wire */
+  cttp_str send_body;
   size_t send_pos;
-  cttp_source src;       /* a pulled body; wins over send_body when read is set */
+  cttp_source src;
   uint64_t src_sent;
-  uint64_t src_declared; /* CTTP_LEN_NONE when the caller declared nothing */
+  uint64_t src_declared;
   bool src_done;
   size_t slot;
   uint32_t id;
   int64_t send_window;
   int64_t recv_window;
-  uint64_t body_left; /* remaining Content-Length bytes, UINT64_MAX when unknown */
+  uint64_t body_left;
   uint64_t body_received;
   size_t arena_used;
   uint32_t recv_unacked;
@@ -51,7 +41,7 @@ struct cttp_h2_stream {
   bool responded;
   bool finished;
   bool reset;
-  bool peer_done; /* the peer sent END_STREAM; the slot frees once ours is out */
+  bool peer_done;
 };
 
 struct cttp_h2_conn {
@@ -90,8 +80,6 @@ static size_t align8(size_t n) {
   return (n + 7u) & ~(size_t)7u;
 }
 
-/* Same defaults in both the sizing call and the init call, so mem_size always
-   matches what init slices. */
 static void normalize(cttp_h2_config* cfg) {
   if (cfg->stream_cap == 0) cfg->stream_cap = CTTP_H2_STREAMS_DEFAULT;
   if (cfg->field_cap == 0) cfg->field_cap = CTTP_H2_HEADERS_DEFAULT;
@@ -139,8 +127,6 @@ size_t cttp_h2_preface(char const* data, size_t len) {
   }
   return n;
 }
-
-/* --------------------------------------------------------------- out queue */
 
 static cttp_writer out_writer(cttp_h2_conn* c) {
   cttp_writer w;
@@ -195,8 +181,6 @@ static bool queue_goaway(cttp_h2_conn* c, unsigned error) {
   return ok;
 }
 
-/* ------------------------------------------------------------------ streams */
-
 static cttp_h2_stream* stream_find(cttp_h2_conn* c, uint32_t id) {
   for (size_t i = 0; i < c->stream_cap; i++) {
     cttp_h2_stream* s = &c->streams[i];
@@ -240,8 +224,6 @@ static void stream_finish(cttp_h2_conn* c, cttp_h2_stream* s) {
 
 static void stream_close(cttp_h2_conn* c, cttp_h2_stream* s) {
   stream_finish(c, s);
-  /* Frames already committed for this stream may still be in the queue. Drop
-     their back pointer so a closed (or reused) slot never sees on_finish again. */
   for (size_t i = 0; i < c->out_count; i++) {
     if (c->outq[i].stream == s) {
       c->outq[i].stream = CTTP_NULL;
@@ -259,8 +241,6 @@ static void stream_close(cttp_h2_conn* c, cttp_h2_stream* s) {
   s->src_done = false;
 }
 
-/* ------------------------------------------------------------- flow control */
-
 static bool flow_in(cttp_h2_conn* c, cttp_h2_stream* s, size_t bytes) {
   int64_t amount = (int64_t)bytes;
   if (amount > c->recv_window || amount > s->recv_window) return false;
@@ -271,8 +251,6 @@ static bool flow_in(cttp_h2_conn* c, cttp_h2_stream* s, size_t bytes) {
   return true;
 }
 
-/* Credit back what the application has consumed, half a window at a time so the
-   peer never has to stall on a WINDOW_UPDATE per frame. */
 static void flow_release(cttp_h2_conn* c, cttp_h2_stream* s) {
   if (c->conn_unacked >= 32768) {
     uint32_t give = (uint32_t)c->conn_unacked;
@@ -290,11 +268,6 @@ static void flow_release(cttp_h2_conn* c, cttp_h2_stream* s) {
   }
 }
 
-/* -------------------------------------------------------------- sending out */
-
-/* A pulled body: one DATA frame per read, copied into the out buffer because a
-   frame head has to be written in front of it. The read only happens while there
-   is room, so the source is never asked for bytes that cannot be sent. */
 static bool pump_source(cttp_h2_conn* c, cttp_h2_stream* s) {
   for (;;) {
     if (!s->src.read || s->src_done) return true;
@@ -324,8 +297,6 @@ static bool pump_source(cttp_h2_conn* c, cttp_h2_stream* s) {
     if (end) {
       s->src_done = true;
       s->state = CTTP_H2_ST_HALF_LOCAL;
-      /* A declared total the source did not produce would leave the peer waiting
-         for bytes that never come; reset instead. */
       if (s->src_declared != CTTP_LEN_NONE && s->src_sent != s->src_declared) {
         (void)queue_rst(c, s->id, CTTP_H2_INTERNAL_ERROR);
       }
@@ -371,8 +342,6 @@ void cttp_h2_pump(cttp_h2_conn* c) {
   for (size_t i = 0; i < c->stream_cap; i++) pump_stream(c, &c->streams[i]);
 }
 
-/* ---------------------------------------------------------------- responses */
-
 static bool is_lower_field_name(cttp_str name) {
   if (!cttp_is_token(name)) return false;
   for (size_t i = 0; i < name.len; i++) {
@@ -382,9 +351,6 @@ static bool is_lower_field_name(cttp_str name) {
   return true;
 }
 
-/* RFC 9113 8.2.1 wants lowercase field names, and a handler should not have to
-   know which protocol it is answering: lower a name that needs it instead of
-   refusing the reply. */
 enum {
   LOWER_CAP = 128
 };
@@ -405,9 +371,6 @@ static cttp_str u64_str(char* scratch, size_t cap, uint64_t value) {
   return (cttp_str){.data = scratch, .len = cttp_writer_len(&w)};
 }
 
-/* Writes one HEADERS frame into `w`, which the caller has already positioned at
-   c->out + c->out_len. The END_STREAM bit is decided here, so both reply paths
-   agree on it. */
 static bool put_reply_head(
   cttp_writer* w,
   cttp_h2_stream* s,
@@ -446,8 +409,6 @@ bool cttp_h2_reply(cttp_h2_conn* c, cttp_h2_stream* s, cttp_reply const* r) {
   bool bodyless = !cttp_status_body(r->head.status) || s->req.method == CTTP_M_HEAD;
   bool streaming = r->source.read != CTTP_NULL && !bodyless;
 
-  /* One-shot bodies fill the length from the body when the caller left it open;
-     a source declares what it will produce, or nothing. */
   uint64_t declared = r->head.len;
   if (streaming) {
     if (declared == 0) declared = CTTP_LEN_NONE;
@@ -470,8 +431,6 @@ bool cttp_h2_reply(cttp_h2_conn* c, cttp_h2_stream* s, cttp_reply const* r) {
   if (!put_reply_head(&w, s, &r->head, declared, bodyless, end)) return false;
 
   if (copy && r->body.len > 0) {
-    /* Head and payload stay contiguous in `out`, so the copy needs no extra
-       slice: pending() hands out one run of bytes. */
     if (!cttp_h2_put_data(&w, s->id, r->body.len, true)) return false;
     if (!cttp_put(&w, r->body.data, r->body.len)) return false;
     if (!out_commit(c, start, cttp_writer_len(&w), s, CTTP_NIL, true)) return false;
@@ -498,14 +457,10 @@ bool cttp_h2_reply(cttp_h2_conn* c, cttp_h2_stream* s, cttp_reply const* r) {
   return true;
 }
 
-/* Bytes a copied reply can use: one run of the output buffer, and only while a
-   slot is free. */
 size_t cttp_h2_space(cttp_h2_conn const* c) {
   if (!c || !c->out || c->out_count >= OUT_SLOTS) return 0;
   return c->out_cap - c->out_len;
 }
-
-/* ------------------------------------------------------------ receive paths */
 
 static cttp_result finish_head(cttp_h2_conn* c, cttp_h2_stream* s, cttp_str block, bool end_stream);
 
@@ -602,7 +557,6 @@ static cttp_result handle_headers(cttp_h2_conn* c, cttp_h2_frame const* f) {
     }
     c->last_stream_id = f->stream_id;
   } else if (s->req.head_len != 0) {
-    /* A second head on a live stream is trailers, which v1 does not carry. */
     if (!queue_rst(c, f->stream_id, CTTP_H2_PROTOCOL_ERROR)) return CTTP_EOVERFLOW;
     stream_close(c, s);
     return CTTP_OK;
@@ -647,7 +601,6 @@ static cttp_result handle_continuation(cttp_h2_conn* c, cttp_h2_frame const* f) 
   return finish_head(c, s, (cttp_str){.data = c->block, .len = c->block_len}, end_stream);
 }
 
-/* The one answer a stream gets when the handler did not produce one. */
 static void reply_500(cttp_h2_conn* c, cttp_h2_stream* s) {
   cttp_reply r = {
     .head =
@@ -666,8 +619,6 @@ static cttp_result handle_data(cttp_h2_conn* c, cttp_h2_frame const* f) {
   if (f->stream_id == 0) return CTTP_EPROTO;
   cttp_h2_stream* s = stream_find(c, f->stream_id);
   if (!s) {
-    /* The stream is gone or never existed; the bytes still count against the
-       connection window, which is what keeps the peer from stalling. */
     int64_t amount = (int64_t)f->length;
     if (amount > c->recv_window) return CTTP_EPROTO;
     c->recv_window -= amount;
@@ -722,8 +673,6 @@ static cttp_result handle_data(cttp_h2_conn* c, cttp_h2_frame const* f) {
       if (!s->responded) reply_500(c, s);
     }
     s->peer_done = true;
-    /* The slot only frees once our own END_STREAM is on the wire, so a response
-       queued here keeps the stream alive until cttp_h2_sent sees it. */
     if (s->finished) s->state = CTTP_H2_ST_CLOSED;
     else if (s->state == CTTP_H2_ST_OPEN) s->state = CTTP_H2_ST_HALF_REMOTE;
   }
@@ -743,10 +692,7 @@ finish_head(cttp_h2_conn* c, cttp_h2_stream* s, cttp_str block, bool end_stream)
     .arena_used = 0,
   };
   cttp_result r = cttp_h2_hpack_get(&ctx);
-  if (r != CTTP_OK) {
-    /* A header block that cannot be decoded desyncs the whole connection. */
-    return r == CTTP_ELIMIT ? CTTP_EOVERFLOW : r;
-  }
+  if (r != CTTP_OK) { return r == CTTP_ELIMIT ? CTTP_EOVERFLOW : r; }
   s->arena_used = ctx.arena_used;
 
   s->req.fields = stream_fields(c, s);
@@ -778,8 +724,6 @@ finish_head(cttp_h2_conn* c, cttp_h2_stream* s, cttp_str block, bool end_stream)
   return CTTP_OK;
 }
 
-/* ------------------------------------------------------------------- driver */
-
 static cttp_result handle_frame(cttp_h2_conn* c, cttp_h2_frame const* f) {
   if (c->first_frame) {
     if (f->type != CTTP_H2_SETTINGS) return CTTP_EPROTO;
@@ -794,7 +738,7 @@ static cttp_result handle_frame(cttp_h2_conn* c, cttp_h2_frame const* f) {
       return CTTP_OK;
     case CTTP_H2_RST_STREAM   : return handle_rst(c, f);
     case CTTP_H2_SETTINGS     : return handle_settings(c, f);
-    case CTTP_H2_PUSH_PROMISE : return CTTP_EPROTO; /* we never enable push */
+    case CTTP_H2_PUSH_PROMISE : return CTTP_EPROTO;
     case CTTP_H2_PING         : return handle_ping(c, f);
     case CTTP_H2_GOAWAY       : return handle_goaway(c, f);
     case CTTP_H2_WINDOW_UPDATE: return handle_window_update(c, f);
@@ -832,7 +776,6 @@ cttp_result cttp_h2_init(cttp_h2_conn* c, cttp_h2_config const* cfg) {
   off += align8(c->out_cap);
   c->block = mem + off;
 
-  /* The block may be reused across connections: every stream must start idle. */
   memset(c->streams, 0, sizeof *c->streams * c->stream_cap);
   for (size_t i = 0; i < c->stream_cap; i++) {
     c->streams[i].slot = i;
@@ -928,8 +871,6 @@ void cttp_h2_sent(cttp_h2_conn* c, size_t bytes) {
   if (!c || bytes == 0) return;
   c->sent_total += bytes;
 
-  /* Collect what finished first: on_finish may queue another response, and the
-     queue must not move under it. */
   cttp_h2_stream* finished[OUT_SLOTS];
   size_t nfinished = 0;
   size_t done = 0;

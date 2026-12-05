@@ -1,5 +1,3 @@
-/* glibc hides clock_gettime and the socklen_t helpers behind this when the
-   language mode is strict ISO C, as -std=c23 is. */
 #if !defined(__APPLE__) && !defined(_POSIX_C_SOURCE)
   #define _POSIX_C_SOURCE 200809L
 #endif
@@ -16,7 +14,6 @@
 
 #include "cttp/cttp_net.h"
 
-/* sendmsg and poll take mutable buffers; this keeps the const cast in one place. */
 static void* mut(char const* p) {
   return (void*)(uintptr_t)p;
 }
@@ -45,7 +42,6 @@ static cttp_result from_errno(void) {
   }
 }
 
-/* Writing to a socket the peer already closed must not raise SIGPIPE. */
 static cttp_result guard_sigpipe(int fd) {
 #if defined(SO_NOSIGPIPE)
   int one = 1;

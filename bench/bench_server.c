@@ -6,9 +6,6 @@
 #include "cttp/cttp_net.h"
 #include "cttp/cttp_server.h"
 
-/* End-to-end benchmarks: a load generator and the server share one thread, so
-   these numbers track per-request cost, not the machine's ceiling. */
-
 static double now_ns(void) {
   struct timespec ts;
   (void)timespec_get(&ts, TIME_UTC);
@@ -17,7 +14,6 @@ static double now_ns(void) {
 
 static char const BODY[] = "{\"ok\":true,\"items\":[],\"total\":0}";
 static char BIG_BODY[64 * 1024];
-// Per-run body length, so a client never counts the previous run's shape.
 
 static void on_request(void* user, cttp_stream* s) {
   (void)user;
@@ -169,8 +165,6 @@ run_throughput(char const* name, size_t nconns, size_t depth, double seconds, bo
     cttp_server_close(srv);
     return;
   }
-  /* Room for a whole response, head included: a short buffer would break
-     framing and look like a server stall. */
   size_t cap = big ? 72 * 1024 : 32768;
   size_t body_len = big ? sizeof BIG_BODY : sizeof BODY - 1;
   for (size_t i = 0; i < nconns; i++) {

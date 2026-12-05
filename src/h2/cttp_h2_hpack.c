@@ -4,9 +4,6 @@
 #include "cttp_h2_huff.h"
 #include "cttp_h2_internal.h"
 
-/* ---------------------------------------------------------------- the tables */
-
-/* RFC 7541 Appendix A, 1-based indices; a row with an empty value is a name. */
 static cttp_header const STATIC_TABLE[61] = {
   {.name = CTTP_LIT_INIT(":authority"), .value = CTTP_NIL_INIT},
   {.name = CTTP_LIT_INIT(":method"), .value = CTTP_LIT_INIT("GET")},
@@ -75,8 +72,6 @@ enum {
   STATIC_COUNT = sizeof STATIC_TABLE / sizeof STATIC_TABLE[0]
 };
 
-/* ------------------------------------------------------------------- strings */
-
 static cttp_result
 huff_decode(char const* src, size_t len, char* dst, size_t cap, size_t* produced) {
   unsigned state = 0;
@@ -100,8 +95,6 @@ huff_decode(char const* src, size_t len, char* dst, size_t cap, size_t* produced
   return CTTP_OK;
 }
 
-/* RFC 7541 5.1: the value sits in the prefix bits and whatever does not fit
-   continues in 7-bit groups whose top bit means another group follows. */
 static cttp_result read_int(cttp_str block, size_t* at, unsigned prefix, uint64_t* out) {
   if (*at >= block.len) return CTTP_EPROTO;
   uint64_t mask = ((uint64_t)1 << prefix) - 1;
@@ -154,9 +147,6 @@ static cttp_result read_string(
   return CTTP_OK;
 }
 
-/* ------------------------------------------------------------ dynamic table */
-
-/* An entry is four bytes of name length, four of value length, then the bytes. */
 static void put_u32(char* p, uint32_t v) {
   p[0] = (char)(unsigned char)v;
   p[1] = (char)(unsigned char)(v >> 8);
@@ -191,8 +181,6 @@ static void table_evict(cttp_h2_hpack* hp) {
   if (hp->head == hp->used) hp->head = hp->used = 0;
 }
 
-/* RFC 7541 4.4: an entry bigger than the whole table empties it and is not
-   stored; otherwise the oldest entries make room for it. */
 static void table_add(cttp_h2_hpack* hp, cttp_str name, cttp_str value) {
   size_t accounted = 32 + name.len + value.len;
   size_t stored = 8 + name.len + value.len;
@@ -216,7 +204,6 @@ static void table_add(cttp_h2_hpack* hp, cttp_str name, cttp_str value) {
   hp->size += accounted;
 }
 
-/* Dynamic index 1 is the newest entry, so count the ring and walk to it. */
 static bool table_get(cttp_h2_hpack const* hp, uint64_t index, cttp_str* name, cttp_str* value) {
   size_t off = hp->head;
   size_t count = 0;
@@ -235,7 +222,6 @@ static bool table_get(cttp_h2_hpack const* hp, uint64_t index, cttp_str* name, c
   return true;
 }
 
-/* Static rows and the dynamic table share one index space. */
 static bool lookup(cttp_h2_hpack const* hp, uint64_t index, cttp_str* name, cttp_str* value) {
   if (index == 0) return false;
   if (index <= (uint64_t)STATIC_COUNT) {
@@ -245,8 +231,6 @@ static bool lookup(cttp_h2_hpack const* hp, uint64_t index, cttp_str* name, cttp
   }
   return table_get(hp, index - (uint64_t)STATIC_COUNT, name, value);
 }
-
-/* -------------------------------------------------------------------- decode */
 
 cttp_result cttp_h2_hpack_get(cttp_h2_hpack_ctx* ctx) {
   if (!ctx) return CTTP_EINVAL;
@@ -301,8 +285,6 @@ cttp_result cttp_h2_hpack_get(cttp_h2_hpack_ctx* ctx) {
       r = read_string(block, &at, arena, arena_cap, arena_used, &value);
       if (r != CTTP_OK) return r;
       if (copy_name) {
-        /* The insert below may evict the entry this name points at, so give the
-           field its own copy first and store from that copy. */
         if (*arena_used > arena_cap || arena_cap - *arena_used < name.len) return CTTP_ELIMIT;
         memcpy(arena + *arena_used, name.data, name.len);
         name = (cttp_str){.data = arena + *arena_used, .len = name.len};
@@ -330,8 +312,6 @@ cttp_result cttp_h2_hpack_get(cttp_h2_hpack_ctx* ctx) {
   *field_count = count;
   return CTTP_OK;
 }
-
-/* -------------------------------------------------------------------- encode */
 
 static bool write_int(cttp_writer* w, unsigned char bits, unsigned prefix, uint64_t value) {
   uint64_t mask = ((uint64_t)1 << prefix) - 1;
@@ -377,13 +357,13 @@ bool h2_encode_status(cttp_writer* w, unsigned status) {
   digits[0] = (char)('0' + (int)(status / 100));
   digits[1] = (char)('0' + (int)((status / 10) % 10));
   digits[2] = (char)('0' + (int)(status % 10));
-  if (!write_int(w, 0, 4, 8)) return false; /* literal, name is static ":status" */
+  if (!write_int(w, 0, 4, 8)) return false;
   return write_string(w, (cttp_str){.data = digits, .len = sizeof digits});
 }
 
 bool h2_encode_field(cttp_writer* w, cttp_str name, cttp_str value) {
   if (name.len == 0) return false;
-  if (!write_int(w, 0, 4, 0)) return false; /* literal without indexing, new name */
+  if (!write_int(w, 0, 4, 0)) return false;
   if (!write_string(w, name)) return false;
   return write_string(w, value);
 }

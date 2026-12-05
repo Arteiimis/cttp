@@ -21,7 +21,6 @@ enum {
 
 static char g_huge[HUGE_BODY];
 
-/* position dependent */
 static unsigned char huge_byte(size_t i) {
   return (unsigned char)((i * 2654435761ull) >> 24);
 }
@@ -46,12 +45,8 @@ struct app {
 
 static struct app g_app;
 
-/* Only the stream_state test asserts from inside a callback; every other test
-   would just repeat the same checks. */
 static bool g_check_stream;
 
-/* The stream id of the last request the handler saw, so a test can tell an h1
-   stream (always 0) from an h2 one without asserting inside every callback. */
 static uint64_t g_last_stream_id;
 
 static void app_open(void* user, cttp_conn* c) {
@@ -80,8 +75,6 @@ static bool reply(cttp_stream* s, unsigned status, cttp_str type, cttp_str body,
   return cttp_stream_reply(s, &r);
 }
 
-/* A generated body: the handler owns the bytes as long as the connection needs
-   them, and never learns how much of it is in flight. */
 enum {
   STREAM_BODY = 40000
 };
@@ -106,7 +99,7 @@ static void app_request(void* user, cttp_stream* s) {
   app->alias_len = 0;
 
   if (g_check_stream) {
-    CHECK(cttp_stream_id(s) == 0); /* h1 has one implicit stream */
+    CHECK(cttp_stream_id(s) == 0);
     CHECK(cttp_stream_proto(s) == CTTP_PROTO_H1);
     CHECK(cttp_stream_user(s) == CTTP_NULL);
     cttp_stream_set_user(s, app);
@@ -118,14 +111,11 @@ static void app_request(void* user, cttp_stream* s) {
   if (cttp_eq(req->path, CTTP_LIT("/alias"))) return;
 
   if (cttp_eq(req->path, CTTP_LIT("/rollback"))) {
-    /* a copy that cannot fit is refused whole, and the stream stays answerable */
     static char big[4000];
     size_t before = cttp_stream_space(s);
     (void)reply(s, 200, CTTP_LIT("text/plain"), (cttp_str){big, sizeof big}, CTTP_R_COPY);
-    /* a refused reply queues nothing, so the room it had is the room it has */
     CHECK_U64(cttp_stream_space(s), before);
     CHECK(reply(s, 200, CTTP_LIT("text/plain"), CTTP_LIT("fits"), CTTP_R_COPY));
-    /* and the head plus the four bytes came out of that room */
     size_t after = cttp_stream_space(s);
     CHECK(after < before);
     CHECK(before - after > 4 && before - after <= before);
@@ -137,7 +127,6 @@ static void app_request(void* user, cttp_stream* s) {
     return;
   }
   if (cttp_eq(req->path, CTTP_LIT("/text-copy"))) {
-    /* a stack buffer: the copy form has to own the bytes before it returns */
     char scratch[32];
     int n = snprintf(scratch, sizeof scratch, "copied %d", 42);
     (void)reply(
@@ -183,12 +172,11 @@ static void app_request(void* user, cttp_stream* s) {
     (void)cttp_stream_reply(s, &r);
     return;
   }
-  if (cttp_eq(req->path, CTTP_LIT("/echo"))) return;    /* answered on the last span */
-  if (cttp_eq(req->path, CTTP_LIT("/nothing"))) return; /* answered by nobody */
+  if (cttp_eq(req->path, CTTP_LIT("/echo"))) return;
+  if (cttp_eq(req->path, CTTP_LIT("/nothing"))) return;
   (void)reply(s, 404, CTTP_LIT("text/plain"), CTTP_LIT("not found"), 0);
 }
 
-/* finished: a second answer must be refused */
 static void app_finish(void* user, cttp_stream* s) {
   struct app* app = user;
   app->finishes++;
@@ -245,7 +233,6 @@ static cttp_server* start_server(cttp_server_config cfg) {
 
 #define SEND(srv, cl, lit) sup_send(srv, cl, lit, sizeof lit - 1)
 
-/* no_body is for HEAD */
 static bool client_next_ex(cttp_server* srv, sup_client* cl, sup_reply* out, bool no_body) {
   return sup_next(srv, cl, out, no_body);
 }
@@ -254,9 +241,6 @@ static bool client_next(cttp_server* srv, sup_client* cl, sup_reply* out) {
   return sup_next_reply(srv, cl, out);
 }
 
-/* The server may answer and hang up before the tail of an oversized request
-   lands. A short write is only acceptable when that is what happened: anything
-   else means the bytes never reached the parser. */
 static void send_may_close(cttp_server* srv, sup_client* cl, char const* data, size_t len) {
   size_t sent = sup_write(srv, cl, data, len);
   if (sent == len) return;
@@ -420,7 +404,6 @@ TEST(head_request, "server,net") {
   CHECK(r.body_len == 0);
   CHECK(r.keep_alive);
 
-  /* the connection is still in sync: no body bytes were sent */
   CHECK(SEND(srv, &cl, "GET /text HTTP/1.1\r\nHost: h\r\n\r\n"));
   CHECK(client_next(srv, &cl, &r));
   CHECK(r.status == 200 && r.body_len == 5);
@@ -429,8 +412,6 @@ TEST(head_request, "server,net") {
   cttp_server_close(srv);
 }
 
-/* A generated body larger than the output buffer: chunked on h1, streamed over
-   as many poll iterations as it takes, in constant memory. */
 TEST(stream_source, "server,net,slow") {
   cttp_server_config cfg = test_cfg();
   cfg.read_ms = 5000;
@@ -454,7 +435,6 @@ TEST(stream_source, "server,net,slow") {
     cttp_result r = cttp_net_recv(cl.sock, got + len, want, &n);
     if (r == CTTP_OK) {
       len += n;
-      /* the body ends with the last chunk */
       if (len >= 5 && memcmp(got + len - 5, "0\r\n\r\n", 5) == 0) finished = true;
       continue;
     }
@@ -470,7 +450,7 @@ TEST(stream_source, "server,net,slow") {
   CHECK_RESULT(cttp_res_parse(&res, got, len), CTTP_OK);
   CHECK(res.status == 200);
   CHECK(res.body.kind == CTTP_BODY_CHUNKED);
-  CHECK(res.body.len == 0); /* no declared length */
+  CHECK(res.body.len == 0);
 
   cttp_body_decoder dec;
   cttp_body_init(&dec, &res.body);
@@ -496,7 +476,6 @@ TEST(stream_source, "server,net,slow") {
   CHECK(total == STREAM_BODY);
   CHECK(pattern_ok);
 
-  /* the connection is still usable afterwards */
   sup_reply r;
   CHECK(SEND(srv, &cl, "GET /text HTTP/1.1\r\nHost: h\r\n\r\n"));
   CHECK(client_next(srv, &cl, &r));
@@ -521,7 +500,6 @@ TEST(not_found, "server,net") {
   cttp_server_close(srv);
 }
 
-/* a copy would break this offset */
 TEST(body_aliases_buffer, "server,net") {
   cttp_server* srv = start_server(test_cfg());
   CHECK(srv != CTTP_NULL);
@@ -685,7 +663,6 @@ TEST(unsupported_coding, "server,net") {
   cttp_server_close(srv);
 }
 
-/* 256 KiB does not fit a socket buffer, so the send goes partial */
 TEST(slow_reader, "server,net,slow") {
   cttp_server_config cfg = test_cfg();
   cfg.read_ms = 5000;
@@ -757,7 +734,6 @@ TEST(slow_reader, "server,net,slow") {
   CHECK(body_got == HUGE_BODY);
   CHECK(pattern_ok);
 
-  /* nothing queued past the last byte */
   size_t extra = 0;
   cttp_result tail = cttp_net_recv(cl.sock, scratch, sizeof scratch, &extra);
   CHECK(tail == CTTP_NEED_MORE && extra == 0);
@@ -781,9 +757,6 @@ TEST(idle_timeout, "server,net,slow") {
   sup_client cl;
   sup_reply r;
   CHECK(sup_connect(srv, &cl));
-  /* Nothing is sent, so the idle deadline is what answers. The waiter polls the
-     server until the 408 and its close arrive, instead of burning a fixed budget
-     of wall clock. */
   CHECK(client_next(srv, &cl, &r));
   CHECK(r.status == 408);
 
@@ -802,7 +775,7 @@ TEST(busy, "server,net") {
   sup_client b;
   sup_reply r;
   CHECK(sup_connect(srv, &a));
-  (void)cttp_server_poll(srv, 20); /* accept a, so the only slot is taken */
+  (void)cttp_server_poll(srv, 20);
   CHECK(sup_connect(srv, &b));
   CHECK(client_next(srv, &b, &r));
   CHECK(r.status == 503);
@@ -876,10 +849,6 @@ static bool h2_open(cttp_server* srv, sup_client* cl) {
   return h2_write_frame(srv, cl, CTTP_H2_SETTINGS, 0, 0, CTTP_NULL, 0);
 }
 
-/* Wait for one control frame of this type on this stream, and check its code.
-   !h2_reply is not an assertion about a reset: it is also what a timeout and a
-   closed connection look like, and the idle timeout closes an unanswered
-   connection anyway. This reads the frame the server actually sent. */
 static uint32_t be32(char const* p) {
   return ((uint32_t)(unsigned char)p[0] << 24)
     | ((uint32_t)(unsigned char)p[1] << 16)
@@ -908,7 +877,6 @@ static bool h2_expect_ctl(
     if (type == CTTP_H2_GOAWAY) {
       if (f.length < 8) return false;
       uint32_t last = be32(f.payload) & 0x7FFFFFFFu;
-      /* stream 19 was received, so it is the last one the connection claims */
       return be32(f.payload + 4) == want_error && last == 19;
     }
     return f.length == 4 && be32(f.payload) == want_error;
@@ -927,7 +895,7 @@ static bool h2_reply(cttp_server* srv, sup_client* cl, uint32_t want_stream, str
       }
       continue;
     }
-    if (f.stream_id != want_stream) continue; /* another stream, or a control frame */
+    if (f.stream_id != want_stream) continue;
     if (f.type == CTTP_H2_HEADERS) {
       cttp_header fields[16];
       cttp_h2_hpack_ctx ctx = {
@@ -972,8 +940,6 @@ static size_t h2_request_block(
 TEST(http2, "server,net,slow") {
   cttp_server_config cfg = test_cfg();
   cfg.http2 = true;
-  /* two streams and a 512-byte header list: the limits are enforced, not just
-     documented */
   cfg.max_streams = 2;
   cfg.max_header = 512;
   cttp_server* srv = start_server(cfg);
@@ -982,7 +948,6 @@ TEST(http2, "server,net,slow") {
 
   sup_client cl;
   CHECK(h2_open(srv, &cl));
-  /* let the server accept before counting */
   CHECK(cttp_server_poll(srv, 20));
   CHECK(cttp_server_conns(srv) == 1);
 
@@ -1038,7 +1003,6 @@ TEST(http2, "server,net,slow") {
   CHECK(h2_reply(srv, &cl, 7, &r));
   CHECK(r.status == 404);
 
-  /* the regression this API exists for: a generated body on h2 */
   block_len = h2_request_block(block, sizeof block, "GET", "/text-copy", CTTP_NULL);
   CHECK(h2_write_frame(
     srv,
@@ -1054,7 +1018,6 @@ TEST(http2, "server,net,slow") {
   CHECK(r.end);
   CHECK(r.body_len == 9 && memcmp(r.body, "copied 42", 9) == 0);
 
-  /* a handler that sets a capitalised field name must not need an h2 branch */
   block_len = h2_request_block(block, sizeof block, "GET", "/extra", CTTP_NULL);
   CHECK(h2_write_frame(
     srv,
@@ -1070,14 +1033,10 @@ TEST(http2, "server,net,slow") {
   CHECK(r.end);
   CHECK(r.body_len == 2 && memcmp(r.body, "ok", 2) == 0);
 
-  /* both slots taken: the third concurrent stream is refused, and the two that
-     hold a slot still answer. /alias answers a fixed body, so the shared app
-     state the two streams also write to does not decide the assertion. */
   block_len = h2_request_block(block, sizeof block, "POST", "/alias", "5");
   CHECK(h2_write_frame(srv, &cl, CTTP_H2_HEADERS, CTTP_H2_FLAG_END_HEADERS, 13, block, block_len));
   CHECK(h2_write_frame(srv, &cl, CTTP_H2_HEADERS, CTTP_H2_FLAG_END_HEADERS, 15, block, block_len));
   CHECK(h2_write_frame(srv, &cl, CTTP_H2_HEADERS, CTTP_H2_FLAG_END_HEADERS, 17, block, block_len));
-  /* the reset is on the wire, for stream 17, with REFUSED_STREAM */
   CHECK(h2_expect_ctl(srv, &cl, CTTP_H2_RST_STREAM, 17, CTTP_H2_REFUSED_STREAM));
   CHECK(h2_write_frame(srv, &cl, CTTP_H2_DATA, CTTP_H2_FLAG_END_STREAM, 13, "hello", 5));
   CHECK(h2_write_frame(srv, &cl, CTTP_H2_DATA, CTTP_H2_FLAG_END_STREAM, 15, "hello", 5));
@@ -1086,8 +1045,6 @@ TEST(http2, "server,net,slow") {
   CHECK(h2_reply(srv, &cl, 15, &r));
   CHECK(r.status == 200 && r.body_len == 7);
 
-  /* a header block larger than max_header cannot be buffered: the connection
-     goes away with a GOAWAY */
   static char big_block[1024];
   block_len = h2_request_block(big_block, sizeof big_block, "GET", "/text", CTTP_NULL);
   static char pad[600];
@@ -1096,10 +1053,7 @@ TEST(http2, "server,net,slow") {
   CHECK(h2_encode_field(&big, CTTP_LIT("x-pad"), (cttp_str){pad, sizeof pad}));
   block_len += cttp_writer_len(&big);
   CHECK(block_len > 512);
-  /* without END_HEADERS the block has to be buffered first */
   CHECK(h2_write_frame(srv, &cl, CTTP_H2_HEADERS, 0, 19, big_block, block_len));
-  /* the connection is torn down with a GOAWAY that names the last stream it
-     accepted and says why, not by silently going idle */
   CHECK(h2_expect_ctl(srv, &cl, CTTP_H2_GOAWAY, 0, CTTP_H2_ENHANCE_YOUR_CALM));
   for (int i = 0; i < 200 && cttp_server_conns(srv) > 0; i++) (void)cttp_server_poll(srv, 5);
   CHECK(cttp_server_conns(srv) == 0);
@@ -1108,8 +1062,6 @@ TEST(http2, "server,net,slow") {
   cttp_server_close(srv);
 }
 
-/* The per-connection and per-stream accessors a handler is meant to use, read
-   from inside the callbacks where they are valid, plus on_close exactly once. */
 TEST(stream_state, "server,net") {
   memset(&g_app, 0, sizeof g_app);
   g_check_stream = true;
@@ -1138,11 +1090,9 @@ TEST(stream_state, "server,net") {
   cttp_server_close(srv);
 }
 
-/* Body framing errors reach the client as a status, not as a hang or a reset. */
 TEST(framing_errors, "server,net") {
   sup_reply r;
 
-  /* a chunk size that is not hex */
   cttp_server* srv = start_server(test_cfg());
   CHECK(srv != CTTP_NULL);
   if (!srv) return;
@@ -1156,7 +1106,6 @@ TEST(framing_errors, "server,net") {
   sup_close(&cl);
   cttp_server_close(srv);
 
-  /* a chunk size past 64 bits */
   srv = start_server(test_cfg());
   CHECK(srv != CTTP_NULL);
   if (!srv) return;
@@ -1171,7 +1120,6 @@ TEST(framing_errors, "server,net") {
   sup_close(&cl);
   cttp_server_close(srv);
 
-  /* a declared length the server will not buffer */
   srv = start_server(test_cfg());
   CHECK(srv != CTTP_NULL);
   if (!srv) return;
@@ -1182,7 +1130,6 @@ TEST(framing_errors, "server,net") {
   sup_close(&cl);
   cttp_server_close(srv);
 
-  /* one byte past the limit, so the check cannot pass by being lenient */
   srv = start_server(test_cfg());
   CHECK(srv != CTTP_NULL);
   if (!srv) return;
@@ -1193,7 +1140,6 @@ TEST(framing_errors, "server,net") {
   sup_close(&cl);
   cttp_server_close(srv);
 
-  /* a body nobody answers is a 500, not a stalled exchange */
   srv = start_server(test_cfg());
   CHECK(srv != CTTP_NULL);
   if (!srv) return;
@@ -1205,8 +1151,6 @@ TEST(framing_errors, "server,net") {
   cttp_server_close(srv);
 }
 
-/* A copy that cannot fit is refused whole: nothing of it is queued, the stream
-   stays answerable, and the caller can send something smaller. */
 TEST(copy_rollback, "server,net") {
   cttp_server_config cfg = test_cfg();
   cfg.out_cap = 512;
@@ -1227,8 +1171,6 @@ TEST(copy_rollback, "server,net") {
   cttp_server_close(srv);
 }
 
-/* 20 pipelined requests are answered in input order, in a handful of writes:
-   the batch is 16 replies, so this cannot be 20 sends. */
 TEST(pipeline_batch, "server,net") {
   cttp_server* srv = start_server(test_cfg());
   CHECK(srv != CTTP_NULL);
@@ -1252,7 +1194,6 @@ TEST(pipeline_batch, "server,net") {
   }
   CHECK(cttp_server_stats(srv).sends <= 4);
 
-  /* and the connection is still in sync afterwards */
   CHECK(SEND(srv, &cl, "GET /text HTTP/1.1\r\nHost: h\r\n\r\n"));
   CHECK(client_next(srv, &cl, &r));
   CHECK(r.status == 200);
@@ -1261,8 +1202,6 @@ TEST(pipeline_batch, "server,net") {
   cttp_server_close(srv);
 }
 
-/* One port, two protocols: a plaintext h1 client and an h2 client are both
-   served, because the preface is what decides. */
 TEST(h2c_h1, "server,net") {
   cttp_server_config cfg = test_cfg();
   cfg.http2 = true;
@@ -1276,7 +1215,7 @@ TEST(h2c_h1, "server,net") {
   CHECK(SEND(srv, &cl, "GET /text HTTP/1.1\r\nHost: h\r\n\r\n"));
   CHECK(client_next(srv, &cl, &r));
   CHECK(r.status == 200 && r.body_len == 5 && memcmp(r.body, "hello", 5) == 0);
-  CHECK_U64(g_last_stream_id, 0); /* h1 has one implicit stream */
+  CHECK_U64(g_last_stream_id, 0);
   sup_close(&cl);
 
   sup_client h2;
@@ -1297,7 +1236,6 @@ TEST(h2c_h1, "server,net") {
   CHECK(h2_reply(srv, &h2, 1, &hr));
   CHECK(hr.status == 200);
   CHECK(hr.body_len == 5 && memcmp(hr.body, "hello", 5) == 0);
-  /* the handler sees the h2 stream, not the h1 implicit stream that came first */
   CHECK_U64(g_last_stream_id, 1);
 
   sup_close(&h2);

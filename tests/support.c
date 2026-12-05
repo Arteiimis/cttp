@@ -41,7 +41,6 @@ uint32_t sup_rng(void) {
   if (!g_seeded) {
     g_seeded = true;
 #if defined(_MSC_VER)
-    /* getenv is deprecated by the UCRT under /W4; this is the sanctioned form. */
     char* copy = CTTP_NULL;
     size_t size = 0;
     if (_dupenv_s(&copy, &size, "CTTP_TEST_SEED") == 0 && copy != CTTP_NULL) {
@@ -61,8 +60,6 @@ uint32_t sup_rng(void) {
   return x;
 }
 
-/* ----------------------------------------------------------------- client */
-
 bool sup_connect(cttp_server* srv, struct sup_client* cl) {
   memset(cl, 0, sizeof *cl);
   cl->sock.handle = -1;
@@ -80,7 +77,6 @@ size_t sup_write(cttp_server* srv, struct sup_client* cl, char const* data, size
       sent += n;
       continue;
     }
-    /* The server answered and dropped the connection before reading the tail. */
     if (r != CTTP_NEED_MORE) break;
     if (cttp_net_ms() > deadline) break;
     (void)cttp_server_poll(srv, 5);
@@ -92,8 +88,6 @@ bool sup_send(cttp_server* srv, struct sup_client* cl, char const* data, size_t 
   return sup_write(srv, cl, data, len) == len;
 }
 
-/* One buffered reply. The tail stays in the buffer, so pipelined replies and a
-   keep-alive connection read one message at a time. */
 bool sup_next(cttp_server* srv, struct sup_client* cl, struct sup_reply* out, bool no_body) {
   int64_t deadline = cttp_net_ms() + 5000;
   char body[4096];
@@ -103,7 +97,7 @@ bool sup_next(cttp_server* srv, struct sup_client* cl, struct sup_reply* out, bo
       cttp_res res = {.fields = fields, .field_cap = 32};
       if (cttp_res_parse(&res, cl->buf, cl->len) == CTTP_OK) {
         bool framed = cttp_status_body(res.status) && !no_body;
-        size_t end = 0; /* where the next message starts */
+        size_t end = 0;
         size_t body_len = 0;
         bool complete = false;
 
@@ -197,8 +191,6 @@ void sup_close(struct sup_client* cl) {
   cl->sock.handle = -1;
 }
 
-/* --------------------------------------------------------------------- h2 */
-
 size_t sup_h2_frame(
   char* out,
   size_t cap,
@@ -275,7 +267,6 @@ size_t sup_data_bytes(char const* frames, size_t len) {
   while (at + CTTP_H2_FRAME_HEAD <= len) {
     cttp_h2_frame f;
     size_t used = 0;
-    /* Our own output may use a peer frame size larger than the default. */
     if (cttp_h2_frame_next(frames + at, len - at, 0xFFFFFFu, &f, &used) != CTTP_OK) break;
     if (f.type == CTTP_H2_DATA) sum += f.length;
     at += used;
