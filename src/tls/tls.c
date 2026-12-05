@@ -18,7 +18,7 @@ struct cttp_tls {
 struct cttp_tls_conn {
   SSL* ssl;
   bool done;
-  bool h2;
+  cttp_str proto;
 };
 
 static int clamp_int(size_t n) {
@@ -57,9 +57,9 @@ static int alpn_select(
   return SSL_TLSEXT_ERR_NOACK;
 }
 
-static void* conn_open(void* ctx, cttp_socket sock);
+static cttp_result conn_open(void* ctx, cttp_socket sock, cttp_str peer, void** out);
 static cttp_result conn_handshake(void* conn, bool* want_write);
-static bool conn_is_h2(void* conn);
+static cttp_str conn_proto(void* conn);
 static cttp_result conn_recv(void* conn, char* buf, size_t cap, size_t* got);
 static cttp_result conn_send(void* conn, cttp_str const* parts, size_t count, size_t* sent);
 static void conn_close(void* conn);
@@ -67,7 +67,7 @@ static void conn_close(void* conn);
 static cttp_transport const TRANSPORT = {
   .open = conn_open,
   .handshake = conn_handshake,
-  .is_h2 = conn_is_h2,
+  .proto = conn_proto,
   .recv = conn_recv,
   .send = conn_send,
   .close = conn_close,
@@ -128,24 +128,27 @@ void cttp_tls_close(cttp_tls* tls) {
   free(tls);
 }
 
-static void* conn_open(void* ctx, cttp_socket sock) {
+static cttp_result conn_open(void* ctx, cttp_socket sock, cttp_str peer, void** out) {
+  (void)peer;
   cttp_tls const* tls = ctx;
-  if (!tls || sock.handle < 0) return CTTP_NULL;
+  if (!tls || sock.handle < 0 || !out) return CTTP_EINVAL;
+  *out = CTTP_NULL;
   struct cttp_tls_conn* c = calloc(1, sizeof *c);
-  if (!c) return CTTP_NULL;
+  if (!c) return CTTP_ENOSPC;
   c->ssl = SSL_new(tls->ctx);
   if (!c->ssl) {
     free(c);
-    return CTTP_NULL;
+    return CTTP_ENOSPC;
   }
   SSL_set_mode(c->ssl, SSL_MODE_ENABLE_PARTIAL_WRITE | SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER);
   if (SSL_set_fd(c->ssl, (int)sock.handle) != 1) {
     SSL_free(c->ssl);
     free(c);
-    return CTTP_NULL;
+    return CTTP_EPROTO;
   }
   SSL_set_accept_state(c->ssl);
-  return c;
+  *out = c;
+  return CTTP_OK;
 }
 
 static cttp_result conn_handshake(void* conn, bool* want_write) {
@@ -159,7 +162,7 @@ static cttp_result conn_handshake(void* conn, bool* want_write) {
     unsigned char const* proto = CTTP_NULL;
     unsigned proto_len = 0;
     SSL_get0_alpn_selected(c->ssl, &proto, &proto_len);
-    c->h2 = proto_len == 2 && proto[0] == 'h' && proto[1] == '2';
+    if (proto_len > 0) c->proto = (cttp_str){.data = (char const*)proto, .len = proto_len};
     c->done = true;
     return CTTP_OK;
   }
@@ -176,9 +179,9 @@ static cttp_result conn_handshake(void* conn, bool* want_write) {
   return CTTP_EPROTO;
 }
 
-static bool conn_is_h2(void* conn) {
+static cttp_str conn_proto(void* conn) {
   struct cttp_tls_conn const* c = conn;
-  return c && c->h2;
+  return c ? c->proto : CTTP_NIL;
 }
 
 static cttp_result conn_recv(void* conn, char* buf, size_t cap, size_t* got) {

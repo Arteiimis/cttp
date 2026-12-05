@@ -23,16 +23,21 @@ typedef struct cttp_socket {
 /**
  * @brief A protocol under the socket layer.
  *
- * @c open wraps a socket, @c handshake advances the negotiation and asks for
- * POLL_WRITE through @c want_write while it needs to, @c is_h2 reports what ALPN
- * chose, @c recv and @c send replace the socket calls, and @c close releases the
- * wrapper. The TLS layer installs one of these, so neither this header nor the
- * socket code names OpenSSL; a QUIC backend can reuse the same seam.
+ * @c open wraps a socket and reports why it could not; @c handshake advances the
+ * negotiation and asks for POLL_WRITE through @c want_write while it needs to;
+ * @c proto reports what was negotiated ("h2", "http/1.1", or an empty view when
+ * nothing was), @c recv and @c send replace the socket calls, and @c close
+ * releases the wrapper.
+ *
+ * @c peer is the name the caller believes it is talking to: a transport that
+ * authenticates names uses it, and a server passes an empty view. The TLS layer
+ * installs one of these, so neither this header nor the socket code names
+ * OpenSSL; a QUIC backend can reuse the same seam.
  */
 typedef struct cttp_transport {
-  void* (*open)(void* ctx, cttp_socket sock);
+  cttp_result (*open)(void* ctx, cttp_socket sock, cttp_str peer, void** conn);
   cttp_result (*handshake)(void* conn, bool* want_write);
-  bool (*is_h2)(void* conn);
+  cttp_str (*proto)(void* conn);
   cttp_result (*recv)(void* conn, char* buf, size_t cap, size_t* got);
   cttp_result (*send)(void* conn, cttp_str const* parts, size_t n, size_t* sent);
   void (*close)(void* conn);
@@ -44,6 +49,38 @@ typedef struct cttp_transport {
 void cttp_net_set_transport(cttp_transport const* t);
 
 [[nodiscard]] cttp_transport const* cttp_net_transport(void);
+
+/**
+ * @brief Attaches the installed transport to a socket the caller owns.
+ *
+ * The wrapper belongs to the socket: cttp_net_unwrap releases it, and
+ * cttp_net_close releases it before the socket.
+ * @param peer  The name this connection believes it is talking to: a TLS client
+ * hands over the authority, a server an empty view.
+ * @return CTTP_OK, CTTP_EINVAL for a null or already wrapped or unconnected
+ * socket, CTTP_EUNSUPPORTED when no transport is installed, or what the
+ * transport reported.
+ */
+[[nodiscard]] cttp_result cttp_net_wrap(cttp_socket* sock, void* ctx, cttp_str peer);
+
+/**
+ * @brief Advances a wrapped socket's negotiation.
+ * @param want_write  Set while the handshake needs the socket writable.
+ * @return CTTP_OK on a plain socket, so callers run it unconditionally.
+ */
+[[nodiscard]] cttp_result cttp_net_handshake(cttp_socket sock, bool* want_write);
+
+/**
+ * @brief The protocol the transport negotiated, borrowed from it.
+ * @return An empty view on a plain socket or when nothing was negotiated.
+ */
+[[nodiscard]] cttp_str cttp_net_proto(cttp_socket sock);
+
+/**
+ * @brief Releases the wrapper without closing the socket.
+ * @return True when there was one.
+ */
+[[nodiscard]] bool cttp_net_unwrap(cttp_socket* sock);
 
 enum CTTP_ENUM_SIZE {
   CTTP_NET_SLICES = 32
@@ -157,7 +194,8 @@ void cttp_net_fini(void);
 [[nodiscard]] cttp_result cttp_net_send(cttp_socket sock, cttp_str const* parts, size_t count, size_t* sent);
 
 /**
- * @brief Closes a socket; a socket that is already invalid is left alone.
+ * @brief Releases the wrapper, if any, and then closes the socket; a socket that
+ * is already invalid has nothing left to release.
  */
 void cttp_net_close(cttp_socket sock);
 

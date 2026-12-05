@@ -237,6 +237,7 @@ cttp_result cttp_net_send(cttp_socket sock, cttp_str const* parts, size_t count,
 }
 
 void cttp_net_close(cttp_socket sock) {
+  (void)cttp_net_unwrap(&sock);
   if (sock.handle < 0) return;
   (void)close((int)sock.handle);
 }

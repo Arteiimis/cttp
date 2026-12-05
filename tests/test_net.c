@@ -1,8 +1,61 @@
 #include "support.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 SUITE("net")
+
+struct fake_conn {
+  cttp_str peer;
+  bool open;
+};
+
+static unsigned g_fake_closes;
+
+static cttp_result fake_open(void* ctx, cttp_socket sock, cttp_str peer, void** out) {
+  (void)ctx;
+  if (sock.handle < 0) return CTTP_EINVAL;
+  struct fake_conn* c = calloc(1, sizeof *c);
+  if (!c) return CTTP_ENOSPC;
+  c->peer = peer;
+  c->open = true;
+  *out = c;
+  return CTTP_OK;
+}
+
+static cttp_result fake_handshake(void* conn, bool* want_write) {
+  if (!conn || !want_write) return CTTP_EINVAL;
+  *want_write = false;
+  return CTTP_OK;
+}
+
+static cttp_str fake_proto(void* conn) {
+  return conn ? CTTP_LIT("fake/1") : CTTP_NIL;
+}
+
+static cttp_result fake_recv(void* conn, char* buf, size_t cap, size_t* got) {
+  (void)conn;
+  (void)buf;
+  (void)cap;
+  *got = 0;
+  return CTTP_NEED_MORE;
+}
+
+static cttp_result fake_send(void* conn, cttp_str const* parts, size_t count, size_t* sent) {
+  (void)conn;
+  (void)parts;
+  (void)count;
+  *sent = 0;
+  return CTTP_NEED_MORE;
+}
+
+static void fake_close(void* conn) {
+  struct fake_conn* c = conn;
+  if (!c) return;
+  c->open = false;
+  g_fake_closes++;
+  free(c);
+}
 
 static cttp_ip loopback(unsigned short port) {
   cttp_ip ip;
@@ -18,6 +71,34 @@ static bool settle(cttp_socket sock, cttp_result dial) {
   if (ready <= 0) return false;
   return cttp_net_connected(sock) == CTTP_OK;
 }
+
+static bool pair(cttp_socket* a, cttp_socket* b) {
+  cttp_socket listener = {.handle = -1};
+  if (cttp_net_listen(&listener, (cttp_addr){"127.0.0.1", 0}, 8) != CTTP_OK) return false;
+  cttp_socket client = {.handle = -1};
+  bool ok = settle(client, cttp_net_connect(&client, loopback(cttp_net_port(listener))));
+  cttp_poll_fd fd = {.sock = listener, .events = CTTP_POLL_READ};
+  for (int i = 0; ok && i < 200 && cttp_net_poll(&fd, 1, 5) == 0; i++) { }
+  cttp_socket server = {.handle = -1};
+  ok = ok && cttp_net_accept(listener, &server) == CTTP_OK;
+  cttp_net_close(listener);
+  if (!ok) {
+    cttp_net_close(client);
+    return false;
+  }
+  *a = client;
+  *b = server;
+  return true;
+}
+
+static cttp_transport const FAKE = {
+  .open = fake_open,
+  .handshake = fake_handshake,
+  .proto = fake_proto,
+  .recv = fake_recv,
+  .send = fake_send,
+  .close = fake_close,
+};
 
 TEST(api, "net") {
   CHECK(cttp_net_init());
@@ -140,6 +221,51 @@ TEST(api, "net") {
   cttp_net_close(server);
   cttp_net_close(client);
   cttp_net_close(listener);
+  cttp_net_fini();
+}
+
+TEST(transport, "net") {
+  CHECK(cttp_net_init());
+
+  cttp_socket a = {.handle = -1};
+  cttp_socket b = {.handle = -1};
+  CHECK(pair(&a, &b));
+  if (a.handle < 0 || b.handle < 0) return;
+
+  cttp_transport const* saved = cttp_net_transport();
+  cttp_net_set_transport(CTTP_NULL);
+  CHECK_RESULT(cttp_net_wrap(&a, CTTP_NULL, CTTP_NIL), CTTP_EUNSUPPORTED);
+  bool want = true;
+  CHECK_RESULT(cttp_net_handshake(a, &want), CTTP_OK);
+  CHECK(cttp_net_proto(a).len == 0);
+  CHECK(!cttp_net_unwrap(&a));
+
+  cttp_net_set_transport(&FAKE);
+  g_fake_closes = 0;
+  CHECK_RESULT(cttp_net_wrap(&a, CTTP_NULL, CTTP_LIT("peer.example")), CTTP_OK);
+  CHECK(a.transport != CTTP_NULL);
+  CHECK_RESULT(cttp_net_wrap(&a, CTTP_NULL, CTTP_NIL), CTTP_EINVAL);
+  want = true;
+  CHECK_RESULT(cttp_net_handshake(a, &want), CTTP_OK);
+  CHECK(!want);
+  CHECK_STR(cttp_net_proto(a), "fake/1");
+  CHECK_RESULT(cttp_net_handshake(a, CTTP_NULL), CTTP_EINVAL);
+
+  cttp_socket fresh = {.handle = -1};
+  CHECK_RESULT(cttp_net_wrap(&fresh, CTTP_NULL, CTTP_NIL), CTTP_EINVAL);
+
+  CHECK(cttp_net_unwrap(&a));
+  CHECK(g_fake_closes == 1);
+  CHECK(a.transport == CTTP_NULL);
+  CHECK(!cttp_net_unwrap(&a));
+  CHECK(g_fake_closes == 1);
+
+  CHECK_RESULT(cttp_net_wrap(&a, CTTP_NULL, CTTP_LIT("peer.example")), CTTP_OK);
+  cttp_net_close(a);
+  CHECK(g_fake_closes == 2);
+
+  cttp_net_set_transport(saved);
+  cttp_net_close(b);
   cttp_net_fini();
 }
 

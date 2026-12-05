@@ -5,6 +5,7 @@
   #include <ws2tcpip.h>
 #else
   #include <arpa/inet.h>
+  #include <sys/socket.h>
 #endif
 
 #include "cttp/net.h"
@@ -46,4 +47,49 @@ cttp_result cttp_net_ip(cttp_str text, unsigned short port, cttp_ip* out) {
   }
   *out = (cttp_ip){};
   return CTTP_EINVAL;
+}
+
+static bool is_connected(cttp_socket sock) {
+  struct sockaddr_storage ss;
+#if defined(_WIN32)
+  int len = (int)sizeof ss;
+  return getpeername((SOCKET)(uintptr_t)sock.handle, (struct sockaddr*)&ss, &len) == 0;
+#else
+  socklen_t len = (socklen_t)sizeof ss;
+  return getpeername((int)sock.handle, (struct sockaddr*)&ss, &len) == 0;
+#endif
+}
+
+cttp_result cttp_net_wrap(cttp_socket* sock, void* ctx, cttp_str peer) {
+  if (!sock || sock->handle < 0 || sock->transport) return CTTP_EINVAL;
+  cttp_transport const* t = transport;
+  if (!t) return CTTP_EUNSUPPORTED;
+  if (!is_connected(*sock)) return CTTP_EINVAL;
+
+  void* conn = CTTP_NULL;
+  cttp_result r = t->open(ctx, *sock, peer, &conn);
+  if (r != CTTP_OK) return r;
+  sock->transport = conn;
+  return CTTP_OK;
+}
+
+bool cttp_net_unwrap(cttp_socket* sock) {
+  if (!sock || !sock->transport) return false;
+  cttp_transport const* t = transport;
+  if (t) t->close(sock->transport);
+  sock->transport = CTTP_NULL;
+  return true;
+}
+
+cttp_result cttp_net_handshake(cttp_socket sock, bool* want_write) {
+  cttp_transport const* t = transport;
+  if (!sock.transport || !t) return CTTP_OK;
+  if (!want_write) return CTTP_EINVAL;
+  return t->handshake(sock.transport, want_write);
+}
+
+cttp_str cttp_net_proto(cttp_socket sock) {
+  cttp_transport const* t = transport;
+  if (!sock.transport || !t) return CTTP_NIL;
+  return t->proto(sock.transport);
 }

@@ -76,7 +76,6 @@ struct cttp_conn {
   bool want_write;
   cttp_stream stream;
   void* user;
-  void* transport;
   cttp_source src;
   bool src_active;
   bool src_waiting;
@@ -627,11 +626,8 @@ static bool h2_advance(cttp_server* srv, struct cttp_conn* c) {
 static bool conn_advance(cttp_server* srv, struct cttp_conn* c);
 
 static bool conn_tls_advance(cttp_server* srv, struct cttp_conn* c) {
-  cttp_transport const* t = cttp_net_transport();
-  if (!t) return false;
-
   bool want_write = false;
-  cttp_result r = t->handshake(c->transport, &want_write);
+  cttp_result r = cttp_net_handshake(c->sock, &want_write);
   if (r == CTTP_NEED_MORE) {
     c->want_write = want_write;
     return true;
@@ -640,7 +636,7 @@ static bool conn_tls_advance(cttp_server* srv, struct cttp_conn* c) {
 
   c->want_write = false;
   c->state = CTTP_CONN_HEAD;
-  if (t->is_h2(c->transport)) {
+  if (cttp_eq_ci(cttp_net_proto(c->sock), CTTP_LIT("h2"))) {
     if (!h2_setup(c)) return false;
     c->sniff = SNIFF_H2;
   } else {
@@ -740,12 +736,6 @@ static void conn_close(cttp_server* srv, struct cttp_conn* c) {
     srv->cfg.handler.on_finish(srv->cfg.handler.user, &c->stream);
   }
   if (srv->cfg.handler.on_close) srv->cfg.handler.on_close(srv->cfg.handler.user, c);
-  if (c->transport) {
-    cttp_transport const* t = cttp_net_transport();
-    if (t) t->close(c->transport);
-    c->transport = CTTP_NULL;
-    c->sock.transport = CTTP_NULL;
-  }
   cttp_net_close(c->sock);
   free(c->buf);
   free(c->out);
@@ -781,15 +771,15 @@ static struct cttp_conn* conn_alloc(cttp_server* srv, cttp_socket sock) {
       .deadline_ms = cttp_net_ms() + srv->cfg.idle_ms,
     };
 
-    cttp_transport const* t = cttp_net_transport();
-    if (srv->cfg.tls && t) {
-      c->transport = t->open(srv->cfg.tls, sock);
-      if (!c->transport) {
-        cttp_net_close(sock);
+    if (srv->cfg.tls) {
+      cttp_result r = cttp_net_wrap(&c->sock, srv->cfg.tls, CTTP_NIL);
+      if (r != CTTP_OK) {
+        cttp_net_close(c->sock);
+        free(c->buf);
+        free(c->out);
         *c = (struct cttp_conn){.sock = (cttp_socket){.handle = -1}};
         continue;
       }
-      c->sock.transport = c->transport;
       c->state = CTTP_CONN_TLS;
     }
     srv->nconns++;
@@ -848,6 +838,10 @@ cttp_result cttp_server_open(cttp_server** out, cttp_server_config const* cfg) {
     cttp_server_close(srv);
     return CTTP_ENOSPC;
   }
+  if (srv->cfg.tls && !cttp_net_transport()) {
+    cttp_server_close(srv);
+    return CTTP_EUNSUPPORTED;
+  }
   if (!cttp_net_init()) {
     cttp_server_close(srv);
     return CTTP_EPROTO;
@@ -874,8 +868,6 @@ void cttp_server_close(cttp_server* srv) {
     if (srv->cfg.handler.on_close) {
       srv->cfg.handler.on_close(srv->cfg.handler.user, &srv->conns[i]);
     }
-    cttp_transport const* t = cttp_net_transport();
-    if (srv->conns[i].transport && t) t->close(srv->conns[i].transport);
     cttp_net_close(srv->conns[i].sock);
     free(srv->conns[i].buf);
     free(srv->conns[i].out);
