@@ -64,6 +64,17 @@ int64_t cttp_net_ms(void) {
   return now.QuadPart * 1000 / freq.QuadPart;
 }
 
+static cttp_result listen_on(SOCKET s, struct sockaddr_in const* addr, int backlog) {
+  if (bind(s, (struct sockaddr const*)addr, (int)sizeof *addr) != 0) return CTTP_EPROTO;
+  if (listen(s, backlog) != 0) return CTTP_EPROTO;
+  return set_nonblocking(s);
+}
+
+static cttp_result connect_to(SOCKET s, struct sockaddr_in const* addr) {
+  if (connect(s, (struct sockaddr const*)addr, (int)sizeof *addr) != 0) return CTTP_EPROTO;
+  return set_nonblocking(s);
+}
+
 cttp_result cttp_net_listen(cttp_socket* out, cttp_addr addr, int backlog) {
   if (!out) return CTTP_EINVAL;
   out->handle = -1;
@@ -77,9 +88,7 @@ cttp_result cttp_net_listen(cttp_socket* out, cttp_addr addr, int backlog) {
 
   BOOL one = 1;
   (void)setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (char const*)&one, (int)sizeof one);
-  bool const bound = bind(s, (struct sockaddr const*)&sa, (int)sizeof sa) == 0;
-  bool const ready = bound && listen(s, backlog) == 0 && set_nonblocking(s) == CTTP_OK;
-  if (!ready) {
+  if (listen_on(s, &sa, backlog) != CTTP_OK) {
     closesocket(s);
     return CTTP_EPROTO;
   }
@@ -97,9 +106,7 @@ cttp_result cttp_net_connect(cttp_socket* out, cttp_addr addr) {
 
   SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (s == INVALID_SOCKET) return CTTP_EPROTO;
-  bool const connected = connect(s, (struct sockaddr const*)&sa, (int)sizeof sa) == 0;
-  bool const ready = connected && set_nonblocking(s) == CTTP_OK;
-  if (!ready) {
+  if (connect_to(s, &sa) != CTTP_OK) {
     closesocket(s);
     return CTTP_EPROTO;
   }

@@ -273,6 +273,13 @@ static bool number(char const* text, long* out) {
   return true;
 }
 
+static bool take_repeat(int* i, int argc, char* argv[], char const* value, long* out) {
+  char const* text = CTTP_NULL;
+  if (!take_value(i, argc, argv, value, &text)) return false;
+  if (!number(text, out)) return false;
+  return *out >= 1 && *out <= 1000;
+}
+
 static int parse(int argc, char* argv[], struct selection* sel) {
   sel->repeat = 1;
   for (int i = 1; i < argc; i++) {
@@ -318,10 +325,7 @@ static int parse(int argc, char* argv[], struct selection* sel) {
     }
     if (flag_value(argv[i], "--repeat", &value)) {
       long repeat = 0;
-      bool const have_value = take_value(&i, argc, argv, value, &taken);
-      bool const counted = have_value && number(taken, &repeat);
-      bool const in_range = repeat >= 1 && repeat <= 1000;
-      if (!counted || !in_range) {
+      if (!take_repeat(&i, argc, argv, value, &repeat)) {
         fprintf(stderr, "tests: --repeat wants a count between 1 and 1000\n");
         return 2;
       }

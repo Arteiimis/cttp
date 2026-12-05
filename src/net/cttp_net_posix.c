@@ -85,6 +85,19 @@ int64_t cttp_net_ms(void) {
   return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000);
 }
 
+static cttp_result listen_on(int fd, struct sockaddr_in const* addr, int backlog) {
+  if (guard_sigpipe(fd) != CTTP_OK) return CTTP_EPROTO;
+  if (bind(fd, (struct sockaddr const*)addr, sizeof *addr) != 0) return CTTP_EPROTO;
+  if (listen(fd, backlog) != 0) return CTTP_EPROTO;
+  return set_nonblocking(fd);
+}
+
+static cttp_result connect_to(int fd, struct sockaddr_in const* addr) {
+  if (guard_sigpipe(fd) != CTTP_OK) return CTTP_EPROTO;
+  if (connect(fd, (struct sockaddr const*)addr, sizeof *addr) != 0) return CTTP_EPROTO;
+  return set_nonblocking(fd);
+}
+
 cttp_result cttp_net_listen(cttp_socket* out, cttp_addr addr, int backlog) {
   if (!out) return CTTP_EINVAL;
   out->handle = -1;
@@ -98,10 +111,7 @@ cttp_result cttp_net_listen(cttp_socket* out, cttp_addr addr, int backlog) {
 
   int one = 1;
   (void)setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, (socklen_t)sizeof one);
-  bool const guarded = guard_sigpipe(fd) == CTTP_OK;
-  bool const bound = guarded && bind(fd, (struct sockaddr const*)&sa, sizeof sa) == 0;
-  bool const ready = bound && listen(fd, backlog) == 0 && set_nonblocking(fd) == CTTP_OK;
-  if (!ready) {
+  if (listen_on(fd, &sa, backlog) != CTTP_OK) {
     (void)close(fd);
     return CTTP_EPROTO;
   }
@@ -119,10 +129,7 @@ cttp_result cttp_net_connect(cttp_socket* out, cttp_addr addr) {
 
   int fd = socket(AF_INET, SOCK_STREAM, 0);
   if (fd < 0) return CTTP_EPROTO;
-  bool const guarded = guard_sigpipe(fd) == CTTP_OK;
-  bool const connecting = guarded && connect(fd, (struct sockaddr const*)&sa, sizeof sa) == 0;
-  bool const ready = connecting && set_nonblocking(fd) == CTTP_OK;
-  if (!ready) {
+  if (connect_to(fd, &sa) != CTTP_OK) {
     (void)close(fd);
     return CTTP_EPROTO;
   }
