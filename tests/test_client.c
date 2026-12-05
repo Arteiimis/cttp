@@ -52,7 +52,8 @@ typedef struct tcx {
   cttp_call* call;
 } tcx;
 
-static cttp_result lookup(void* ctx, cttp_str host, unsigned short port, cttp_ip* out, size_t cap, size_t* count) {
+static cttp_result
+lookup(void* ctx, cttp_str host, unsigned short port, cttp_ip* out, size_t cap, size_t* count) {
   resolv* r = ctx;
   (void)host;
   (void)port;
@@ -228,10 +229,13 @@ static bool drive_tls(cttp_client* cli, cttp_server* srv, tcx* t, int want, int 
   return t->finishes >= want;
 }
 
-static cttp_result get(cttp_client* cli, char const* authority, char const* target, cttp_call** out) {
+static cttp_result
+get(cttp_client* cli, char const* authority, char const* target, cttp_call** out) {
   cttp_message msg = {
     .head =
-      {.method = CTTP_M_GET, .target = {.data = target, .len = strlen(target)}, .authority = {.data = authority, .len = strlen(authority)}},
+      {.method = CTTP_M_GET,
+       .target = {.data = target, .len = strlen(target)},
+       .authority = {.data = authority, .len = strlen(authority)}},
   };
   return cttp_client_send(cli, &msg, out);
 }
@@ -357,8 +361,7 @@ TEST(eof_body, "client,net") {
 TEST(informational, "client,net") {
   CHECK(cttp_net_init());
   raw r;
-  char const* reply =
-    "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+  char const* reply = "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
   CHECK(raw_open(&r, reply, strlen(reply), false));
   resolv res = {.port = cttp_net_port(r.listener)};
   tcx t;
@@ -541,7 +544,8 @@ TEST(source_upload, "client,net") {
   }
 
   cttp_message msg = {
-    .head = {.method = CTTP_M_POST, .target = CTTP_LIT("/up"), .authority = CTTP_LIT("example.com")},
+    .head =
+      {.method = CTTP_M_POST, .target = CTTP_LIT("/up"), .authority = CTTP_LIT("example.com")},
     .source = {.ctx = CTTP_NULL, .read = source_read},
   };
   cttp_call* call = CTTP_NULL;
@@ -821,7 +825,9 @@ TEST(api_errors, "client,net") {
   CHECK_RESULT(cttp_client_send(cli, &bad, &call), CTTP_EINVAL);
   cttp_message no_authority = {.head = {.method = CTTP_M_GET, .target = CTTP_LIT("/")}};
   CHECK_RESULT(cttp_client_send(cli, &no_authority, &call), CTTP_EINVAL);
-  cttp_message bad_port = {.head = {.method = CTTP_M_GET, .target = CTTP_LIT("/"), .authority = CTTP_LIT("h:99999")}};
+  cttp_message bad_port = {
+    .head = {.method = CTTP_M_GET, .target = CTTP_LIT("/"), .authority = CTTP_LIT("h:99999")}
+  };
   CHECK_RESULT(cttp_client_send(cli, &bad_port, &call), CTTP_EINVAL);
   CHECK_RESULT(cttp_client_send(cli, CTTP_NULL, &call), CTTP_EINVAL);
   CHECK_RESULT(cttp_client_send(cli, &bad, CTTP_NULL), CTTP_EINVAL);

@@ -25,7 +25,8 @@ static char g_case[HARNESS_NAME] = "";
 static struct row g_rows[HARNESS_ROWS];
 static int g_row_count;
 
-static char const* const TAG_NAMES[] = {"client", "core", "h2", "net", "tls", "server", "fuzz", "slow"};
+static char const* const TAG_NAMES[] =
+  {"client", "core", "h2", "net", "tls", "server", "fuzz", "slow"};
 enum {
   TAG_COUNT = sizeof TAG_NAMES / sizeof TAG_NAMES[0]
 };

@@ -535,7 +535,8 @@ TEST(close_notify, "tls,net") {
   cttp_tls_close(tls);
 }
 
-static bool client_tls(cttp_server* srv, cttp_socket* sock, cttp_tls* ctx, cttp_str peer, cttp_str* proto) {
+static bool
+client_tls(cttp_server* srv, cttp_socket* sock, cttp_tls* ctx, cttp_str peer, cttp_str* proto) {
   sock->handle = -1;
   if (!sup_dial(sock, "127.0.0.1", cttp_server_port(srv))) return false;
   if (cttp_net_wrap(sock, ctx, peer) != CTTP_OK) return false;
@@ -671,7 +672,8 @@ TEST(client_cert_required, "tls,net") {
   };
   cttp_tls* server_tls = CTTP_NULL;
   CHECK_RESULT(cttp_tls_open(&server_tls, &server_cfg), CTTP_OK);
-  cttp_tls_config with_cert = {.role = CTTP_TLS_CLIENT, .ca = pem_cert(), .cert = pem_cert(), .key = pem_key()};
+  cttp_tls_config with_cert =
+    {.role = CTTP_TLS_CLIENT, .ca = pem_cert(), .cert = pem_cert(), .key = pem_key()};
   cttp_tls* client_ctx = CTTP_NULL;
   CHECK_RESULT(cttp_tls_open(&client_ctx, &with_cert), CTTP_OK);
   cttp_tls_config without = {.role = CTTP_TLS_CLIENT, .ca = pem_cert()};

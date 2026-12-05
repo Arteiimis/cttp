@@ -181,7 +181,10 @@ static bool open_client(struct cttp_tls* tls, cttp_tls_config const* cfg) {
 }
 
 static cttp_result validate(cttp_tls_config const* cfg) {
-  if (cfg->role == CTTP_TLS_CLIENT) return (cfg->cert.len == 0 && cfg->key.len == 0) || (cfg->cert.len > 0 && cfg->key.len > 0) ? CTTP_OK : CTTP_EINVAL;
+  if (cfg->role == CTTP_TLS_CLIENT)
+    return (cfg->cert.len == 0 && cfg->key.len == 0) || (cfg->cert.len > 0 && cfg->key.len > 0)
+      ? CTTP_OK
+      : CTTP_EINVAL;
   return cfg->cert.len > 0 && cfg->key.len > 0 ? CTTP_OK : CTTP_EINVAL;
 }
 

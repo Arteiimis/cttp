@@ -131,9 +131,7 @@ static bool split_authority(
   size_t n = 0;
   if (authority.data[0] == '[') {
     at = 1;
-    while (at < authority.len && authority.data[at] != ']') {
-      host[n++] = authority.data[at++];
-    }
+    while (at < authority.len && authority.data[at] != ']') { host[n++] = authority.data[at++]; }
     if (at >= authority.len) return false;
     at++;
   } else {
@@ -355,9 +353,7 @@ static bool conn_flush(cttp_client* cli, ct_conn* c) {
       c->want_write = true;
       return true;
     }
-    if (r != CTTP_OK) {
-      return conn_error(cli, c, r);
-    }
+    if (r != CTTP_OK) { return conn_error(cli, c, r); }
     c->out_sent += sent;
   }
   c->want_write = false;
@@ -492,7 +488,8 @@ static bool conn_body(cttp_client* cli, ct_conn* c) {
   for (;;) {
     cttp_str span;
     size_t used = 0;
-    cttp_result r = cttp_body_next(&c->dec, c->buf + c->body_at, c->have - c->body_at, &used, &span);
+    cttp_result r =
+      cttp_body_next(&c->dec, c->buf + c->body_at, c->have - c->body_at, &used, &span);
     c->body_at += used;
     if (r == CTTP_OK) {
       if (span.len > 0 && cli->cfg.handler.on_body) {
@@ -858,7 +855,15 @@ cttp_result cttp_client_send(cttp_client* cli, cttp_message const* msg, cttp_cal
   call->write_ms = cli->cfg.write_ms;
 
   unsigned short fallback = cli->cfg.tls ? 443 : 80;
-  if (!split_authority(msg->head.authority, call->host, sizeof call->host, &call->host_len, &call->port, fallback)) {
+  bool split = split_authority(
+    msg->head.authority,
+    call->host,
+    sizeof call->host,
+    &call->host_len,
+    &call->port,
+    fallback
+  );
+  if (!split) {
     free(call);
     return CTTP_EINVAL;
   }

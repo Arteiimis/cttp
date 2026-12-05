@@ -34,7 +34,8 @@ static cttp_result set_nonblocking(SOCKET s) {
   return ioctlsocket(s, (long)FIONBIO, &mode) == 0 ? CTTP_OK : CTTP_EPROTO;
 }
 
-static cttp_result listen_addr(char const* host, unsigned short port, struct sockaddr_storage* ss, int* len) {
+static cttp_result
+listen_addr(char const* host, unsigned short port, struct sockaddr_storage* ss, int* len) {
   *ss = (struct sockaddr_storage){};
   bool v6 = host != CTTP_NULL && strchr(host, ':') != CTTP_NULL;
   if (v6) {
@@ -107,7 +108,8 @@ static cttp_result connect_to(SOCKET s, struct sockaddr_storage const* ss, int l
   if (set_nonblocking(s) != CTTP_OK) return CTTP_EPROTO;
   if (connect(s, (struct sockaddr const*)ss, len) == 0) return CTTP_OK;
   int err = WSAGetLastError();
-  bool pending = err == WSAEWOULDBLOCK || err == WSAEINPROGRESS || err == WSAEALREADY || err == WSAEINTR;
+  bool pending =
+    err == WSAEWOULDBLOCK || err == WSAEINPROGRESS || err == WSAEALREADY || err == WSAEINTR;
   return pending ? CTTP_NEED_MORE : CTTP_EPROTO;
 }
 
@@ -159,7 +161,8 @@ cttp_result cttp_net_connected(cttp_socket sock) {
   int len = (int)sizeof err;
   if (getsockopt(sock_of(sock), SOL_SOCKET, SO_ERROR, (char*)&err, &len) != 0) return CTTP_EPROTO;
   if (err == 0) return CTTP_OK;
-  bool pending = err == WSAEWOULDBLOCK || err == WSAEINPROGRESS || err == WSAEALREADY || err == WSAEINTR;
+  bool pending =
+    err == WSAEWOULDBLOCK || err == WSAEINPROGRESS || err == WSAEALREADY || err == WSAEINTR;
   return pending ? CTTP_NEED_MORE : CTTP_EPROTO;
 }
 

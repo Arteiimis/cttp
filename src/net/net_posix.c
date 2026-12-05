@@ -60,7 +60,8 @@ static cttp_result set_nonblocking(int fd) {
   return fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 ? CTTP_OK : CTTP_EPROTO;
 }
 
-static cttp_result listen_addr(char const* host, unsigned short port, struct sockaddr_storage* ss, socklen_t* len) {
+static cttp_result
+listen_addr(char const* host, unsigned short port, struct sockaddr_storage* ss, socklen_t* len) {
   *ss = (struct sockaddr_storage){};
   bool v6 = host != CTTP_NULL && strchr(host, ':') != CTTP_NULL;
   if (v6) {
@@ -118,7 +119,8 @@ int64_t cttp_net_ms(void) {
   return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000);
 }
 
-static cttp_result listen_on(int fd, struct sockaddr_storage const* ss, socklen_t len, int backlog) {
+static cttp_result
+listen_on(int fd, struct sockaddr_storage const* ss, socklen_t len, int backlog) {
   if (guard_sigpipe(fd) != CTTP_OK) return CTTP_EPROTO;
   if (bind(fd, (struct sockaddr const*)ss, len) != 0) return CTTP_EPROTO;
   if (listen(fd, backlog) != 0) return CTTP_EPROTO;
