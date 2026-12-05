@@ -1,4 +1,5 @@
 #include <limits.h>
+#include <string.h>
 #include <time.h>
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -33,14 +34,46 @@ static cttp_result set_nonblocking(SOCKET s) {
   return ioctlsocket(s, (long)FIONBIO, &mode) == 0 ? CTTP_OK : CTTP_EPROTO;
 }
 
-static cttp_result fill_addr(struct sockaddr_in* addr, char const* host, unsigned short port) {
-  *addr = (struct sockaddr_in){};
-  addr->sin_family = AF_INET;
-  addr->sin_port = htons(port);
-  addr->sin_addr.s_addr = htonl(INADDR_ANY);
-  if (!host || host[0] == '\0') return CTTP_OK;
-  if (InetPtonA(AF_INET, host, &addr->sin_addr) != 1) return CTTP_EINVAL;
+static cttp_result listen_addr(char const* host, unsigned short port, struct sockaddr_storage* ss, int* len) {
+  *ss = (struct sockaddr_storage){};
+  bool v6 = host != CTTP_NULL && strchr(host, ':') != CTTP_NULL;
+  if (v6) {
+    struct sockaddr_in6* a = (struct sockaddr_in6*)ss;
+    a->sin6_family = AF_INET6;
+    a->sin6_port = htons(port);
+    if (InetPtonA(AF_INET6, host, &a->sin6_addr) != 1) return CTTP_EINVAL;
+    *len = (int)sizeof *a;
+    return CTTP_OK;
+  }
+  struct sockaddr_in* a = (struct sockaddr_in*)ss;
+  a->sin_family = AF_INET;
+  a->sin_port = htons(port);
+  a->sin_addr.s_addr = htonl(INADDR_ANY);
+  bool named = host != CTTP_NULL && host[0] != '\0';
+  if (named && InetPtonA(AF_INET, host, &a->sin_addr) != 1) return CTTP_EINVAL;
+  *len = (int)sizeof *a;
   return CTTP_OK;
+}
+
+static cttp_result dial_addr(cttp_ip ip, struct sockaddr_storage* ss, int* len) {
+  *ss = (struct sockaddr_storage){};
+  if (ip.family == 4) {
+    struct sockaddr_in* a = (struct sockaddr_in*)ss;
+    a->sin_family = AF_INET;
+    a->sin_port = htons(ip.port);
+    memcpy(&a->sin_addr, ip.bytes, 4);
+    *len = (int)sizeof *a;
+    return CTTP_OK;
+  }
+  if (ip.family == 6) {
+    struct sockaddr_in6* a = (struct sockaddr_in6*)ss;
+    a->sin6_family = AF_INET6;
+    a->sin6_port = htons(ip.port);
+    memcpy(&a->sin6_addr, ip.bytes, 16);
+    *len = (int)sizeof *a;
+    return CTTP_OK;
+  }
+  return CTTP_EINVAL;
 }
 
 bool cttp_net_init(void) {
@@ -64,31 +97,35 @@ int64_t cttp_net_ms(void) {
   return now.QuadPart * 1000 / freq.QuadPart;
 }
 
-static cttp_result listen_on(SOCKET s, struct sockaddr_in const* addr, int backlog) {
-  if (bind(s, (struct sockaddr const*)addr, (int)sizeof *addr) != 0) return CTTP_EPROTO;
+static cttp_result listen_on(SOCKET s, struct sockaddr_storage const* ss, int len, int backlog) {
+  if (bind(s, (struct sockaddr const*)ss, len) != 0) return CTTP_EPROTO;
   if (listen(s, backlog) != 0) return CTTP_EPROTO;
   return set_nonblocking(s);
 }
 
-static cttp_result connect_to(SOCKET s, struct sockaddr_in const* addr) {
-  if (connect(s, (struct sockaddr const*)addr, (int)sizeof *addr) != 0) return CTTP_EPROTO;
-  return set_nonblocking(s);
+static cttp_result connect_to(SOCKET s, struct sockaddr_storage const* ss, int len) {
+  if (set_nonblocking(s) != CTTP_OK) return CTTP_EPROTO;
+  if (connect(s, (struct sockaddr const*)ss, len) == 0) return CTTP_OK;
+  int err = WSAGetLastError();
+  bool pending = err == WSAEWOULDBLOCK || err == WSAEINPROGRESS || err == WSAEALREADY || err == WSAEINTR;
+  return pending ? CTTP_NEED_MORE : CTTP_EPROTO;
 }
 
 cttp_result cttp_net_listen(cttp_socket* out, cttp_addr addr, int backlog) {
   if (!out) return CTTP_EINVAL;
   out->handle = -1;
 
-  struct sockaddr_in sa;
-  cttp_result r = fill_addr(&sa, addr.host, addr.port);
+  struct sockaddr_storage ss;
+  int len = 0;
+  cttp_result r = listen_addr(addr.host, addr.port, &ss, &len);
   if (r != CTTP_OK) return r;
 
-  SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  SOCKET s = socket(ss.ss_family, SOCK_STREAM, IPPROTO_TCP);
   if (s == INVALID_SOCKET) return CTTP_EPROTO;
 
   BOOL one = 1;
   (void)setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (char const*)&one, (int)sizeof one);
-  if (listen_on(s, &sa, backlog) != CTTP_OK) {
+  if (listen_on(s, &ss, len, backlog) != CTTP_OK) {
     closesocket(s);
     return CTTP_EPROTO;
   }
@@ -96,22 +133,34 @@ cttp_result cttp_net_listen(cttp_socket* out, cttp_addr addr, int backlog) {
   return CTTP_OK;
 }
 
-cttp_result cttp_net_connect(cttp_socket* out, cttp_addr addr) {
-  if (!out || !addr.host || addr.host[0] == '\0') return CTTP_EINVAL;
+cttp_result cttp_net_connect(cttp_socket* out, cttp_ip addr) {
+  if (!out) return CTTP_EINVAL;
   out->handle = -1;
 
-  struct sockaddr_in sa;
-  cttp_result r = fill_addr(&sa, addr.host, addr.port);
+  struct sockaddr_storage ss;
+  int len = 0;
+  cttp_result r = dial_addr(addr, &ss, &len);
   if (r != CTTP_OK) return r;
 
-  SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  SOCKET s = socket(ss.ss_family, SOCK_STREAM, IPPROTO_TCP);
   if (s == INVALID_SOCKET) return CTTP_EPROTO;
-  if (connect_to(s, &sa) != CTTP_OK) {
+  r = connect_to(s, &ss, len);
+  if (r == CTTP_EPROTO) {
     closesocket(s);
-    return CTTP_EPROTO;
+    return r;
   }
   out->handle = (intptr_t)(uintptr_t)s;
-  return CTTP_OK;
+  return r;
+}
+
+cttp_result cttp_net_connected(cttp_socket sock) {
+  if (sock.handle < 0) return CTTP_EINVAL;
+  int err = 0;
+  int len = (int)sizeof err;
+  if (getsockopt(sock_of(sock), SOL_SOCKET, SO_ERROR, (char*)&err, &len) != 0) return CTTP_EPROTO;
+  if (err == 0) return CTTP_OK;
+  bool pending = err == WSAEWOULDBLOCK || err == WSAEINPROGRESS || err == WSAEALREADY || err == WSAEINTR;
+  return pending ? CTTP_NEED_MORE : CTTP_EPROTO;
 }
 
 cttp_result cttp_net_accept(cttp_socket listener, cttp_socket* out) {
@@ -195,8 +244,10 @@ int cttp_net_poll(cttp_poll_fd* fds, size_t count, int timeout_ms) {
 }
 
 unsigned short cttp_net_port(cttp_socket sock) {
-  struct sockaddr_in addr;
-  int len = (int)sizeof addr;
-  if (getsockname(sock_of(sock), (struct sockaddr*)&addr, &len) != 0) return 0;
-  return ntohs(addr.sin_port);
+  struct sockaddr_storage ss;
+  int len = (int)sizeof ss;
+  if (getsockname(sock_of(sock), (struct sockaddr*)&ss, &len) != 0) return 0;
+  if (ss.ss_family == AF_INET6) return ntohs(((struct sockaddr_in6 const*)&ss)->sin6_port);
+  if (ss.ss_family == AF_INET) return ntohs(((struct sockaddr_in const*)&ss)->sin_port);
+  return 0;
 }

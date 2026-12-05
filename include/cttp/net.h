@@ -95,19 +95,43 @@ void cttp_net_fini(void);
 [[nodiscard]] int64_t cttp_net_ms(void);
 
 /**
- * @brief Opens a listening socket.
- * @param addr  Address to bind; @c addr.port 0 picks a free port.
- * @return CTTP_OK, or what the platform reported.
+ * @brief Opens a listening socket, IPv4 or IPv6 depending on the literal.
+ * @param addr  Address to bind; @c addr.port 0 picks a free port, and a @c host
+ * that contains a colon is read as an IPv6 literal.
+ * @return CTTP_OK, CTTP_EINVAL for a host that is not a literal, or what the
+ * platform reported.
  */
 [[nodiscard]] cttp_result cttp_net_listen(cttp_socket* out, cttp_addr addr, int backlog);
 
 /**
+ * @brief Parses a numeric address: one family, then the other.
+ * @param text  An IPv4 or IPv6 literal, never a name.
+ * @param port  Stored in @p out, in host order.
+ * @return CTTP_OK, or CTTP_EINVAL for a name, an empty view or an embedded NUL,
+ * which inet_pton would stop at and read as a prefix.
+ */
+[[nodiscard]] cttp_result cttp_net_ip(cttp_str text, unsigned short port, cttp_ip* out);
+
+/**
  * @brief Opens a non-blocking client socket and starts connecting to @p addr.
  *
- * The connection is not complete on return: the socket is writable once it is, and
- * a transport's handshake then takes over.
+ * The connection may complete at once or later: the socket is handed out either
+ * way, poll reports it writable once the dial settles, and cttp_net_connected
+ * says which way it went.
+ * @return CTTP_OK when the connection is already up, CTTP_NEED_MORE while it is
+ * pending, CTTP_EPROTO when it failed at once (the socket is closed), CTTP_EINVAL
+ * for a family other than 4 or 6.
  */
-[[nodiscard]] cttp_result cttp_net_connect(cttp_socket* out, cttp_addr addr);
+[[nodiscard]] cttp_result cttp_net_connect(cttp_socket* out, cttp_ip addr);
+
+/**
+ * @brief Reports whether a pending dial succeeded, by reading SO_ERROR.
+ *
+ * Meaningful only after a poll reported the socket writable: a socket whose
+ * connect is still in flight reports no error either.
+ * @return CTTP_OK, CTTP_NEED_MORE, or CTTP_EPROTO when the dial failed.
+ */
+[[nodiscard]] cttp_result cttp_net_connected(cttp_socket sock);
 
 /**
  * @brief Accepts one pending connection.
@@ -147,6 +171,7 @@ void cttp_net_close(cttp_socket sock);
 
 /**
  * @brief The port a socket is bound to, which resolves a listen port of 0.
+ * @return 0 when the socket names no port, as an unbound one does.
  */
 [[nodiscard]] unsigned short cttp_net_port(cttp_socket sock);
 

@@ -72,7 +72,7 @@ static cttp_h2_hpack g_h2_hp;
 static bool client_open(cttp_server* srv, struct client* cl) {
   memset(cl, 0, sizeof *cl);
   cl->sock.handle = -1;
-  return cttp_net_connect(&cl->sock, (cttp_addr){"127.0.0.1", cttp_server_port(srv)}) == CTTP_OK;
+  return sup_dial(&cl->sock, "127.0.0.1", cttp_server_port(srv));
 }
 
 static bool pump(cttp_server* srv) {

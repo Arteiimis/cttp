@@ -48,7 +48,9 @@ A table of constants wants `CTTP_LIT_INIT` / `CTTP_NIL_INIT` instead of the two 
 ```c
 bool      cttp_net_init(void);  void cttp_net_fini(void);
 cttp_result cttp_net_listen(cttp_socket*, cttp_addr, int backlog);
-cttp_result cttp_net_connect(cttp_socket*, cttp_addr);
+cttp_result cttp_net_ip(cttp_str, unsigned short, cttp_ip*);
+cttp_result cttp_net_connect(cttp_socket*, cttp_ip);
+cttp_result cttp_net_connected(cttp_socket);
 cttp_result cttp_net_accept(cttp_socket, cttp_socket*);
 cttp_result cttp_net_recv(cttp_socket, char*, size_t, size_t*);
 cttp_result cttp_net_send(cttp_socket, cttp_str const*, size_t, size_t*);
@@ -57,7 +59,7 @@ int64_t   cttp_net_now(void);   int64_t cttp_net_ms(void);
 void      cttp_net_set_transport(cttp_transport const*);
 ```
 
-Sockets are non-blocking: `CTTP_NEED_MORE` means "ask poll", `CTTP_ECLOSED` means the peer closed in order. `cttp_net_send` takes up to `CTTP_NET_SLICES` borrowed views. The transport table is the seam a TLS context plugs into; `cttp_transport` is the only global state in the library, installed once per process.
+Sockets are non-blocking: `CTTP_NEED_MORE` means "ask poll", `CTTP_ECLOSED` means the peer closed in order. A dial is two steps: `cttp_net_connect` hands over the socket while the connection is still pending, poll reports it writable, and `cttp_net_connected` says which way it went. Addresses are numeric (`cttp_ip`, parsed by `cttp_net_ip`), because resolving a name is the caller's business. `cttp_net_send` takes up to `CTTP_NET_SLICES` borrowed views. The transport table is the seam a TLS context plugs into; `cttp_transport` is the only global state in the library, installed once per process.
 
 ## h2
 

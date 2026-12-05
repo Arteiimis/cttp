@@ -125,10 +125,18 @@ static cttp_server* start_server(size_t max_conns, bool big) {
 
 static size_t open_loads(cttp_server* srv, struct load* loads, size_t nconns) {
   unsigned short port = cttp_server_port(srv);
+  cttp_ip ip;
+  if (cttp_net_ip(CTTP_LIT("127.0.0.1"), port, &ip) != CTTP_OK) return 0;
   size_t ok = 0;
   for (size_t i = 0; i < nconns; i++) {
     loads[i].sock.handle = -1;
-    if (cttp_net_connect(&loads[i].sock, (cttp_addr){"127.0.0.1", port}) != CTTP_OK) break;
+    cttp_result r = cttp_net_connect(&loads[i].sock, ip);
+    while (r == CTTP_NEED_MORE) {
+      cttp_poll_fd fd = {.sock = loads[i].sock, .events = CTTP_POLL_WRITE};
+      if (cttp_net_poll(&fd, 1, 100) <= 0) break;
+      r = cttp_net_connected(loads[i].sock);
+    }
+    if (r != CTTP_OK) break;
     ok++;
   }
   return ok;

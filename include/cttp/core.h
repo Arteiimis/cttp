@@ -130,6 +130,16 @@ typedef struct cttp_addr {
   unsigned short port; /**< Port, in host order. */
 } cttp_addr;
 
+/**
+ * @brief A numeric address: what a dial takes once the caller has resolved a
+ * name, because resolving one is not this library's job.
+ */
+typedef struct cttp_ip {
+  unsigned short port;     /**< Port, in host order. */
+  unsigned char family;    /**< 4 or 6; 0 is "no address". */
+  unsigned char bytes[16]; /**< Network order; IPv4 uses the first four. */
+} cttp_ip;
+
 [[nodiscard]] bool cttp_eq(cttp_str a, cttp_str b);
 
 /**

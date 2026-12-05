@@ -63,7 +63,21 @@ uint32_t sup_rng(void) {
 bool sup_connect(cttp_server* srv, struct sup_client* cl) {
   memset(cl, 0, sizeof *cl);
   cl->sock.handle = -1;
-  return cttp_net_connect(&cl->sock, (cttp_addr){"127.0.0.1", cttp_server_port(srv)}) == CTTP_OK;
+  return sup_dial(&cl->sock, "127.0.0.1", cttp_server_port(srv));
+}
+
+bool sup_dial(cttp_socket* sock, char const* host, unsigned short port) {
+  cttp_ip ip;
+  if (cttp_net_ip(cttp_s(host), port, &ip) != CTTP_OK) return false;
+  cttp_result r = cttp_net_connect(sock, ip);
+  int64_t deadline = cttp_net_ms() + 5000;
+  while (r == CTTP_NEED_MORE && cttp_net_ms() < deadline) {
+    cttp_poll_fd fd = {.sock = *sock, .events = CTTP_POLL_WRITE};
+    int ready = cttp_net_poll(&fd, 1, 5);
+    if (ready < 0) return false;
+    if (ready > 0) r = cttp_net_connected(*sock);
+  }
+  return r == CTTP_OK;
 }
 
 size_t sup_write(cttp_server* srv, struct sup_client* cl, char const* data, size_t len) {
