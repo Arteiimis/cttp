@@ -127,7 +127,7 @@ xmake coverage --check        # add --html for build/coverage/html
 
 `--policies=build.ccache:n` is not optional. With the build cache on, xmake compiles a preprocessed translation unit whose name is not the source file, and llvm-cov then attributes the OpenSSL headers' inline bodies to `cttp_tls.c`: that file reports 16% and 670 "functions" instead of 90% and 12. Same code, wrong attribution.
 
-An instrumented build and a normal one do not share objects: `xmake f -c` clears the configuration and keeps the compiled files, so a `cttp.lib` built with `-fprofile-instr-generate` still references `__llvm_profile_runtime` after the next configure and `xmake nodeps` reports it as a platform symbol. Remove `build/` before going back.
+An instrumented build and a normal one do not share objects: `xmake f -c` clears the configuration and keeps the compiled files, so a `cttp.lib` built with `-fprofile-instr-generate` still references `__llvm_profile_runtime` after the next configure and `xmake audit` reports it as a platform symbol. Remove `build/` before going back.
 
 The gate is three rules. Every layer's lines and branches are above a floor stored in `plugins/coverage/xmake.lua`; the floors only go up, in the same commit that raises coverage. Every function defined in `src/**/*.c` ran at least once. And a layer that matched no source file at all is a failure rather than a quiet 100%, because that is what a mistyped path or an uninstrumented binary looks like. There is no allowlist: the function rule holds with nothing in it, so a name in it would only mean a function that nothing calls.
 

@@ -20,6 +20,10 @@ local CHECKS = {
   "doxygen",
 }
 
+local BUILD_CHECKS = {
+  "nodeps",
+}
+
 local function collect()
   local files, seen = {}, {}
   for _, pattern in ipairs(SCAN) do
@@ -44,19 +48,46 @@ end
 task("audit")
   set_category("plugin")
   set_menu {
-    usage = "xmake audit",
+    usage = "xmake audit [--source]",
     description = "Check the tree against the constraints this plugin codifies.",
-    options = {}
+    options = {
+      {nil, "source", "k", nil, "Check the tree only, without the constraints that read a built archive."}
+    }
   }
   on_run(function ()
+    import("core.base.option")
     local scan = import("audit.scan")
     local files = collect()
     if #files == 0 then
       raise("audit: no source file matched, so the globs are wrong")
     end
-    local ctx = { files = files, lines = {}, comments = {}, findings = {} }
-    ctx.note = function (file, line, message)
-      ctx.findings[#ctx.findings + 1] = string.format("%s:%d: %s", file, line, message)
+    local ctx = { files = files, lines = {}, comments = {}, artifacts = {}, findings = {}, infos = {} }
+    ctx.note = function (target, line, message)
+      if line then
+        ctx.findings[#ctx.findings + 1] = string.format("%s:%d: %s", target, line, message)
+      else
+        ctx.findings[#ctx.findings + 1] = string.format("%s: %s", target, message)
+      end
+    end
+    ctx.info = function (message)
+      ctx.infos[#ctx.infos + 1] = message
+    end
+    ctx.fail = function (message)
+      raise(message)
+    end
+    local source_only = option.get("source")
+    if not source_only then
+      local config = import("core.project.config")
+      config.load()
+      local builddir = config.builddir()
+      local found = os.files(path.join(builddir, "**/cttp.lib"))
+      if #found == 0 then
+        found = os.files(path.join(builddir, "**/libcttp.a"))
+      end
+      if #found == 0 then
+        raise("audit: no archive under " .. builddir .. ", so the build checks cannot run; build first, or pass --source")
+      end
+      ctx.artifacts = found
     end
     local headers = 0
     for _, file in ipairs(files) do
@@ -71,8 +102,17 @@ task("audit")
       ctx.comments[file] = comments
       ctx.lines[file] = lines
     end
+    local ran = #CHECKS
     for _, name in ipairs(CHECKS) do
       import("audit." .. name).run(ctx)
+    end
+    if source_only then
+      ctx.info("audit: skipped " .. table.concat(BUILD_CHECKS, ", ") .. " (--source)")
+    else
+      for _, name in ipairs(BUILD_CHECKS) do
+        import("audit." .. name).run(ctx)
+      end
+      ran = ran + #BUILD_CHECKS
     end
     if #ctx.findings > 0 then
       local shown = math.min(#ctx.findings, 40)
@@ -84,10 +124,13 @@ task("audit")
       end
       raise(string.format("audit: %d findings in %d files", #ctx.findings, #files))
     end
+    for _, message in ipairs(ctx.infos) do
+      print(message)
+    end
     print(string.format(
       "audit: %d files, %d public headers, %d checks, no findings",
       #files,
       headers,
-      #CHECKS
+      ran
     ))
   end)
