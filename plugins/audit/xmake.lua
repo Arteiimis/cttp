@@ -23,6 +23,7 @@ local CHECKS = {
   "cycles",
   "api",
   "conditions",
+  "platform",
 }
 
 local BUILD_CHECKS = {
