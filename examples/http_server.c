@@ -44,7 +44,7 @@ static size_t stream_read(void* ctx, char* dst, size_t cap) {
 }
 
 static bool reply(cttp_stream* s, unsigned status, cttp_str type, cttp_str body) {
-  cttp_reply r = {
+  cttp_message r = {
     .head = {.status = status, .content_type = type},
     .body = body,
   };
@@ -52,10 +52,10 @@ static bool reply(cttp_stream* s, unsigned status, cttp_str type, cttp_str body)
 }
 
 static void send_text(cttp_stream* s, unsigned status, char const* text, size_t len) {
-  cttp_reply r = {
+  cttp_message r = {
     .head = {.status = status, .content_type = CTTP_LIT("text/plain")},
     .body = {text, len},
-    .flags = CTTP_R_COPY,
+    .flags = CTTP_M_COPY,
   };
   (void)cttp_stream_reply(s, &r);
 }
@@ -75,7 +75,7 @@ static void on_request(void* user, cttp_stream* s) {
   }
   if (get && cttp_eq(req->path, CTTP_LIT("/stream"))) {
     g_stream_left = 1u << 20;
-    cttp_reply r = {
+    cttp_message r = {
       .head = {.status = 200, .content_type = CTTP_LIT("text/plain"), .len = CTTP_LEN_NONE},
       .source = {.ctx = CTTP_NULL, .read = stream_read},
     };

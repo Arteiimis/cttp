@@ -23,13 +23,13 @@ static void app_request(void* user, cttp_stream* s) {
   cttp_req const* req = cttp_stream_req(s);
   a->body_len = 0;
   if (cttp_eq(req->path, CTTP_LIT("/text"))) {
-    cttp_reply ok =
+    cttp_message ok =
       {.head = {.status = 200, .content_type = CTTP_LIT("text/plain")}, .body = CTTP_LIT("hello")};
     CHECK(cttp_stream_reply(s, &ok));
     return;
   }
   if (cttp_eq(req->path, CTTP_LIT("/echo"))) return;
-  cttp_reply missing =
+  cttp_message missing =
     {.head = {.status = 404, .content_type = CTTP_LIT("text/plain")}, .body = CTTP_LIT("no")};
   CHECK(cttp_stream_reply(s, &missing));
 }
@@ -49,7 +49,7 @@ static void app_body(void* user, cttp_stream* s, cttp_str span, bool last) {
   if (!last) return;
   cttp_req const* req = cttp_stream_req(s);
   if (!cttp_eq(req->path, CTTP_LIT("/echo"))) return;
-  cttp_reply r = {
+  cttp_message r = {
     .head = {.status = 200, .content_type = CTTP_LIT("text/plain")},
     .body = {a->body, a->body_len},
   };

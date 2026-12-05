@@ -66,7 +66,7 @@ cttp_result cttp_h2_feed(cttp_h2_conn*, char const*, size_t, size_t*);
 void       cttp_h2_pump(cttp_h2_conn*);
 size_t     cttp_h2_pending(cttp_h2_conn*, cttp_str*, size_t);
 void       cttp_h2_sent(cttp_h2_conn*, size_t);
-bool       cttp_h2_reply(cttp_h2_conn*, cttp_h2_stream*, cttp_reply const*);
+bool       cttp_h2_reply(cttp_h2_conn*, cttp_h2_stream*, cttp_message const*);
 bool       cttp_h2_put_ctl(cttp_writer*, cttp_h2_ctl const*);
 cttp_result cttp_h2_hpack_get(cttp_h2_hpack_ctx*);
 cttp_req const* cttp_h2_stream_req(cttp_h2_stream const*);
@@ -89,7 +89,7 @@ void        cttp_tls_attach(void);
 ```c
 cttp_result cttp_server_open(cttp_server**, cttp_server_config const*);
 bool        cttp_server_poll(cttp_server*, int timeout_ms);   /* timeout is an upper bound */
-bool        cttp_stream_reply(cttp_stream*, cttp_reply const*);
+bool        cttp_stream_reply(cttp_stream*, cttp_message const*);
 size_t      cttp_stream_space(cttp_stream const*);
 cttp_req const* cttp_stream_req(cttp_stream const*);
 void        cttp_stream_set_user(cttp_stream*, void*);
@@ -100,7 +100,7 @@ void        cttp_server_close(cttp_server*);
 | body shape | set | bytes valid until |
 | --- | --- | --- |
 | borrowed | `reply.body` | `on_finish` |
-| copied | `reply.body` + `CTTP_R_COPY` | the call returns |
+| copied | `reply.body` + `CTTP_M_COPY` | the call returns |
 | streamed | `reply.source.read` | it returns 0, or the exchange dies |
 
 A streamed body declares no length on h1 (`head.len` must be `CTTP_LEN_NONE`, which means chunked); h2 takes an exact total and resets the stream when the source produces a different number of bytes.
@@ -109,10 +109,10 @@ A copied body has to fit the space `cttp_stream_space` reports: when it does not
 
 ```c
 /* copied: the bytes may go away when the call returns */
-  cttp_reply r = {
+  cttp_message r = {
     .head = {.status = 200, .content_type = CTTP_LIT("text/plain")},
     .body = {line, (size_t)n},
-    .flags = CTTP_R_COPY,
+    .flags = CTTP_M_COPY,
   };
   (void)cttp_stream_reply(s, &r);
 
@@ -120,7 +120,7 @@ A copied body has to fit the space `cttp_stream_space` reports: when it does not
 static size_t read_body(void* ctx, char* dst, size_t cap) { /* 0 ends the body */ }
 
 static void on_request_streaming(void* user, cttp_stream* s) {
-  cttp_reply r = {
+  cttp_message r = {
     .head = {.status = 200, .content_type = CTTP_LIT("application/octet-stream"),
              .len = CTTP_LEN_NONE},          /* chunked on h1, no length on h2 */
     .source = {.ctx = nullptr, .read = read_body},

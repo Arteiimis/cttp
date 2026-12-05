@@ -17,7 +17,7 @@ static char BIG_BODY[64 * 1024];
 
 static void on_request(void* user, cttp_stream* s) {
   (void)user;
-  cttp_reply r = {
+  cttp_message r = {
     .head = {.status = 200, .content_type = CTTP_LIT("application/json")},
     .body = {.data = BODY, .len = sizeof BODY - 1},
   };
@@ -26,7 +26,7 @@ static void on_request(void* user, cttp_stream* s) {
 
 static void on_request_big(void* user, cttp_stream* s) {
   (void)user;
-  cttp_reply r = {
+  cttp_message r = {
     .head = {.status = 200, .content_type = CTTP_LIT("application/octet-stream")},
     .body = {.data = BIG_BODY, .len = sizeof BIG_BODY},
   };

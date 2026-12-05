@@ -209,7 +209,7 @@ static bool conn_pump_source(struct cttp_conn* c) {
   return true;
 }
 
-static bool conn_reply_put(struct cttp_conn* c, cttp_reply const* r) {
+static bool conn_reply_put(struct cttp_conn* c, cttp_message const* r) {
   if (!c || c->state == CTTP_CONN_IDLE || !c->have_request || c->stream.responded) return false;
   if (r->head.status < 100 || r->head.status > 599) return false;
   if (r->head.field_count > 0 && !r->head.fields) return false;
@@ -239,7 +239,7 @@ static bool conn_reply_put(struct cttp_conn* c, cttp_reply const* r) {
 
   conn_reply* entry = &c->replies[c->reply_count - 1];
   if (!bodyless && r->body.len > 0) {
-    if (r->flags & CTTP_R_COPY) {
+    if (r->flags & CTTP_M_COPY) {
       cttp_writer w;
       cttp_writer_init(&w, c->out + c->out_len, c->out_cap - c->out_len);
       if (!cttp_put(&w, r->body.data, r->body.len)) {
@@ -295,7 +295,7 @@ cttp_proto cttp_conn_proto(cttp_conn const* c) {
   return c && c->h2_mode ? CTTP_PROTO_H2 : CTTP_PROTO_H1;
 }
 
-bool cttp_stream_reply(cttp_stream* s, cttp_reply const* r) {
+bool cttp_stream_reply(cttp_stream* s, cttp_message const* r) {
   if (!s || !r || !s->conn) return false;
   if (s->h2) return cttp_h2_reply(s->conn->h2, s->h2, r);
   return conn_reply_put(s->conn, r);

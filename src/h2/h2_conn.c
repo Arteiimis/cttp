@@ -399,7 +399,7 @@ static bool put_reply_head(
   return cttp_h2_frame_commit(w, &f);
 }
 
-bool cttp_h2_reply(cttp_h2_conn* c, cttp_h2_stream* s, cttp_reply const* r) {
+bool cttp_h2_reply(cttp_h2_conn* c, cttp_h2_stream* s, cttp_message const* r) {
   if (!c || !s || !r || s->responded || s->reset) return false;
   if (s->state != CTTP_H2_ST_OPEN && s->state != CTTP_H2_ST_HALF_REMOTE) return false;
   if (r->head.field_count > 0 && !r->head.fields) return false;
@@ -416,7 +416,7 @@ bool cttp_h2_reply(cttp_h2_conn* c, cttp_h2_stream* s, cttp_reply const* r) {
     declared = r->body.len;
   }
 
-  bool copy = !streaming && (r->flags & CTTP_R_COPY) != 0 && !bodyless;
+  bool copy = !streaming && (r->flags & CTTP_M_COPY) != 0 && !bodyless;
   if (copy && r->body.len > 0 && !r->body.data) return false;
 
   if (copy) {
@@ -602,7 +602,7 @@ static cttp_result handle_continuation(cttp_h2_conn* c, cttp_h2_frame const* f) 
 }
 
 static void reply_500(cttp_h2_conn* c, cttp_h2_stream* s) {
-  cttp_reply r = {
+  cttp_message r = {
     .head =
       {
         .status = 500,
@@ -610,7 +610,7 @@ static void reply_500(cttp_h2_conn* c, cttp_h2_stream* s) {
         .len = 12,
       },
     .body = CTTP_LIT("no response\n"),
-    .flags = CTTP_R_COPY,
+    .flags = CTTP_M_COPY,
   };
   (void)cttp_h2_reply(c, s, &r);
 }

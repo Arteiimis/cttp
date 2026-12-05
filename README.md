@@ -78,7 +78,7 @@ One handler, both protocols:
 ```c
 static void on_request(void* user, cttp_stream* s) {
   (void)user;
-  cttp_reply r = {
+  cttp_message r = {
     .head = {.status = 200, .content_type = CTTP_LIT("text/plain")},
     .body = CTTP_LIT("hi\n"),
   };
@@ -100,7 +100,7 @@ int main(void) {
 
 `cttp_stream_proto` and `cttp_stream_id` say which exchange it is, and `cttp_stream_reply` dispatches to whichever layer owns the stream. One thread owns one `cttp_server`, and nothing in the library locks.
 
-A reply carries its body one of three ways: `body`, borrowed and valid until `on_finish`; `body` with `CTTP_R_COPY`, copied before the call returns and so bounded by `cttp_stream_space`; or `source`, pulled one output buffer at a time, so a 10 MB body costs the memory of a 1 KB one. Which ones fit where is in [`docs/api.md`](docs/api.md).
+A reply carries its body one of three ways: `body`, borrowed and valid until `on_finish`; `body` with `CTTP_M_COPY`, copied before the call returns and so bounded by `cttp_stream_space`; or `source`, pulled one output buffer at a time, so a 10 MB body costs the memory of a 1 KB one. Which ones fit where is in [`docs/api.md`](docs/api.md).
 
 TLS is a context plugged under the socket layer, and ALPN then picks the protocol:
 

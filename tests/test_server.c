@@ -67,7 +67,7 @@ static void app_close(void* user, cttp_conn* c) {
 }
 
 static bool reply(cttp_stream* s, unsigned status, cttp_str type, cttp_str body, unsigned flags) {
-  cttp_reply r = {
+  cttp_message r = {
     .head = {.status = status, .content_type = type},
     .body = body,
     .flags = flags,
@@ -113,9 +113,9 @@ static void app_request(void* user, cttp_stream* s) {
   if (cttp_eq(req->path, CTTP_LIT("/rollback"))) {
     static char big[4000];
     size_t before = cttp_stream_space(s);
-    (void)reply(s, 200, CTTP_LIT("text/plain"), (cttp_str){big, sizeof big}, CTTP_R_COPY);
+    (void)reply(s, 200, CTTP_LIT("text/plain"), (cttp_str){big, sizeof big}, CTTP_M_COPY);
     CHECK_U64(cttp_stream_space(s), before);
-    CHECK(reply(s, 200, CTTP_LIT("text/plain"), CTTP_LIT("fits"), CTTP_R_COPY));
+    CHECK(reply(s, 200, CTTP_LIT("text/plain"), CTTP_LIT("fits"), CTTP_M_COPY));
     size_t after = cttp_stream_space(s);
     CHECK(after < before);
     CHECK(before - after > 4 && before - after <= before);
@@ -134,7 +134,7 @@ static void app_request(void* user, cttp_stream* s) {
       200,
       CTTP_LIT("text/plain"),
       (cttp_str){scratch, n > 0 ? (size_t)n : 0},
-      CTTP_R_COPY
+      CTTP_M_COPY
     );
     return;
   }
@@ -143,7 +143,7 @@ static void app_request(void* user, cttp_stream* s) {
       {CTTP_LIT("Set-Cookie"), CTTP_LIT("a=1")},
       {CTTP_LIT("X-Test"), CTTP_LIT("yes")},
     };
-    cttp_reply r = {
+    cttp_message r = {
       .head =
         {.status = 200,
          .content_type = CTTP_LIT("text/plain"),
@@ -164,7 +164,7 @@ static void app_request(void* user, cttp_stream* s) {
   }
   if (cttp_eq(req->path, CTTP_LIT("/stream"))) {
     g_stream_left = STREAM_BODY;
-    cttp_reply r = {
+    cttp_message r = {
       .head =
         {.status = 200, .content_type = CTTP_LIT("application/octet-stream"), .len = CTTP_LEN_NONE},
       .source = {.ctx = CTTP_NULL, .read = stream_read},

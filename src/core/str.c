@@ -103,6 +103,7 @@ cttp_str cttp_result_name(cttp_result r) {
     case CTTP_ENOSPC      : return CTTP_LIT("CTTP_ENOSPC");
     case CTTP_EINVAL      : return CTTP_LIT("CTTP_EINVAL");
     case CTTP_ECLOSED     : return CTTP_LIT("CTTP_ECLOSED");
+    case CTTP_ETIMEDOUT   : return CTTP_LIT("CTTP_ETIMEDOUT");
   }
   return CTTP_LIT("CTTP_EUNKNOWN");
 }

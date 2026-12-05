@@ -12,9 +12,9 @@
 #include "cttp/port.h"
 
 #define CTTP_VERSION_MAJOR 0
-#define CTTP_VERSION_MINOR 4
+#define CTTP_VERSION_MINOR 5
 #define CTTP_VERSION_PATCH 0
-#define CTTP_VERSION_STRING "0.4.0"
+#define CTTP_VERSION_STRING "0.5.0"
 
 #if CTTP_MSVC_C23
   #define CTTP_HEADERS_DEFAULT ((size_t)32)
@@ -70,7 +70,8 @@ typedef enum cttp_result CTTP_ENUM_INT {
   CTTP_EOVERFLOW = 6,    /**< A value does not fit the type it would be stored in. */
   CTTP_ENOSPC = 7,       /**< The write buffer is full. */
   CTTP_EINVAL = 8,
-  CTTP_ECLOSED = 9       /**< The peer closed the connection in order. */
+  CTTP_ECLOSED = 9,      /**< The peer closed the connection in order. */
+  CTTP_ETIMEDOUT = 10    /**< A deadline the caller set ran out. */
 } cttp_result;
 
 /**
@@ -446,24 +447,27 @@ typedef struct cttp_source {
 } cttp_source;
 
 enum CTTP_ENUM_UINT {
-  CTTP_R_COPY = 1 << 0 /**< Copy the body into the connection buffer; borrow it otherwise. */
+  CTTP_M_COPY = 1 << 0 /**< Copy the body into the connection buffer; borrow it otherwise. */
 };
 
 /**
- * @brief One reply value for every transport: HTTP/1.1, HTTP/2 and HTTP/3 consume
- * the same struct.
+ * @brief One message in either direction: HTTP/1.1, HTTP/2 and HTTP/3 consume the
+ * same struct.
  *
- * Three body shapes: a borrowed view (the default), a copy (CTTP_R_COPY) or a pull
+ * A server fills it as a reply and a client as a request; nothing here has a
+ * direction, which is why there is one type and not two.
+ *
+ * Three body shapes: a borrowed view (the default), a copy (CTTP_M_COPY) or a pull
  * source (a non-null @c source.read, which wins over @c body). For a one-shot body
  * leave @c head.len at 0 and let the server fill it in from @c body.len; for a
  * source set @c head.len to CTTP_LEN_NONE (chunked on h1, no Content-Length on h2)
  * or to the exact total.
  */
-typedef struct cttp_reply {
+typedef struct cttp_message {
   cttp_head head;
-  cttp_str body; /**< One-shot body, borrowed unless CTTP_R_COPY. */
+  cttp_str body; /**< One-shot body, borrowed unless CTTP_M_COPY. */
   cttp_source source;
   unsigned flags;
-} cttp_reply;
+} cttp_message;
 
 #endif

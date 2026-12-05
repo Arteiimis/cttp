@@ -43,7 +43,7 @@ static bool g_check_access;
 static cttp_str g_reply = {.data = "ok", .len = 2};
 
 static bool respond(cttp_h2_stream* s, unsigned status, cttp_str body, unsigned flags) {
-  cttp_reply r = {
+  cttp_message r = {
     .head = {.status = status, .content_type = CTTP_LIT("text/plain")},
     .body = body,
     .flags = flags,
@@ -78,7 +78,7 @@ static void on_request(void* user, cttp_h2_stream* s) {
     CHECK(cttp_h2_stream_slot(s) < STREAMS);
   }
   if (g_source_reply) {
-    cttp_reply r = {
+    cttp_message r = {
       .head =
         {.status = 200, .content_type = CTTP_LIT("application/octet-stream"), .len = CTTP_LEN_NONE},
       .source = {.ctx = CTTP_NULL, .read = src_read},
@@ -88,10 +88,10 @@ static void on_request(void* user, cttp_h2_stream* s) {
   if (g_copy_in_request) {
     char scratch[64];
     memcpy(scratch, "copied", 6);
-    cttp_reply r = {
+    cttp_message r = {
       .head = {.status = 200, .content_type = CTTP_LIT("text/plain")},
       .body = {.data = g_copy_len > sizeof scratch ? g_copy_text : scratch, .len = g_copy_len},
-      .flags = CTTP_R_COPY,
+      .flags = CTTP_M_COPY,
     };
     g_copy_ok = cttp_h2_reply(g_conn, s, &r);
   }

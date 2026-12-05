@@ -307,7 +307,7 @@ void cttp_h2_close(cttp_h2_conn* c);
  * fit in one frame.
  * @return False when the stream is already answered or cannot take a reply.
  */
-[[nodiscard]] bool cttp_h2_reply(cttp_h2_conn* c, cttp_h2_stream* s, cttp_reply const* r);
+[[nodiscard]] bool cttp_h2_reply(cttp_h2_conn* c, cttp_h2_stream* s, cttp_message const* r);
 
 uint32_t cttp_h2_stream_id(cttp_h2_stream const* s);
 

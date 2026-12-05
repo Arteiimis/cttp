@@ -866,8 +866,8 @@ TEST(method_queries, "core") {
 }
 
 TEST(error_names, "core") {
-  cttp_str names[10];
-  for (unsigned r = 0; r <= 9; r++) {
+  cttp_str names[11];
+  for (unsigned r = 0; r <= 10; r++) {
     names[r] = cttp_result_name((cttp_result)r);
     CHECK(names[r].len > 5);
     CHECK(memcmp(names[r].data, "CTTP_", 5) == 0);

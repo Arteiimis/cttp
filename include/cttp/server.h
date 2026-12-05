@@ -65,7 +65,7 @@ typedef struct cttp_stats {
   unsigned long long recvs;
   unsigned long long sends;
   unsigned long long replies;
-  unsigned long long copied; /**< Bodies copied for CTTP_R_COPY. */
+  unsigned long long copied; /**< Bodies copied for CTTP_M_COPY. */
 } cttp_stats;
 
 /**
@@ -145,14 +145,14 @@ void cttp_stream_set_user(cttp_stream* s, void* user);
  * @brief Answers one request with the shared reply value, the same call on h1 and
  * h2 with no protocol branch.
  *
- * A borrowed body stays valid until on_finish. CTTP_R_COPY copies it into the
+ * A borrowed body stays valid until on_finish. CTTP_M_COPY copies it into the
  * connection buffer, so it may be freed on return, bounded by cttp_stream_space.
  * A source is pulled as the connection drains, so any body size works in constant
  * memory: chunked on h1, a DATA stream on h2. A HEAD request or a status without a
  * body declares the length and sends no body.
  * @return False when nothing was queued, in which case the handler may answer again.
  */
-[[nodiscard]] bool cttp_stream_reply(cttp_stream* s, cttp_reply const* r);
+[[nodiscard]] bool cttp_stream_reply(cttp_stream* s, cttp_message const* r);
 
 /**
  * @brief Bytes a copied reply may use for head and body together.
