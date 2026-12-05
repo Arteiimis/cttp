@@ -10,6 +10,7 @@ option_end()
 
 set_toolchains(get_config("cttp_toolchain"))
 
+add_moduledirs("plugins")
 add_plugindirs("plugins")
 
 rule("cttp.warnings")
