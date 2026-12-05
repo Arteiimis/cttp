@@ -35,11 +35,11 @@ local function core_objects()
 end
 
 local function member_of(line)
-  return line:match("^%s*([%w_%.%-]+):%s*$") or line:match("^%s*%S+%(([^%)]+)%):%s*$")
+  return line:match("^%s*([%w_%.%-/\\]+):%s*$") or line:match("^%s*%S+%(([^%)]+)%):%s*$")
 end
 
 local function object_of(member)
-  local name = member:gsub("%.obj$", ""):gsub("%.o$", "")
+  local name = (member:match("[^/\\]+$") or member):gsub("%.obj$", ""):gsub("%.o$", "")
   return (name:gsub("%.c$", ""))
 end
 
