@@ -827,8 +827,10 @@ TEST(padded_headers, "h2") {
   CHECK_RESULT(feed(buf, len), CTTP_OK);
   CHECK(g_requests == 1);
 
-  /* more padding than there are bytes left */
-  payload[0] = (char)250;
+  /* more padding than there are bytes left: a pad length of 250, which does
+     not fit a signed char, so it is narrowed from an int on purpose */
+  int pad_len = 250;
+  payload[0] = (char)pad_len;
   memcpy(payload + 1, block, block_len);
   CHECK(start());
   CHECK(handshake());

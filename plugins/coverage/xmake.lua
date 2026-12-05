@@ -63,9 +63,15 @@ task("coverage")
       raise("coverage: llvm-profdata and llvm-cov must be on PATH")
     end
 
-    local bins = os.files("build/**/tests.exe")
-    if #bins == 0 then bins = os.files("build/**/tests") end
-    if #bins == 0 then raise("coverage: build the tests first (xmake -y)") end
+    -- The directory this project is configured for, so a tree built with
+    -- -o build-cov is measured instead of whatever sits in build/.
+    local config = import("core.project.config")
+    config.load()
+    local builddir = config.builddir()
+
+    local bins = os.files(path.join(builddir, "**/tests.exe"))
+    if #bins == 0 then bins = os.files(path.join(builddir, "**/tests")) end
+    if #bins == 0 then raise("coverage: no test binary under " .. builddir .. "; run xmake -y") end
     if #bins > 1 then
       -- More than one configuration on disk: take the newest and say so. The
       -- wrong one cannot pass silently, because the data checks below reject a
@@ -75,12 +81,12 @@ task("coverage")
     end
     local bin = path.absolute(bins[1])
 
-    local raw = os.files("build/coverage/*.profraw")
+    local raw = os.files(path.join(builddir, "coverage/*.profraw"))
     if #raw == 0 then
       raise("coverage: no profile data; run the suite with\n"
-        .. "  LLVM_PROFILE_FILE=$PWD/build/coverage/%p.profraw xmake run tests")
+        .. "  LLVM_PROFILE_FILE=$PWD/" .. builddir .. "/coverage/%p.profraw xmake run tests")
     end
-    local merged = path.absolute("build/coverage/tests.profdata")
+    local merged = path.absolute(path.join(builddir, "coverage/tests.profdata"))
     local merge_args = {"merge", "-sparse"}
     for _, file in ipairs(raw) do table.insert(merge_args, path.absolute(file)) end
     table.insert(merge_args, "-o")
@@ -200,7 +206,7 @@ task("coverage")
     if html then
       os.tryrm("build/coverage/html")
       os.execv(cov, {"show", bin, "-instr-profile=" .. merged,
-        "-format=html", "-output-dir=" .. path.absolute("build/coverage/html"), "src"})
+        "-format=html", "-output-dir=" .. path.absolute(path.join(builddir, "coverage/html")), "src"})
       print("coverage: html in build/coverage/html/index.html")
     end
   end)

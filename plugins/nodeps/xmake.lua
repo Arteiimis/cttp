@@ -16,14 +16,20 @@ task("nodeps")
       ["__security_cookie"] = true, ["__security_check_cookie"] = true,
       ["__GSHandlerCheck"] = true
     }
-    -- Every archive the build produced, not just the first: a build directory
-    -- that still holds another configuration (an instrumented debug tree next to
-    -- a release one) would otherwise have its verdict decided by whichever path
-    -- sorts first - here a stale debug cttp.lib, which references
-    -- __llvm_profile_runtime and turned this check red for the wrong reason.
-    local libs = os.files("build/**/cttp.lib")
-    if #libs == 0 then libs = os.files("build/**/libcttp.a") end
-    if #libs == 0 then raise("cttp: build the library first") end
+    -- Every archive in the build directory the project is configured for, not
+    -- just the first, and not whatever happens to sit in build/: a tree that
+    -- still holds another configuration (an instrumented debug build next to a
+    -- release one) would otherwise have its verdict decided by whichever path
+    -- sorts first - that was a stale debug cttp.lib referencing
+    -- __llvm_profile_runtime, which turned this check red for the wrong reason.
+    -- A custom build directory (-o build-msvc) has to be looked at instead of
+    -- build/, or this quietly judges a tree nobody is working in.
+    local config = import("core.project.config")
+    config.load()
+    local builddir = config.builddir()
+    local libs = os.files(path.join(builddir, "**/cttp.lib"))
+    if #libs == 0 then libs = os.files(path.join(builddir, "**/libcttp.a")) end
+    if #libs == 0 then raise("cttp: no archive under " .. builddir .. "; build the library first") end
 
     -- llvm-nm keeps the MSVC and the POSIX output shapes identical; GNU nm is
     -- the fallback for a Linux box without LLVM tools installed. The lookup is
