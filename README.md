@@ -2,7 +2,7 @@
 
 [![ci](https://github.com/Arteiimis/cttp/actions/workflows/ci.yml/badge.svg)](https://github.com/Arteiimis/cttp/actions/workflows/ci.yml)
 
-Zero-copy HTTP/1.1 and HTTP/2 in C23: a parser that never allocates, a server that calls `poll` on one thread, five layers you can link one at a time.
+Zero-copy HTTP/1.1 and HTTP/2 in C23: a parser that never allocates, a server that calls `poll` on one thread, and TLS as the only dependency outside the C library.
 
 | layer | header | what it does |
 | --- | --- | --- |
@@ -12,11 +12,11 @@ Zero-copy HTTP/1.1 and HTTP/2 in C23: a parser that never allocates, a server th
 | tls | `tls.h` | OpenSSL behind a transport table; the layers above never mention it |
 | server | `server.h` | h1 and h2 on one port, keep-alive, pipelining, flow control, timeouts, `400/413/431/501/505` |
 
-The archives are named for their headers and pull the ones before them: `cttp_h2` needs `cttp`, `cttp_server` needs `cttp_net` and `cttp_h2`. A program that never creates a TLS context never links OpenSSL, and the core archive names no platform symbol at all.
+One archive holds every layer but TLS, which is the only part that needs OpenSSL: a program that never creates a TLS context never links it. The core layer names no platform symbol at all, and that is the socket layer's job.
 
 `#include <cttp/cttp.h>` is the whole API in one include. The layer headers above are for a translation unit that should see less: each includes `cttp/core.h` and nothing else from the library, so including one never drags in another, and none of them reaches back to the entry.
 
-Out of scope: HTTP/3, DNS, compression, URL decoding, trailers, server push, and an HTTP client, routing, cookies or multipart. The parser is symmetric (`cttp_res_parse`), so a client is a thin layer on `cttp_net`.
+Out of scope: HTTP/3, DNS, compression, URL decoding, trailers, server push, and an HTTP client, routing, cookies or multipart. The parser is symmetric (`cttp_res_parse`), so a client is a thin layer over `net.h`.
 
 What each layer calls, what it costs and whose memory you are touching: [`docs/api.md`](docs/api.md).
 
@@ -120,8 +120,8 @@ Without a context, `http2` means h2c by prior knowledge.
 ## Build
 
 ```sh
-xmake                        # five libraries, the tests, and every public header compiled on its own
-xmake run tests              # all 100, in about 2.5 s
+xmake                        # the library alone: two archives, nothing else
+xmake run tests              # build and run all 100, in about 2.5 s
 xmake run http_server 8099   # h1 and h2c; add tests/cert.pem tests/key.pem for TLS
 xmake audit                  # the gates: comments, layout, include graph, api doc, conditions, symbols
 ```

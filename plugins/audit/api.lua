@@ -111,10 +111,7 @@ end
 
 local ARCHIVE = {
   cttp = true,
-  cttp_net = true,
-  cttp_h2 = true,
   cttp_tls = true,
-  cttp_server = true,
 }
 
 function run(ctx)

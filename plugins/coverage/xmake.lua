@@ -46,7 +46,7 @@ task("coverage")
 
     local bins = os.files(path.join(builddir, "**/tests.exe"))
     if #bins == 0 then bins = os.files(path.join(builddir, "**/tests")) end
-    if #bins == 0 then raise("coverage: no test binary under " .. builddir .. "; run xmake -y") end
+    if #bins == 0 then raise("coverage: no test binary under " .. builddir .. "; build it with xmake run tests") end
     if #bins > 1 then
       table.sort(bins, function (a, b) return os.mtime(a) > os.mtime(b) end)
       print("coverage: using " .. bins[1] .. " out of " .. #bins .. " test binaries")

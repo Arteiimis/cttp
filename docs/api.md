@@ -4,13 +4,15 @@ One page per layer: what to include, what to call, and whose memory you are touc
 
 Every signature on this page is compared against the headers by `xmake audit`, so a drifted line fails the build rather than the reader. The prose is not checked, and the page is a selection: the headers document every function.
 
-| layer | archive | header | include when |
-| --- | --- | --- | --- |
-| core | `cttp` | `cttp/core.h` | parsing or composing HTTP/1.1 bytes |
-| platform | `cttp_net` | `cttp/net.h` | you want sockets and a clock |
-| h2 | `cttp_h2` | `cttp/h2.h` | h2 frames above your own transport |
-| tls | `cttp_tls` | `cttp/tls.h` | TLS under the socket layer |
-| server | `cttp_server` | `cttp/server.h` | you want a server, not a layer |
+| layer | header | include when |
+| --- | --- | --- |
+| core | `cttp/core.h` | parsing or composing HTTP/1.1 bytes |
+| platform | `cttp/net.h` | you want sockets and a clock |
+| h2 | `cttp/h2.h` | h2 frames above your own transport |
+| tls | `cttp/tls.h` | TLS under the socket layer |
+| server | `cttp/server.h` | you want a server, not a layer |
+
+One archive, `cttp`, holds every layer but TLS; `cttp_tls` is separate because OpenSSL is the only dependency outside the C library.
 
 Each layer header includes `cttp/core.h` and nothing else from the library, so including two of them never pulls in a third and none of them reaches back to an entry point. `cttp/cttp.h` is that entry: one include for the whole API, while the five headers above stay available to a translation unit that should see less than everything.
 

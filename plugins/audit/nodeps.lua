@@ -26,30 +26,62 @@ local function in_path(name)
   return nil
 end
 
+local function core_objects()
+  local names = {}
+  for _, file in ipairs(os.files("src/core/*.c")) do
+    names[(path.filename(file):gsub("%.c$", ""))] = true
+  end
+  return names
+end
+
+local function member_of(line)
+  return line:match("^%s*([%w_%.%-]+):%s*$") or line:match("^%s*%S+%(([^%)]+)%):%s*$")
+end
+
+local function object_of(member)
+  local name = member:gsub("%.obj$", ""):gsub("%.o$", "")
+  return (name:gsub("%.c$", ""))
+end
+
 function run(ctx)
   local nm = in_path("llvm-nm") or in_path("nm")
   if not nm then
     ctx.fail("audit: neither llvm-nm nor nm is on PATH")
   end
+  local core = core_objects()
   for _, archive in ipairs(ctx.artifacts) do
     local text = os.iorunv(nm, { "--undefined-only", path.absolute(archive) })
-    local lines, seen, unexpected = 0, {}, {}
+    local objects, symbols, seen, unexpected = 0, 0, {}, {}
+    local inside = false
     for line in text:gmatch("[^\n]+") do
-      lines = lines + 1
-      local symbol = line:match("^%s+U%s+(%S+)%s*$")
-      if symbol and not symbol:startswith("cttp_") and not ALLOWED[symbol] and not seen[symbol] then
-        seen[symbol] = true
-        unexpected[#unexpected + 1] = symbol
+      local member = member_of(line)
+      if member then
+        inside = core[object_of(member)] == true
+        if inside then
+          objects = objects + 1
+        end
+      else
+        local symbol = line:match("^%s+U%s+(%S+)%s*$")
+        if symbol and inside then
+          symbols = symbols + 1
+          if not symbol:startswith("cttp_") and not ALLOWED[symbol] and not seen[symbol] then
+            seen[symbol] = true
+            unexpected[#unexpected + 1] = symbol
+          end
+        end
       end
     end
-    if lines == 0 then
-      ctx.fail("audit: " .. nm .. " produced no output for " .. archive)
+    if objects == 0 then
+      ctx.fail("audit: no core object among the members of " .. archive .. ", so the layer this checks cannot be found")
     end
     for _, symbol in ipairs(unexpected) do
-      ctx.note(archive, nil, 'unexpected platform symbol "' .. symbol .. '"')
+      ctx.note(archive, nil, 'the core layer names "' .. symbol .. '", which is not the C library')
     end
     if #unexpected == 0 then
-      ctx.info(string.format("nodeps: %d undefined symbols in %s, none outside the C library", lines, archive))
+      ctx.info(string.format(
+        "nodeps: %d core objects, %d undefined symbols, none outside the C library (%s)",
+        objects, symbols, archive
+      ))
     end
   end
 end

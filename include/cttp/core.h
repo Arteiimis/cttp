@@ -12,9 +12,9 @@
 #include "cttp/port.h"
 
 #define CTTP_VERSION_MAJOR 0
-#define CTTP_VERSION_MINOR 3
+#define CTTP_VERSION_MINOR 4
 #define CTTP_VERSION_PATCH 0
-#define CTTP_VERSION_STRING "0.3.0"
+#define CTTP_VERSION_STRING "0.4.0"
 
 #if CTTP_MSVC_C23
   #define CTTP_HEADERS_DEFAULT ((size_t)32)

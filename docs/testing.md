@@ -6,6 +6,8 @@ Status: one binary, `tests`, with one macro per test and a tag selector on the c
 
 `tests/xmake.lua` builds `tests` from `tests/*.c`: the harness, `main.c` and one file per suite. `main.c` names no test and no file, so a new `tests/foo.c` adds a suite without touching the build or any list.
 
+`tests` is not a default target: `xmake` builds the two archives and nothing else, and `xmake run tests` builds what it runs. The same target also compiles `tests/headers/*.c`, one translation unit per public header that includes that header and nothing else, so a header that cannot stand on its own fails here rather than in a user's build. Those files declare no test; they exist to be compiled.
+
 ```sh
 xmake run tests                      every test, 100 of them, about 2.5 s
 xmake run tests --tag=tls            what the tag names
@@ -119,7 +121,6 @@ xmake f -c -y -m debug --policies=build.ccache:n \
   --cflags="-fprofile-instr-generate -fcoverage-mapping" \
   --ldflags="-fprofile-instr-generate"
 rm -rf build          # objects built without the flags are not rebuilt in place
-xmake -y
 mkdir -p build/coverage
 LLVM_PROFILE_FILE=$PWD/build/coverage/%p.profraw xmake run tests
 xmake coverage --check        # add --html for build/coverage/html
