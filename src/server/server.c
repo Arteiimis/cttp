@@ -474,9 +474,9 @@ static enum conn_step conn_read_body(cttp_server* srv, struct cttp_conn* c) {
     char const* data = c->buf + body_at;
     size_t avail = c->have - body_at;
     cttp_result r = cttp_body_next(&c->dec, data, avail, &used, &span);
+    c->body_used += used;
 
     if (r == CTTP_OK) {
-      c->body_used += used;
       c->body_total += span.len;
       if (c->body_total > srv->cfg.max_body) {
         return conn_error(c, 413) ? CONN_CONTINUE : CONN_CLOSE;

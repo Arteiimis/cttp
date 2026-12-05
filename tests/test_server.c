@@ -407,6 +407,34 @@ TEST(chunked_body, "server,net") {
   cttp_server_close(srv);
 }
 
+TEST(chunked_keep_alive, "server,net") {
+  cttp_server* srv = start_server(test_cfg());
+  CHECK(srv != CTTP_NULL);
+  if (!srv) return;
+
+  sup_client cl;
+  sup_reply r;
+  CHECK(sup_connect(srv, &cl));
+  CHECK(SEND(
+    srv,
+    &cl,
+    "POST /echo HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n"
+    "3\r\nabc\r\n2\r\nde"
+  ));
+  CHECK(SEND(srv, &cl, "\r\n0\r\n\r\n"));
+  CHECK(client_next(srv, &cl, &r));
+  CHECK(r.status == 200);
+  CHECK(r.body_len == 5 && memcmp(r.body, "abcde", 5) == 0);
+
+  CHECK(SEND(srv, &cl, "GET /text HTTP/1.1\r\nHost: h\r\n\r\n"));
+  CHECK(client_next(srv, &cl, &r));
+  CHECK(r.status == 200);
+  CHECK(r.body_len == 5 && memcmp(r.body, "hello", 5) == 0);
+
+  sup_close(&cl);
+  cttp_server_close(srv);
+}
+
 TEST(continue, "server,net") {
   cttp_server* srv = start_server(test_cfg());
   CHECK(srv != CTTP_NULL);
