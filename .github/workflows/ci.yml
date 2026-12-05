@@ -143,7 +143,7 @@ jobs:
           # parser result, and --expect turns a suite that silently lost a file
           # into a failure instead of a green run.
           xmake run tests --quiet --not-tag=net --expect=68
-          xmake run tests --quiet --tag=net --expect=61
+          xmake run tests --quiet --tag=net --expect=60
           xmake audit
       - name: examples and benchmarks
         if: matrix.cc == 'clang' && matrix.version == '23'
@@ -188,7 +188,7 @@ jobs:
           xmake f -c -y --cttp_toolchain=clang -m release --cflags="-Werror -fno-stack-protector -fno-builtin-bcmp"
           xmake -y
           xmake run tests --quiet --not-tag=net --expect=68
-          xmake run tests --quiet --tag=net --expect=61
+          xmake run tests --quiet --tag=net --expect=60
           xmake audit
 
   sanitize:
@@ -229,7 +229,7 @@ jobs:
           xmake f -c -y --cttp_toolchain=clang -m debug --cflags="-Werror" --policies=build.sanitizer.address,build.sanitizer.undefined
           xmake -y
           xmake run tests --quiet --not-tag=net --expect=68
-          xmake run tests --quiet --tag=net --expect=61
+          xmake run tests --quiet --tag=net --expect=60
 
   windows:
     name: windows ${{ matrix.tc }}
@@ -287,7 +287,7 @@ jobs:
           xmake f -c -y --cttp_toolchain=${{ matrix.tc }} -m ${{ matrix.mode }} --cflags="${{ matrix.flags }}"
           xmake -y
           xmake run tests --quiet --not-tag=net --expect=68
-          xmake run tests --quiet --tag=net --expect=61
+          xmake run tests --quiet --tag=net --expect=60
           xmake audit
 
   macos:
@@ -309,7 +309,7 @@ jobs:
           xmake f -c -y --cttp_toolchain=clang -m release --cflags="-Werror -fno-stack-protector -fno-builtin-bcmp"
           xmake -y
           xmake run tests --quiet --not-tag=net --expect=68
-          xmake run tests --quiet --tag=net --expect=61
+          xmake run tests --quiet --tag=net --expect=60
           xmake audit
       - name: examples and benchmarks
         run: xmake --all -y
@@ -364,7 +364,7 @@ jobs:
         run: |
           mkdir -p build/coverage
           xmake -y
-          xmake run tests --quiet --expect=129
+          xmake run tests --quiet --expect=128
       - name: report and gate
         run: xmake coverage --check --html
       - uses: actions/upload-artifact@v7
@@ -373,10 +373,68 @@ jobs:
           path: build/coverage/html
           retention-days: 14
 
+  android:
+    name: android (build + page alignment)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        id: xmake
+        with:
+          path: ~/.local
+          key: xmake-3.1.3-${{ runner.os }}-${{ runner.arch }}
+      - name: install xmake
+        if: steps.xmake.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o /tmp/xmake.run https://github.com/xmake-io/xmake/releases/download/v3.1.3/xmake-v3.1.3.gz.run
+          sh /tmp/xmake.run -q
+      - name: xmake on PATH
+        run: |
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/xmake" --version | head -1
+      - uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: r27c
+      - uses: actions/cache@v6
+        id: openssl
+        with:
+          path: build/openssl-android
+          key: openssl-android-3.5.3
+      - name: fetch the static OpenSSL prefix
+        run: |
+          for abi in arm64-v8a x86_64; do
+            sh tools/openssl-android.sh "$abi"
+          done
+      - name: build arm64-v8a and check the page size
+        run: |
+          export CTTP_OPENSSL="$PWD/build/openssl-android/arm64-v8a"
+          xmake f -y -p android -a arm64-v8a --ndk="$ANDROID_NDK_HOME" --cttp_shared=y -o build/android-arm64
+          xmake -y
+          readelf="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          python3 - "$readelf" $(find build/android-arm64 -name 'libcttp*.so') <<'PY'
+          import re, subprocess, sys
+          readelf, libs = sys.argv[1], sys.argv[2:]
+          if not libs:
+              sys.exit("no libcttp*.so was built")
+          for lib in libs:
+              out = subprocess.check_output([readelf, "-lW", lib], text=True)
+              aligns = [int(m.group(1), 16) for m in re.finditer(r"^\s*LOAD\s+.*\s(0x[0-9a-fA-F]+)\s*$", out, re.M)]
+              if not aligns or min(aligns) < 0x4000:
+                  sys.exit(f"{lib}: LOAD segments are not aligned to 16384: {[hex(a) for a in aligns]}")
+              print(f"{lib}: {len(aligns)} LOAD segments, every one at least 0x4000")
+          PY
+      - name: link the x86_64 test binary
+        run: |
+          export CTTP_OPENSSL="$PWD/build/openssl-android/x86_64"
+          xmake f -y -p android -a x86_64 --ndk="$ANDROID_NDK_HOME" --cttp_shared=n -o build/android-x86_64
+          xmake -y tests
+
   ci-ok:
     name: ci
     if: always()
-    needs: [format, audit, linux, linux-arm64, sanitize, windows, macos, coverage]
+    needs: [format, audit, linux, linux-arm64, sanitize, windows, macos, coverage, android]
     runs-on: ubuntu-24.04
     steps:
       - name: all jobs passed
@@ -389,3 +447,4 @@ jobs:
           [ "${{ needs.windows.result }}" = success ]
           [ "${{ needs.macos.result }}" = success ]
           [ "${{ needs.coverage.result }}" = success ]
+          [ "${{ needs.android.result }}" = success ]

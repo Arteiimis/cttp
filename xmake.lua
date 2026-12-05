@@ -8,7 +8,16 @@ option("cttp_toolchain")
   set_values("clang", "gcc", "msvc")
 option_end()
 
-set_toolchains(get_config("cttp_toolchain"))
+option("cttp_shared")
+  set_default(false)
+  set_description("Build the libraries as shared objects, for a platform that consumes a .so.")
+option_end()
+
+if not is_plat("android") then
+  set_toolchains(get_config("cttp_toolchain"))
+end
+
+local kind = get_config("cttp_shared") == true and "shared" or "static"
 
 add_moduledirs("plugins")
 add_plugindirs("plugins")
@@ -33,11 +42,14 @@ rule("cttp.warnings")
 local openssl = os.getenv("CTTP_OPENSSL")
 
 target("cttp")
-  set_kind("static")
+  set_kind(kind)
   add_rules("cttp.warnings")
   add_includedirs("include", {public = true})
   add_headerfiles("include/(cttp/*.h)")
   add_files("src/core/*.c", "src/h2/*.c", "src/net/net_common.c", "src/server/*.c", "src/client/*.c")
+  if is_plat("android") then
+    add_ldflags("-Wl,-z,max-page-size=16384", "-Wl,-z,common-page-size=16384", {force = true})
+  end
   if is_plat("windows") then
     add_files("src/net/net_winsock.c")
     add_syslinks("ws2_32", {public = true})
@@ -46,11 +58,14 @@ target("cttp")
   end
 
 target("cttp_tls")
-  set_kind("static")
+  set_kind(kind)
   add_rules("cttp.warnings")
   add_includedirs("include", {public = true})
   add_files("src/tls/*.c")
   add_deps("cttp")
+  if is_plat("android") then
+    add_ldflags("-Wl,-z,max-page-size=16384", "-Wl,-z,common-page-size=16384", {force = true})
+  end
   if is_plat("windows") then
     on_load(function (target)
       if not openssl then
