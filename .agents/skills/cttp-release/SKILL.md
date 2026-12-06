@@ -1,6 +1,6 @@
 ---
 name: cttp-release
-description: Cut a cttp release: bump the version in core.h, write the changelog section, tag it, and let the release pipeline publish. Use for 发版 / 发一版 / 发布 cttp / cut a release / 打 tag / bump version / 写 changelog / release notes / xmake release, and for questions about how cttp's 发布流程 works or what belongs in its changelog.
+description: "Cut a cttp release: bump the version in core.h, write the changelog section, tag it, and let the release pipeline publish. Use for 发版 / 发一版 / 发布 cttp / cut a release / 打 tag / bump version / 写 changelog / release notes / xmake release, and for questions about how cttp's 发布流程 works or what belongs in its changelog."
 ---
 
 ## When to Use
