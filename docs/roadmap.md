@@ -45,7 +45,7 @@ When it lands, the loser of the race has its socket closed and its address remem
 
 ## R4: Android device tier in CI
 
-The build is proven on every pull request: `libcttp.so` links for arm64 against a pinned static OpenSSL, the test binary links for x86_64, and CI asserts that every LOAD segment of the shared library is aligned to sixteen kilobytes. Nothing runs.
+The build is proven on every pull request: `libcttp.so` links for arm64 against a pinned static OpenSSL, the test binary links for x86_64, and CI asserts the page alignment the loader demands. Nothing runs.
 
 Running is the missing half, and it needs a device or an emulator: the dynamic loader and bionic's socket behaviour are both invisible to a link step.
 
@@ -61,7 +61,7 @@ There is no "Unreleased" section: a section appears when its tag does, so a vers
 
 What a version promises is source compatibility and what ships is source, so this row closes without a binary artifact; artifacts per toolchain are [R6](#r6-binary-release-artifacts).
 
-The row closes on the first published release, not on the workflow that would publish one: until a tag has produced its archives and its body, the pipeline is a claim, and the run that releases 0.5.0 is the evidence.
+The row closes on the first published release, not on the workflow that would publish one: until a tag has produced its archives and its body, the pipeline is a claim, and the release that closes this row is the evidence.
 
 ## R6: Binary release artifacts
 

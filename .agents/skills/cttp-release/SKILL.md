@@ -31,7 +31,7 @@ The gate enforces the shape, so match it: newest section on top, heading `## [x.
 1. Run `xmake audit` and get it green before touching the version. The `changelog` check holds `CTTP_VERSION_*` in `include/cttp/core.h` to the newest `## [x.y.z] - YYYY-MM-DD` heading in `CHANGELOG.md`; a bare version bump is already red here.
 2. Pick the bump by SemVer, remembering the tree is still 0.y.z: new declarations are `minor`, fixes that add none are `patch`, removing or reshaping a declaration is `major`. No leading zeros anywhere.
 3. In one commit on `main`, do both halves: make `CTTP_VERSION_MAJOR/MINOR/PATCH` and `CTTP_VERSION_STRING` in `include/cttp/core.h` agree, and put the new section at the top of `CHANGELOG.md` with today's date, written by the rules above. Done when `xmake audit` prints `no findings` again.
-4. Build and run the suite on the commit you are about to tag: `xmake f -c -y`, `xmake -y`, `xmake run tests --quiet --expect=136`. If the case count changed, update `--expect` in `.github/workflows/ci.yml` (68+68) and in `release.yml` (136) in the same commit — a lower printed count is a regression even when the run passes.
+4. Build and run the suite on the commit you are about to tag: `xmake f -c -y`, `xmake -y`, `xmake run tests --quiet`. If the case count changed, update the `--expect` values in `.github/workflows/ci.yml` and `release.yml` in the same commit — a lower printed count is a regression even when the run passes.
 5. Push `main`: `git push origin main`. There is no pull request here; the release run itself waits for the `ci` check-run on the commit it is about to publish, so a red push cannot ship — it fails the release instead.
 6. Wait for that `ci` to finish green before tagging (`gh run list --workflow=ci.yml --commit $(git rev-parse HEAD) --json conclusion`). Tagging earlier works because the pipeline polls, but a red `ci` then leaves a pushed tag pointing at a commit that cannot publish.
 7. Tag the release commit, annotated and lowercase: `git tag -a v<version> -m "cttp <version>"`. The tag must sit on a commit `origin/main` carries, because the workflow re-checks ancestry.
@@ -40,7 +40,7 @@ The gate enforces the shape, so match it: newest section on top, heading `## [x.
 
 ## Pitfalls
 
-- Bare long task flags do not parse on this xmake (3.1.3): write `xmake release --notes=y`.
+- Bare long task flags do not parse on the pinned xmake: write `xmake release --notes=y`.
 - The root scope of `xmake.lua` has no `io`, `import` or `pcall`, so the version cannot be read there; the `cttp.version` rule reads `core.h` in `on_load`, which is where `set_version` gets its value. Keep version handling inside that rule.
 - `--cttp_shared=y` names the file `libcttp.so.<major>` (semver major == soname major) through `set_version(v, {soname = true})`. Windows DLLs have no soname, and a shared build there does not link at all (nothing is `__declspec(dllexport)`), which is why CI builds static on Windows.
 - The archives are built with `git archive` and `gzip -9n`, so a published checksum can be recomputed from the tag. Publish assets through the pipeline; replacing them by hand breaks that.
@@ -49,7 +49,7 @@ The gate enforces the shape, so match it: newest section on top, heading `## [x.
 
 ## Verification
 
-1. `xmake audit` prints `10 checks, no findings`.
+1. `xmake audit` ends with `no findings`.
 2. `xmake release` prints the single success line naming the tag, HEAD and the changelog date.
 3. `xmake release --notes=y` prints the section body ending in the `**Full changelog**` line, and that text is exactly what the release page will show.
 4. After the tag push, `gh release view v<version> --json assets --jq '.assets[].name'` lists `cttp-<version>.tar.gz`, `cttp-<version>.zip` and `SHA256SUMS`, and `cd dist && sha256sum -c SHA256SUMS` passes on a downloaded copy.

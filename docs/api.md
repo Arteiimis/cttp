@@ -1,8 +1,8 @@
 # API cheat sheet
 
-One page per layer: what to include, what to call, and whose memory you are touching. The rule that runs through all five layers is the same one: a `cttp_str` is borrowed bytes, valid until the owner says otherwise, and nothing is copied unless a call name says `COPY`.
+One page per layer: what to include, what to call, and whose memory you are touching. The rule that runs through every layer is the same one: a `cttp_str` is borrowed bytes, valid until the owner says otherwise, and nothing is copied unless a call name says `COPY`.
 
-Every signature on this page is compared against the headers by `xmake audit`, so a drifted line fails the build rather than the reader. The prose is not checked, and the page is a selection: the headers document every function.
+Every signature on this page is compared against the headers, and every number against the source, by `xmake audit`, so a drifted line fails the build rather than the reader. The prose is not, and the page is a selection: the headers document every function.
 
 | layer | header | include when |
 | --- | --- | --- |
@@ -15,7 +15,7 @@ Every signature on this page is compared against the headers by `xmake audit`, s
 
 One archive, `cttp`, holds every layer but TLS; `cttp_tls` is separate because OpenSSL is the only dependency outside the C library.
 
-Each layer header includes `cttp/core.h` and nothing else from the library, so including two of them never pulls in a third and none of them reaches back to an entry point. `cttp/cttp.h` is that entry: one include for the whole API, while the five headers above stay available to a translation unit that should see less than everything.
+Each layer header includes `cttp/core.h` and nothing else from the library, so including two of them never pulls in a third and none of them reaches back to an entry point. `cttp/cttp.h` is that entry: one include for the whole API, while those headers stay available to a translation unit that should see less than everything.
 
 ## core
 
@@ -168,6 +168,8 @@ static void on_request_streaming(void* user, cttp_stream* s) {
 ```
 
 Answer once: from `on_request` when there is no body, otherwise from the `on_body` call whose `last` is true. `on_finish` is the only place that releases per-exchange state, because it also fires for aborted exchanges.
+
+A request the server will not serve is answered before the handler sees it: a head it cannot parse, a body over `max_body`, more headers than `max_header`, an unknown transfer coding or an unsupported version leave as `400`, `413`, `431`, `501` and `505`, and a stalled request or reader as `408`.
 
 Replies are written in batches of up to 16 per `send`, and replies on one connection are serialized, so a slow reader delays only its own pipeline. A streamed reply owns the connection until its last chunk is queued: pipelining pauses behind a source and resumes with the next request.
 

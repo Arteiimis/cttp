@@ -6,15 +6,13 @@ Status: one binary, `tests`, with one macro per test and a tag selector on the c
 
 `tests/xmake.lua` builds `tests` from `tests/*.c`: the harness, `main.c` and one file per suite. `main.c` names no test and no file, so a new `tests/foo.c` adds a suite without touching the build or any list.
 
-`tests` is not a default target: `xmake` builds the two archives and nothing else, and `xmake run tests` builds what it runs. The same target also compiles `tests/headers/*.c`, one translation unit per public header that includes that header and nothing else, so a header that cannot stand on its own fails here rather than in a user's build. Those files declare no test; they exist to be compiled.
+`tests` is not a default target: `xmake` builds the libraries and nothing else, and `xmake run tests` builds what it runs. The same target also compiles `tests/headers/*.c`, one translation unit per public header that includes that header and nothing else, so a header that cannot stand on its own fails here rather than in a user's build. Those files declare no test; they exist to be compiled.
 
 ```sh
-xmake run tests                      every test, 100 of them, about 2.5 s
+xmake run tests                      every test
 xmake run tests --tag=tls            what the tag names
 xmake run tests --list-tags          the vocabulary, with counts
 ```
-
-The binary itself takes 1.3 s of that; the rest is xmake starting up and rebuilding nothing.
 
 The binary links every layer, TLS included, so the OpenSSL runtime DLLs must be reachable when *any* test runs, not just the TLS ones. `cttp_tls` supplies the link flags; the DLL directory comes from `CTTP_OPENSSL`, which has no default and must be set on Windows, and is added to `PATH` through `add_runenvs` on the `tests` target, because runenvs do not inherit from a dependency.
 
@@ -30,7 +28,7 @@ TEST(parse, "h2") {
 }
 ```
 
-`TEST(name, tags)` defines the function, a descriptor holding the name, the tags, the file, the line and the suite, and a hook that appends the descriptor to the registry. The hook runs before `main`: a constructor where the compiler has them, an entry in `.CRT$XCU` where it is MSVC. Both are what C++ static initialisation compiles to, so neither is exotic; `tests/harness.h` picks one in eight lines and `#error`s on a compiler with neither.
+`TEST(name, tags)` defines the function, a descriptor holding the name, the tags, the file, the line and the suite, and a hook that appends the descriptor to the registry. The hook runs before `main`: a constructor where the compiler has them, an entry in `.CRT$XCU` where it is MSVC. Both are what C++ static initialisation compiles to, so neither is exotic; `tests/harness.h` picks one and `#error`s on a compiler with neither.
 
 Registration order is link order, which is the compiler's choice, so `prepare()` sorts the registry by file and line before anything runs. A run therefore always executes, and prints, in source order.
 
@@ -38,13 +36,14 @@ Tags are mandatory: `TEST(name, "")` compiles, but the run refuses it at startup
 
 ## 3. Tags
 
-The vocabulary is closed, seven tags, one bit each in `TAG_NAMES` (`tests/harness.c`):
+The vocabulary is closed, one bit each in `TAG_NAMES` (`tests/harness.c`):
 
 | tag | meaning |
 | --- | --- |
 | `core` | the h1 parser, writers and body decoder: bytes in, bytes out |
 | `h2` | frames, HPACK and the connection state machine, no socket |
 | `server` | the h1/h2 server loop, keep-alive, pipelining, timeouts |
+| `client` | the pooled client: dial, TLS, deadlines, per-call callbacks |
 | `tls` | OpenSSL behind the transport table, ALPN |
 | `net` | the test binds a socket, so it needs a network stack |
 | `fuzz` | randomised input against an invariant, tens of thousands of rounds |
@@ -54,7 +53,7 @@ A tag outside this list is a usage error, and adding one is a one-line change to
 
 The table above explains what each bit means. `TAG_NAMES` in `tests/harness.c` is the vocabulary itself, and `xmake run tests --list-tags` prints the current count for every tag, so the two cannot drift into disagreeing about what exists.
 
-`--not-tag=net` is the useful one during development: no socket is opened and the run drops from 1.3 s to 0.09 s, which is the fastest way to check the parsers.
+`--not-tag=net` is the useful one during development: no socket is opened, so the parsers answer in the time it takes the binary to start, which is the fastest way to check them.
 
 ## 4. Command line
 
@@ -92,7 +91,7 @@ Exit codes: `0` every selected test passed, `1` at least one check failed, `2` t
 
 Tests inside one file share that state, so they must not depend on each other's leftovers. Nothing else is shared: each test builds its own server or parses its own bytes.
 
-`tests/cert.pem` and `tests/key.pem` are fixtures of the same kind: a self-signed certificate for `DNS:localhost` and `IP:127.0.0.1`, valid until November 2036, committed with its private key so the TLS suite runs without a setup step. The key protects nothing and is good for nothing but this directory. When the dates start to matter, regenerate the pair and commit the result:
+`tests/cert.pem` and `tests/key.pem` are fixtures of the same kind: a self-signed certificate for `DNS:localhost` and `IP:127.0.0.1`, committed with its private key so the TLS suite runs without a setup step. The key protects nothing and is good for nothing but this directory. When the dates start to matter, regenerate the pair and commit the result:
 
 ```sh
 openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=localhost" \
@@ -130,14 +129,14 @@ xmake coverage --check        # add --html for build/coverage/html
 
 An instrumented build and a normal one do not share objects: `xmake f -c` clears the configuration and keeps the compiled files, so a `cttp.lib` built with `-fprofile-instr-generate` still references `__llvm_profile_runtime` after the next configure and `xmake audit` reports it as a platform symbol. Remove `build/` before going back.
 
-The gate is three rules. Every layer's lines and branches are above a floor stored in `plugins/coverage/xmake.lua`; the floors only go up, in the same commit that raises coverage. Every function defined in `src/**/*.c` ran at least once. And a layer that matched no source file at all is a failure rather than a quiet 100%, because that is what a mistyped path or an uninstrumented binary looks like. There is no allowlist: the function rule holds with nothing in it, so a name in it would only mean a function that nothing calls.
+The gate has three parts. Every layer's lines and branches are above a floor stored in `plugins/coverage/xmake.lua`; the floors only go up, in the same commit that raises coverage. Every function defined in `src/**/*.c` ran at least once. And a layer that matched no source file at all is a failure rather than a quiet 100%, because that is what a mistyped path or an uninstrumented binary looks like. There is no allowlist: the function rule holds with nothing in it, so a name in it would only mean a function that nothing calls.
 
 The profile is measured on one configuration (clang, debug, SSE2 available). Merging a `-mno-sse2` profile into it changes CFG hashes, so that row keeps testing without reporting coverage.
 
-Two limits are deliberate. There is no per-test isolation: a crash takes the run with it, so CI runs the suite in two steps, `--not-tag=net` and then `--tag=net`, and a crash in the socket layer still reports the parser result. And nothing is parallel or forked for a timeout, because Windows has no fork and the binary is done in 1.3 s; `--tag` is the blast-radius tool when a test hangs.
+Two limits are deliberate. There is no per-test isolation: a crash takes the run with it, so CI runs the suite in two steps, `--not-tag=net` and then `--tag=net`, and a crash in the socket layer still reports the parser result. And nothing is parallel or forked for a timeout, because Windows has no fork and the binary returns quickly; `--tag` is the blast-radius tool when a test hangs.
 
-The clock is the one source of flake: `idle_timeout`, `slow_reader` and `stream_source` wait for real milliseconds. What they wait for is named (`TEST_IDLE_MS`, `TEST_READ_MS`) and the derived bounds come from those, though the socket helpers still carry one fixed five-second deadline, which is a limit on a hang rather than a timing assumption. `--repeat=20` on the slow tags is how a test that only fails under load is found by hand: `xmake run tests --tag=slow --repeat=20` runs the same selection twenty times and reports the accumulated checks.
+The clock is the one source of flake: `idle_timeout`, `slow_reader` and `stream_source` wait for real milliseconds. What they wait for is named (`TEST_IDLE_MS`, `TEST_READ_MS`) and the derived bounds come from those, though the socket helpers still carry one fixed deadline, which is a limit on a hang rather than a timing assumption. `--repeat=20` on the slow tags is how a test that only fails under load is found by hand: `xmake run tests --tag=slow --repeat=20` runs the same selection twenty times and reports the accumulated checks.
 
 ## 8. What the harness does not do
 
-No allocation: the registry is a static array of pointers, capped at `HARNESS_TESTS` (320), and exceeding it is a startup error, not a silent drop. No per-test isolation: a crash takes the run with it, which is what the old per-suite binaries did too, only wider - `--tag` narrows the blast radius, and section 7 says why that stands. No parallelism, no reporter plugins, no config files: the exit code is the verdict and the printed lines are the report, as before.
+No allocation: the registry is a static array of pointers, capped at `HARNESS_TESTS`, and exceeding it is a startup error, not a silent drop. No per-test isolation: a crash takes the run with it, which is what the old per-suite binaries did too, only wider - `--tag` narrows the blast radius, and section 7 says why that stands. No parallelism, no reporter plugins, no config files: the exit code is the verdict and the printed lines are the report, as before.

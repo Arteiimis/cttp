@@ -11,6 +11,11 @@ Minimal, general, composable HTTP primitives, and on them a server and a client 
 - Doxygen on a public header carries what the declaration cannot: ownership, lifetime, units, sentinels, which of two adjacent error codes applies. A sentence that renames the identifier is silence.
 - Prose in `*.md`: one line per paragraph, English throughout.
 
+## Documentation
+
+- A page carries what the tree cannot: why a thing is the way it is, what it costs, what a caller must never do, and the failure they will see. A number, a default, a count, a status code, a checklist, an algorithm's steps or a struct's layout already lives in `include/`, `src/`, `tests/` or the workflows, so a page names the thing — `cttp_server_config`, `--list-tags`, the `changelog` check — and the reader looks there.
+- The test for a sentence is whether a constant can falsify it: change one number in the tree and a copy turns false while a page that states the reason still reads true. Two kinds of page earn the exception. A record of what a run produced — a `CHANGELOG.md` section, a benchmark baseline — states numbers no tree carries. And `docs/api.md` states the defaults, limits and status codes a caller acts on, because an `xmake audit` check compares every one of them with the tree on every run.
+
 ## Ask first
 
 Three edits outlive the change that makes them: state the case and wait for a yes before the diff.

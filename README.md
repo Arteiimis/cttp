@@ -12,7 +12,7 @@ Start with `#include <cttp/cttp.h>` to pull in the whole API. For tighter transl
 | h2 | `cttp/h2.h` | HTTP/2 frames, HPACK, and multiplexed stream state; no socket I/O |
 | platform | `cttp/net.h` | non-blocking sockets, `poll`, and clock |
 | tls | `cttp/tls.h` | OpenSSL behind a transport table |
-| server | `cttp/server.h` | single-threaded h1 and h2 server on one port (`400/413/431/501/505`) |
+| server | `cttp/server.h` | single-threaded h1 and h2 server on one port |
 | client | `cttp/client.h` | pooled HTTP/1.1 client with dial, TLS, deadlines, and per-call callbacks |
 
 Archive `cttp` holds every layer except `cttp_tls` (OpenSSL), so binaries without TLS never link OpenSSL.
@@ -114,26 +114,26 @@ if (!cttp_head_put(&w, &h)) { /* w.err: CTTP_ENOSPC or CTTP_EINVAL */ }
 
 `phr_parse_request` vs `cttp_req_parse` (`clang -O3`, Ryzen 7 5800H / Windows 11); `cttp_req_parse` also checks TE/CL framing, chunked/keep-alive, `expect_continue`, and splits path/query in the same pass.
 
-| input | picohttpparser | cttp 0.2.0 |
+| input | picohttpparser | cttp |
 | --- | ---: | ---: |
-| request line only, 46 B | 32.4 ns | **25.2 ns** |
-| 8 headers, 284 B | 136 ns | **185 ns** |
-| 31 headers, 745 B | 399 ns | **481 ns** |
+| request line only, 46 B | 32.4 ns | **18.7 ns** |
+| 8 headers, 284 B | 136.1 ns | **133.0 ns** |
+| 31 headers, 745 B | 398.8 ns | **328.9 ns** |
 
-The picohttpparser column predates 0.2.0, when `cttp_req_parse` gained full head-boundary scanning (`CTTP_NEED_MORE`); see [`bench/BASELINE.md`](bench/BASELINE.md) for like-for-like and server benchmarks.
+The numbers are the ones measured in [`bench/BASELINE.md`](bench/BASELINE.md), which carries the full set, the server's per-request cost and the commands that produced them. picohttpparser finds structure and rejects control bytes; cttp does the same plus framing decisions and the target split, so the comparison runs a superset against a subset.
 
 ## Build
 
 ```sh
 xmake                        # build cttp and cttp_tls archives
-xmake run tests              # build and run all 128 tests (~3 s)
+xmake run tests              # build and run every test
 xmake run http_server 8099   # h1 and h2c; pass tests/cert.pem tests/key.pem for TLS
-xmake audit                  # layout, include graph, doc sync, symbol and comment gates
+xmake audit                  # every mechanical rule, in one pass
 ```
 
 Use `xmake --all` for examples and benchmarks; see [`docs/testing.md`](docs/testing.md) for `--tag`, `--list`, and `xmake coverage --check`.
 
-- **Toolchains**: C23 (`clang >= 19`, `gcc >= 14`, or `MSVC >= 19.5x`). Default is `clang`; switch with `xmake f --cttp_toolchain=gcc|msvc`. On macOS, install `brew install llvm` (Apple Clang lacks C23 `constexpr`). On MSVC C mode, use `CTTP_NULL` instead of `nullptr` and expect `sizeof(cttp_method) == 4`.
+- **Toolchains**: C23 (`clang >= 19`, `gcc >= 14`, or `MSVC >= 19.5x`). Default is `clang`; switch with `xmake f --cttp_toolchain=gcc|msvc`. On macOS, install `brew install llvm` (Apple Clang lacks C23 `constexpr`). On MSVC C mode, use `CTTP_NULL` instead of `nullptr`.
 - **OpenSSL**: POSIX links system `ssl`/`crypto`, while Windows (and Homebrew `openssl@3` on macOS) uses `CTTP_OPENSSL` pointing to an OpenSSL install (`include/openssl` and `lib/VC/x64/MD/libssl.lib` on Windows, e.g. `setx CTTP_OPENSSL C:/OpenSSL-Win64`). The `tests` binary links every layer, so OpenSSL DLLs must be on `PATH`.
 - **Vendoring**: each layer lives in `src/<layer>/` plus its header in `include/cttp/`.
 
