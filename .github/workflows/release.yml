@@ -34,7 +34,6 @@ concurrency:
 
 jobs:
   verify:
-    name: the tag, the version and the ci that proved it
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -43,7 +42,7 @@ jobs:
           # All history and every remote branch: the ancestry check below reads
           # origin/main, and git archive needs the commit itself.
           fetch-depth: 0
-      - name: the tag names the version the tree declares
+      - name: tag and version
         run: |
           set -euo pipefail
           version=$(awk '/^#define CTTP_VERSION_(MAJOR|MINOR|PATCH) /{printf "%s%s", sep, $3; sep="."}' include/cttp/core.h)
@@ -66,7 +65,7 @@ jobs:
             echo "the tag points at a commit main does not carry, so no ci run ever proved it"
             exit 1
           }
-      - name: the ci check on this commit, once it finishes
+      - name: ci on the commit
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -102,8 +101,7 @@ jobs:
           echo "no green ci check on $GITHUB_SHA after 40 minutes: a release is a commit the matrix passed"
           exit 1
 
-  source:
-    name: the archives, checksummed and rebuilt
+  archive:
     needs: verify
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -117,7 +115,7 @@ jobs:
           version=$(awk '/^#define CTTP_VERSION_(MAJOR|MINOR|PATCH) /{printf "%s%s", sep, $3; sep="."}' include/cttp/core.h)
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "archiving $GITHUB_SHA as cttp-$version"
-      - name: the two archives and their checksums
+      - name: archives and checksums
         run: |
           set -euo pipefail
           # gzip -9n: no name and no timestamp inside the header, so the same tag
@@ -145,7 +143,7 @@ jobs:
         run: |
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/xmake" --version | head -1
-      - name: the archive builds, passes, audits and names its own release body
+      - name: build, test, audit
         run: |
           set -euo pipefail
           # Nothing from the checkout: the tree is unpacked where no build/, no
@@ -168,8 +166,7 @@ jobs:
           retention-days: 30
 
   publish:
-    name: the github release
-    needs: [verify, source]
+    needs: [verify, archive]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -183,9 +180,9 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: release-${{ github.ref_name }}
-      - name: the assets are the ones that were checksummed
+      - name: checksums
         run: cd dist && sha256sum -c SHA256SUMS
-      - name: create the release, or bring it up to date
+      - name: gh release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
