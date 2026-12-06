@@ -22,6 +22,22 @@ local kind = get_config("cttp_shared") == true and "shared" or "static"
 add_moduledirs("plugins")
 add_plugindirs("plugins")
 
+rule("cttp.version")
+  on_load(function (target)
+    local text = io.readfile("include/cttp/core.h") or ""
+    local major = text:match("#define%s+CTTP_VERSION_MAJOR%s+(%d+)")
+    local minor = text:match("#define%s+CTTP_VERSION_MINOR%s+(%d+)")
+    local patch = text:match("#define%s+CTTP_VERSION_PATCH%s+(%d+)")
+    if not (major and minor and patch) then
+      raise("include/cttp/core.h declares no CTTP_VERSION_* triple, so the build has no version")
+    end
+    local version = major .. "." .. minor .. "." .. patch
+    target:set("version", version)
+    if target:is_shared() then
+      target:extraconf_set("version", version, "soname", true)
+    end
+  end)
+
 rule("cttp.warnings")
   on_config(function (target)
     if target:has_tool("cc", "cl") then
@@ -43,7 +59,7 @@ local openssl = os.getenv("CTTP_OPENSSL")
 
 target("cttp")
   set_kind(kind)
-  add_rules("cttp.warnings")
+  add_rules("cttp.version", "cttp.warnings")
   add_includedirs("include", {public = true})
   add_headerfiles("include/(cttp/*.h)")
   add_files("src/core/*.c", "src/h2/*.c", "src/net/net_common.c", "src/server/*.c", "src/client/*.c")
@@ -59,7 +75,7 @@ target("cttp")
 
 target("cttp_tls")
   set_kind(kind)
-  add_rules("cttp.warnings")
+  add_rules("cttp.version", "cttp.warnings")
   add_includedirs("include", {public = true})
   add_files("src/tls/*.c")
   add_deps("cttp")
