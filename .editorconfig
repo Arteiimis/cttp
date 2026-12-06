@@ -1,0 +1,14 @@
+root = true
+
+# C, C++ and Lua: 2-space indent (clang-format's IndentWidth: 2, Lua's
+# reference style).
+[*.{c,h,cc,cpp,cxx,hh,hpp,hxx,inl,ipp,lua}]
+indent_style = space
+indent_size = 2
+tab_width = 2
+
+# Shell and YAML: 2 spaces, matching every tracked file of these types.
+[*.{sh,yml,yaml}]
+indent_style = space
+indent_size = 2
+tab_width = 2
