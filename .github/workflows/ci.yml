@@ -35,16 +35,19 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      # The version is pinned on purpose: clang-format's output changes between
-      # majors, so an unpinned gate eventually disagrees with the tree.
-      - name: install clang-format 23
+      # The build is pinned on purpose: clang-format's output changes between
+      # builds of the same major, so the gate follows a tag and a checksum, not a
+      # version number. Move the two together with the reformatted tree.
+      - name: install clang-format (trunk-70e3a4f0404f)
         run: |
-          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm.gpg
-          echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/noble/ llvm-toolchain-noble-23 main" | sudo tee /etc/apt/sources.list.d/llvm.list >/dev/null
-          sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends clang-format-23
+          curl -fsSL -o /tmp/clang-format \
+            https://github.com/Arteiimis/clang-tools-static-binaries/releases/download/trunk-70e3a4f0404f/clang-format-trunk_linux-amd64
+          echo "d63496e6672b6ebca19aeb11addce485e3c5deb9911de4dcb59cab7f318b8cbb  /tmp/clang-format" | sha256sum -c -
+          sudo install -m755 /tmp/clang-format /usr/local/bin/clang-format
       - name: every file matches .clang-format
-        run: git ls-files -z '*.c' '*.h' | xargs -0 clang-format-23 --dry-run --Werror
+        run: |
+          clang-format --version
+          git ls-files -z '*.c' '*.h' | xargs -0 clang-format --dry-run --Werror
 
   audit:
     name: source audit

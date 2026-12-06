@@ -135,7 +135,9 @@ SeparateDefinitionBlocks: Leave # Always, Leave, Never
 # Penalties: a higher number means the break is avoided more often
 # PenaltyExcessCharacter: 100
 # PenaltyBreakAssignment: 200
-PenaltyBreakBeforeFirstCallParameter: 100 # cost of putting the first argument on its own line
+# PenaltyBreakBeforeFirstCallParameter is at the default 300 by decision: below
+# it, a nested braced list takes its break after the '=' and the opening brace
+# aligns under it (llvm/llvm-project#240605 fixed the closing brace, not this).
 PenaltyBreakOpenParenthesis: 20 # cost of breaking straight after '('
 PenaltyBreakScopeResolution: 8000
 # PenaltyReturnTypeOnItsOwnLine: 20000000
