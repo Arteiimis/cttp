@@ -1,0 +1,197 @@
+name: release
+
+# A tag publishes, and nothing else does. The tag is created on a commit main
+# already carries, so the matrix has already run on it: this workflow reads that
+# run's verdict instead of spending twenty minutes proving the same tree again.
+#
+# What ships is source. The archive is built by git archive from the tag, so its
+# file list is the tag's and not the checkout's, and it is then unpacked into an
+# empty directory and built, tested and audited there — the bytes attached to the
+# release are the bytes that passed. There is no binary artifact on purpose: a
+# static archive names a toolchain, not an ABI, and this library is vendored by
+# copying two directories.
+#
+# The release body is produced from the unpacked archive as well, so the section
+# a reader sees is the one in the file the tag ships rather than a retyped copy.
+#
+# workflow_dispatch runs the whole thing except the last step: it is how the
+# pipeline is exercised before a version number is spent on it.
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+
+# One ref read, one written: the release, and the checks that vouched for it.
+permissions:
+  contents: write
+  checks: read
+
+# A tag is published once. A cancel would leave half an upload behind, so there
+# is no cancel-in-progress here.
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  verify:
+    name: the tag, the version and the ci that proved it
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # All history and every remote branch: the ancestry check below reads
+          # origin/main, and git archive needs the commit itself.
+          fetch-depth: 0
+      - name: the tag names the version the tree declares
+        run: |
+          set -euo pipefail
+          version=$(awk '/^#define CTTP_VERSION_(MAJOR|MINOR|PATCH) /{printf "%s%s", sep, $3; sep="."}' include/cttp/core.h)
+          test -n "$version"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "version: $version"
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            echo "no tag in this run: the artifacts are built, and nothing is published"
+            exit 0
+          fi
+          test "$GITHUB_REF_NAME" = "v$version" || {
+            echo "$GITHUB_REF_NAME does not name the version $version in include/cttp/core.h"
+            exit 1
+          }
+          grep -q "^## \[$version\] - " CHANGELOG.md || {
+            echo "CHANGELOG.md has no section for $version, so the release would have no prose"
+            exit 1
+          }
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
+            echo "the tag points at a commit main does not carry, so no ci run ever proved it"
+            exit 1
+          }
+      - name: the ci check on this commit, once it finishes
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # The check is named ci because the aggregating job is, and it is the
+          # name main's protection asks for. Polling rather than failing at once,
+          # because a tag pushed right after a merge arrives while the run it
+          # depends on is still going.
+          for attempt in $(seq 1 120); do
+            line=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?per_page=100" \
+              --jq '[.check_runs[] | select(.name == "ci") | .status + " " + (.conclusion // "none")] | first // ""')
+            if [ -z "$line" ]; then
+              echo "waiting for the ci check on $GITHUB_SHA to appear"
+              sleep 20
+              continue
+            fi
+            if [ "$line" = "completed success" ]; then
+              echo "ci on $GITHUB_SHA finished green"
+              exit 0
+            fi
+            case "$line" in
+              "completed "*)
+                echo "ci on $GITHUB_SHA concluded ${line#completed }"
+                exit 1
+                ;;
+              *)
+                echo "ci on $GITHUB_SHA is ${line%% *}"
+                sleep 20
+                ;;
+            esac
+          done
+          echo "no green ci check on $GITHUB_SHA after 40 minutes: a release is a commit the matrix passed"
+          exit 1
+
+  source:
+    name: the archives, checksummed and rebuilt
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: version
+        run: |
+          set -euo pipefail
+          version=$(awk '/^#define CTTP_VERSION_(MAJOR|MINOR|PATCH) /{printf "%s%s", sep, $3; sep="."}' include/cttp/core.h)
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "archiving $GITHUB_SHA as cttp-$version"
+      - name: the two archives and their checksums
+        run: |
+          set -euo pipefail
+          # gzip -9n: no name and no timestamp inside the header, so the same tag
+          # produces the same bytes and a published checksum can be recomputed.
+          mkdir -p dist
+          git archive --prefix="cttp-$VERSION/" "$GITHUB_SHA" | gzip -9n > "dist/cttp-$VERSION.tar.gz"
+          git archive --format=zip --prefix="cttp-$VERSION/" -o "dist/cttp-$VERSION.zip" "$GITHUB_SHA"
+          cd dist
+          sha256sum ./*.tar.gz ./*.zip > SHA256SUMS
+          cat SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - name: toolchain
+        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends libssl-dev
+      - uses: actions/cache@v6
+        id: xmake
+        with:
+          path: ~/.local
+          key: xmake-3.1.3-${{ runner.os }}-${{ runner.arch }}
+      - name: install xmake
+        if: steps.xmake.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o /tmp/xmake.run https://github.com/xmake-io/xmake/releases/download/v3.1.3/xmake-v3.1.3.gz.run
+          sh /tmp/xmake.run -q
+      - name: xmake on PATH
+        run: |
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/xmake" --version | head -1
+      - name: the archive builds, passes, audits and names its own release body
+        run: |
+          set -euo pipefail
+          # Nothing from the checkout: the tree is unpacked where no build/, no
+          # .xmake/ and no cached object can stand in for the shipped source.
+          mkdir -p "$RUNNER_TEMP/unpacked"
+          tar -xzf "dist/cttp-$VERSION.tar.gz" -C "$RUNNER_TEMP/unpacked"
+          cd "$RUNNER_TEMP/unpacked/cttp-$VERSION"
+          xmake f -c -y --cttp_toolchain=gcc -m release --cflags="-Werror -fno-stack-protector"
+          xmake -y
+          xmake run tests --quiet --expect=136
+          xmake audit
+          xmake release --notes=y > "$GITHUB_WORKSPACE/release-notes.md"
+          cat "$GITHUB_WORKSPACE/release-notes.md"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ github.ref_name }}
+          path: |
+            dist
+            release-notes.md
+          retention-days: 30
+
+  publish:
+    name: the github release
+    needs: [verify, source]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-${{ github.ref_name }}
+      - name: the assets are the ones that were checksummed
+        run: cd dist && sha256sum -c SHA256SUMS
+      - name: create the release, or bring it up to date
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag=${GITHUB_REF_NAME}
+          title="cttp ${tag#v}"
+          # A re-run must not need a second tag: the release is edited and its
+          # assets are replaced in place.
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release edit "$tag" --title "$title" --notes-file release-notes.md
+            gh release upload "$tag" dist/* --clobber
+          else
+            gh release create "$tag" --verify-tag --title "$title" --notes-file release-notes.md dist/*
+          fi
+          gh release view "$tag" --json tagName,assets --jq '.tagName, (.assets[].name)'

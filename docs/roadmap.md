@@ -8,7 +8,8 @@ What cttp intends to do and does not do yet, what the absence costs, and what wo
 | R2 | `Expect: 100-continue` | not started | a client with the knob on waits for the 1xx, and a server that ignores the expectation still completes the exchange |
 | R3 | Parallel dialing | not started | the first two addresses of a resolution are attempted without waiting for the first to fail, and a black-holed leader costs neither `connect_ms` nor the request |
 | R4 | Android device tier in CI | not started | the suite runs on an API 35 emulator from CI on a schedule and on a change under `src/net/`, `src/tls/`, `xmake.lua` or `tests/` |
-| R5 | Release pipeline | not started | a tag publishes the artifacts this project promises, with checksums, and `main` still requires the `ci` check |
+| R5 | Release pipeline | in progress | a tag publishes the artifacts this project promises, with checksums, and `main` still requires the `ci` check |
+| R6 | Binary release artifacts | not started | a tag publishes one archive per toolchain it names, with checksums, each built and tested in the run that publishes it |
 
 The status column holds `not started`, `in progress` or `done`, and nothing else. The row moves in the same commit as the work it describes; a row that is dropped leaves the table and the reason goes into that commit's message. The sections below carry the reasoning the table cannot hold.
 
@@ -54,10 +55,16 @@ Triggering is part of the row: a nightly run plus a pull request that touches `s
 
 ## R5: Release pipeline
 
-Today a release is a tag and a source archive. What the project promises beyond that is undecided, and this row exists so the decision has a home.
+A tag publishes, and nothing else does: the version in `core.h`, the section the changelog names, and the commit `main` carries and `ci` proved have to be one and the same. What ships is the source archive, checksummed and rebuilt from the tag before it is posted.
 
-The shape it will take: a tag runs the full matrix, publishes the source archive and the binary artifacts a release promises, and records a checksum per artifact. The Android artifact is the one with moving parts, because it links a third-party OpenSSL: the release notes have to name the exact build used, and the pipeline has to re-derive the prefix it was tested with rather than trusting a cache.
+There is no "Unreleased" section: a section appears when its tag does, so a version bump without its prose is a red build instead of a quiet release.
 
-The device tier (R4) rides here when it arrives: a release is the moment a device run is worth its minutes, and the pipeline is where those minutes belong.
+What a version promises is source compatibility and what ships is source, so this row closes without a binary artifact; artifacts per toolchain are [R6](#r6-binary-release-artifacts).
 
-Closing the row means the artifacts and their checksums exist for one tag, and `main` still requires the `ci` check, because a push that skips it is how a broken parser shipped once.
+The row closes on the first published release, not on the workflow that would publish one: until a tag has produced its archives and its body, the pipeline is a claim, and the run that releases 0.5.0 is the evidence.
+
+## R6: Binary release artifacts
+
+A release publishes source, and that is the promise: this library is vendored by copying two directories, so an archive built somewhere else buys a caller little that its own compiler cannot produce from the same bytes.
+
+The cost is a caller who wants a prebuilt archive and has to build one. When such a caller appears, the row closes with one artifact per toolchain, named for it — `windows-x64-msvc`, `linux-x64-gcc14`, `macos-arm64-clang`, `android-arm64-v8a` — each built and tested in the run that publishes it and each checksummed. The Android one has to name the exact static OpenSSL it linked, because the artifact carries that build and the source archive does not.
