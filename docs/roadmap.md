@@ -8,7 +8,7 @@ What cttp intends to do and does not do yet, what the absence costs, and what wo
 | R2 | `Expect: 100-continue` | not started | a client with the knob on waits for the 1xx, and a server that ignores the expectation still completes the exchange |
 | R3 | Parallel dialing | not started | the first two addresses of a resolution are attempted without waiting for the first to fail, and a black-holed leader costs neither `connect_ms` nor the request |
 | R4 | Android device tier in CI | not started | the suite runs on an API 35 emulator from CI on a schedule and on a change under `src/net/`, `src/tls/`, `xmake.lua` or `tests/` |
-| R5 | Release pipeline | in progress | a tag publishes the artifacts this project promises, with checksums, and `main` still requires the `ci` check |
+| R5 | Release pipeline | done | a tag publishes the artifacts this project promises, with checksums, and `main` still requires the `ci` check |
 | R6 | Binary release artifacts | not started | a tag publishes one archive per toolchain it names, with checksums, each built and tested in the run that publishes it |
 
 The status column holds `not started`, `in progress` or `done`, and nothing else. The row moves in the same commit as the work it describes; a row that is dropped leaves the table and the reason goes into that commit's message. The sections below carry the reasoning the table cannot hold.
