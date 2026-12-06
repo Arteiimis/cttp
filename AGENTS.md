@@ -26,4 +26,6 @@ Three edits outlive the change that makes them: state the case and wait for a ye
 
 ## Finishing
 
+Formatting goes through `xmake fmt`, which takes `$CTTP_CLANG_FORMAT` or the `clang-format` on the PATH and refuses a build whose braced lists come out in another shape; `xmake audit` refuses the same thing for the build `CTTP_CLANG_FORMAT` names.
+
 Never delete or weaken a case or a check to reach green: a lower printed count is a regression even when the run passes, and a test added or removed re-pins CI in the same commit. Stop at a local commit and never push unasked — `main` demands the `ci` check and an admin push skips it, so the verdict is the run that follows.

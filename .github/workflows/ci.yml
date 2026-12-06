@@ -10,10 +10,11 @@ name: ci
 #
 # Toolchain installation is most of the wall clock, so: xmake comes from its own
 # release installer and is cached (16 MB, ~3 s to restore), brew on macOS, and
-# the windows image already carries LLVM and OpenSSL. The xmake GitHub action is
-# used only on Windows, where it downloads a prebuilt exe: on Linux and macOS it
-# clones the entire xmake repository with every pull ref to resolve a version,
-# which measured 131 s on macOS and about 45 s per Linux job.
+# the windows image already carries LLVM and OpenSSL. The formatter is one 4 MB
+# static download, taken by the gate and by the audit that proves it. The xmake
+# GitHub action is used only on Windows, where it downloads a prebuilt exe: on
+# Linux and macOS it clones the entire xmake repository with every pull ref to
+# resolve a version, which measured 131 s on macOS and about 45 s per Linux job.
 
 on:
   push:
@@ -28,6 +29,13 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # One build, not one version: clang-format's output changes between builds of
+  # the same major, so every shape in the tree comes from this tag and this
+  # checksum, and a bump moves them together with the reformatted tree.
+  CLANG_FORMAT_URL: https://github.com/Arteiimis/clang-tools-static-binaries/releases/download/trunk-70e3a4f0404f/clang-format-trunk_linux-amd64
+  CLANG_FORMAT_SHA256: d63496e6672b6ebca19aeb11addce485e3c5deb9911de4dcb59cab7f318b8cbb
+
 jobs:
   format:
     name: clang-format
@@ -35,14 +43,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      # The build is pinned on purpose: clang-format's output changes between
-      # builds of the same major, so the gate follows a tag and a checksum, not a
-      # version number. Move the two together with the reformatted tree.
-      - name: install clang-format (trunk-70e3a4f0404f)
+      - name: install clang-format
         run: |
-          curl -fsSL -o /tmp/clang-format \
-            https://github.com/Arteiimis/clang-tools-static-binaries/releases/download/trunk-70e3a4f0404f/clang-format-trunk_linux-amd64
-          echo "d63496e6672b6ebca19aeb11addce485e3c5deb9911de4dcb59cab7f318b8cbb  /tmp/clang-format" | sha256sum -c -
+          curl -fsSL -o /tmp/clang-format "$CLANG_FORMAT_URL"
+          echo "$CLANG_FORMAT_SHA256  /tmp/clang-format" | sha256sum -c -
           sudo install -m755 /tmp/clang-format /usr/local/bin/clang-format
       - name: every file matches .clang-format
         run: |
@@ -53,6 +57,8 @@ jobs:
     name: source audit
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      CTTP_CLANG_FORMAT: /usr/local/bin/clang-format
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache@v6
@@ -69,6 +75,11 @@ jobs:
         run: |
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/xmake" --version | head -1
+      - name: install clang-format
+        run: |
+          curl -fsSL -o /tmp/clang-format "$CLANG_FORMAT_URL"
+          echo "$CLANG_FORMAT_SHA256  /tmp/clang-format" | sha256sum -c -
+          sudo install -m755 /tmp/clang-format /usr/local/bin/clang-format
       - name: comments and the constraints xmake audit codifies, tree only
         run: xmake audit --source
 

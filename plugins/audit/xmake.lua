@@ -23,6 +23,7 @@ local CHECKS = {
   "cycles",
   "api",
   "conditions",
+  "format",
   "platform",
   "changelog",
 }

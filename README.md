@@ -129,12 +129,14 @@ xmake                        # build cttp and cttp_tls archives
 xmake run tests              # build and run every test
 xmake run http_server 8099   # h1 and h2c; pass tests/cert.pem tests/key.pem for TLS
 xmake audit                  # every mechanical rule, in one pass
+xmake fmt --check            # the tree is the shape the pinned clang-format writes
 ```
 
 Use `xmake --all` for examples and benchmarks; see [`docs/testing.md`](docs/testing.md) for `--tag`, `--list`, and `xmake coverage --check`.
 
 - **Toolchains**: C23 (`clang >= 19`, `gcc >= 14`, or `MSVC >= 19.5x`). Default is `clang`; switch with `xmake f --cttp_toolchain=gcc|msvc`. On macOS, install `brew install llvm` (Apple Clang lacks C23 `constexpr`). On MSVC C mode, use `CTTP_NULL` instead of `nullptr`.
 - **OpenSSL**: POSIX links system `ssl`/`crypto`, while Windows (and Homebrew `openssl@3` on macOS) uses `CTTP_OPENSSL` pointing to an OpenSSL install (`include/openssl` and `lib/VC/x64/MD/libssl.lib` on Windows, e.g. `setx CTTP_OPENSSL C:/OpenSSL-Win64`). The `tests` binary links every layer, so OpenSSL DLLs must be on `PATH`.
+- **Formatting**: `xmake fmt` rewrites the C sources with the clang-format build the `format` job of `.github/workflows/ci.yml` pins, and `--check` reports what it would move; `CTTP_CLANG_FORMAT` names that build on a machine whose `clang-format` is another version, `xmake fmt` refuses a build whose braced lists come out in another shape, and `xmake audit` proves the one the variable names.
 - **Vendoring**: each layer lives in `src/<layer>/` plus its header in `include/cttp/`.
 
 ## License
