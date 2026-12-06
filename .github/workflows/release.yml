@@ -188,7 +188,7 @@ jobs:
         run: |
           set -euo pipefail
           tag=${GITHUB_REF_NAME}
-          title="cttp ${tag#v}"
+          title="cttp ${tag}"
           # A re-run must not need a second tag: the release is edited and its
           # assets are replaced in place.
           if gh release view "$tag" >/dev/null 2>&1; then
