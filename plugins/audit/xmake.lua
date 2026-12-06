@@ -24,6 +24,7 @@ local CHECKS = {
   "api",
   "conditions",
   "platform",
+  "changelog",
 }
 
 local BUILD_CHECKS = {
@@ -33,6 +34,7 @@ local BUILD_CHECKS = {
 local TEXTS = {
   "docs/api.md",
   "include/cttp/.clang-format",
+  "CHANGELOG.md",
 }
 
 local function collect()
