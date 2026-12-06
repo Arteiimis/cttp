@@ -2,81 +2,32 @@
 
 [![ci](https://github.com/Arteiimis/cttp/actions/workflows/ci.yml/badge.svg)](https://github.com/Arteiimis/cttp/actions/workflows/ci.yml)
 
-Zero-copy HTTP/1.1 and HTTP/2 in C23: a parser that never allocates, a server that calls `poll` on one thread, and TLS as the only dependency outside the C library.
+Zero-copy HTTP/1.1 and HTTP/2 in C23: an allocation-free parser and writer, a single-threaded `poll` server, a pooled HTTP/1.1 client, and TLS as the only external dependency.
+
+Start with `#include <cttp/cttp.h>` to pull in the whole API. For tighter translation units, include only the layer header you need: each includes `cttp/core.h` and nothing else from this library.
 
 | layer | header | what it does |
 | --- | --- | --- |
-| core | `core.h` | parses and writes HTTP/1.1 bytes; opens no socket, file, thread or clock, never allocates |
-| h2 | `h2.h` | frames, HPACK, one connection carrying many streams; never touches a socket |
-| platform | `net.h` | the only code that calls the OS: non-blocking sockets, poll, clock |
-| tls | `tls.h` | OpenSSL behind a transport table; the layers above never mention it |
-| server | `server.h` | h1 and h2 on one port, keep-alive, pipelining, flow control, timeouts, `400/413/431/501/505` |
-| client | `client.h` | one pool, many authorities: dial, TLS, deadlines, one callback set per call |
+| core | `cttp/core.h` | zero-allocation HTTP/1.1 parser and writer; no sockets, threads, or clocks |
+| h2 | `cttp/h2.h` | HTTP/2 frames, HPACK, and multiplexed stream state; no socket I/O |
+| platform | `cttp/net.h` | non-blocking sockets, `poll`, and clock |
+| tls | `cttp/tls.h` | OpenSSL behind a transport table |
+| server | `cttp/server.h` | single-threaded h1 and h2 server on one port (`400/413/431/501/505`) |
+| client | `cttp/client.h` | pooled HTTP/1.1 client with dial, TLS, deadlines, and per-call callbacks |
 
-One archive holds every layer but TLS, which is the only part that needs OpenSSL: a program that never creates a TLS context never links it. The core layer names no platform symbol at all, and that is the socket layer's job.
+Archive `cttp` holds every layer except `cttp_tls` (OpenSSL), so binaries without TLS never link OpenSSL.
 
-`#include <cttp/cttp.h>` is the whole API in one include. The layer headers above are for a translation unit that should see less: each includes `cttp/core.h` and nothing else from the library, so including one never drags in another, and none of them reaches back to the entry.
-
-Out of scope: HTTP/3, DNS, compression, URL decoding, trailers, server push, routing, cookies and multipart. A client is `client.h`; it owns the pool, the dial, TLS and the deadlines, and leaves redirects, cookies, URL parsing and name resolution to the caller, because each of them needs a type this library deliberately does not have.
-
-What each layer calls, what it costs and whose memory you are touching: [`docs/api.md`](docs/api.md).
-
-## Benchmarks
-
-`phr_parse_request` against `cttp_req_parse`: one process, one compiler (`clang -O3`), one set of input bytes, Ryzen 7 5800H / Windows 11.
-
-| input | picohttpparser | cttp 0.2.0 |
-| --- | ---: | ---: |
-| request line only, 46 B | 32.4 ns | **25.2 ns** |
-| 8 headers, 284 B | 136 ns | **185 ns** |
-| 31 headers, 745 B | 399 ns | **481 ns** |
-
-Read the two columns with one caveat: the picohttpparser run predates 0.2.0, whose `cttp_req_parse` now scans the head itself and returns `CTTP_NEED_MORE` until it is whole, and the old cttp numbers timed only the second half of that work, which is why the table no longer shows cttp ahead. The harness is not vendored: [`bench/BASELINE.md`](bench/BASELINE.md) has the like-for-like table, the download URLs, the compile line, the server-side numbers, and how to re-run it.
-
-picohttpparser finds the method, target and header spans and rejects control bytes. cttp does that plus the framing decisions (TE/CL conflict, chunked, keep-alive, `expect_continue`) and the path/query split, in the same pass.
+Out of scope: HTTP/3, DNS, compression, URL parsing/decoding, redirects, cookies, trailers, server push, routing, and multipart. See [`docs/api.md`](docs/api.md) for signatures, costs, and ownership rules.
 
 ## Usage
 
-Core, on a buffer you already read into:
+### Run a minimal HTTP/1.1 and HTTP/2 server
+
+Include `cttp/cttp.h` (or `cttp/server.h` alone) and drive the server with a single-threaded `poll` loop:
 
 ```c
-cttp_header fields[32];
-cttp_req req = {.fields = fields, .field_cap = 32};
-if (cttp_req_parse(&req, buf, len) != CTTP_OK) { /* 400 */ }
+#include <cttp/cttp.h>
 
-cttp_str host;
-if (cttp_field_find(req.fields, req.field_count, CTTP_LIT("host"), &host)) {
-  /* present, and a present-but-empty value is a hit */
-}
-
-cttp_body_decoder dec;
-cttp_body_init(&dec, &req.body);
-size_t used = 0;
-cttp_str span;
-while (cttp_body_next(&dec, data, len, &used, &span) == CTTP_OK) {
-  /* span borrows data; re-feed from data + used */
-}
-```
-
-Composing a head is one value, in both directions:
-
-```c
-char head[512];
-cttp_writer w;
-cttp_writer_init(&w, head, sizeof head);
-cttp_head h = {
-  .status = 200,
-  .content_type = CTTP_LIT("text/plain"),
-  .len = body.len,           /* CTTP_LEN_NONE -> chunked */
-  .date = cttp_net_now(),    /* 0 -> no Date field */
-  .flags = CTTP_H_KEEP_ALIVE,
-};
-if (!cttp_head_put(&w, &h)) { /* w.err says ENOSPC or EINVAL */ }
-```
-
-One handler, both protocols:
-
-```c
 static void on_request(void* user, cttp_stream* s) {
   (void)user;
   cttp_message r = {
@@ -99,50 +50,93 @@ int main(void) {
 }
 ```
 
-`cttp_stream_proto` and `cttp_stream_id` say which exchange it is, and `cttp_stream_reply` dispatches to whichever layer owns the stream. One thread owns one `cttp_server`, and nothing in the library locks.
+One `cttp_server` belongs to one thread with no internal locks; replies can borrow `body`, copy via `CTTP_M_COPY`, or stream via `source` (see [`docs/api.md`](docs/api.md)).
 
-A reply carries its body one of three ways: `body`, borrowed and valid until `on_finish`; `body` with `CTTP_M_COPY`, copied before the call returns and so bounded by `cttp_stream_space`; or `source`, pulled one output buffer at a time, so a 10 MB body costs the memory of a 1 KB one. Which ones fit where is in [`docs/api.md`](docs/api.md).
+### Enable TLS and ALPN from in-memory PEMs
 
-TLS is a context plugged under the socket layer, and ALPN then picks the protocol:
+Create a `cttp_tls` context from caller-owned PEM bytes (no disk files opened) and attach it to `cfg.tls`; without one, `http2 = true` serves h2c by prior knowledge:
 
 ```c
 cttp_tls_attach();  /* once per process */
 cttp_tls_config tls_cfg = {
-  .cert = pem_cert, .key = pem_key,      /* borrowed PEM bytes, not paths */
+  .cert = pem_cert, .key = pem_key,
   .alpn = (cttp_str[]){CTTP_LIT("h2"), CTTP_LIT("http/1.1")},
   .alpn_count = 2,
 };
 cttp_tls* tls = nullptr;
-if (cttp_tls_open(&tls, &tls_cfg) != CTTP_OK) { /* no TLS on this server */ }
+if (cttp_tls_open(&tls, &tls_cfg) != CTTP_OK) { /* TLS disabled */ }
 ```
 
-Certificate, key and trust bundle are PEM bytes the caller reads; this layer opens no file, so a key that lives in an Android asset or a Windows resource never touches the disk. A client context is the same struct with `role = CTTP_TLS_CLIENT`, and the name it verifies arrives per connection: `cttp_net_wrap` hands the authority to the transport, so one context serves every origin a client talks to.
+For clients, use the same struct with `role = CTTP_TLS_CLIENT`; the peer authority is verified per connection so one context serves every origin.
 
-Without a context, `http2` means h2c by prior knowledge.
+### Parse an HTTP/1.1 request and stream its body
+
+If you only need zero-copy parsing on your own buffer, `#include <cttp/core.h>` is enough:
+
+```c
+cttp_header fields[32];
+cttp_req req = {.fields = fields, .field_cap = 32};
+if (cttp_req_parse(&req, buf, len) != CTTP_OK) { /* 400 or NEED_MORE */ }
+
+cttp_str host;
+if (cttp_field_find(req.fields, req.field_count, CTTP_LIT("host"), &host)) {
+  /* present; an empty header value still returns true */
+}
+
+cttp_body_decoder dec;
+cttp_body_init(&dec, &req.body);
+size_t used = 0;
+cttp_str span;
+while (cttp_body_next(&dec, data, len, &used, &span) == CTTP_OK) {
+  /* span borrows data; advance with data + used */
+}
+```
+
+### Format an HTTP head into a stack buffer
+
+Write a response head (or a request head with `status = 0`) into a caller-provided buffer with `cttp_writer`:
+
+```c
+char head[512];
+cttp_writer w;
+cttp_writer_init(&w, head, sizeof head);
+cttp_head h = {
+  .status = 200,
+  .content_type = CTTP_LIT("text/plain"),
+  .len = body.len,           /* CTTP_LEN_NONE -> chunked */
+  .date = cttp_net_now(),    /* 0 -> omit Date */
+  .flags = CTTP_H_KEEP_ALIVE,
+};
+if (!cttp_head_put(&w, &h)) { /* w.err: CTTP_ENOSPC or CTTP_EINVAL */ }
+```
+
+## Benchmarks
+
+`phr_parse_request` vs `cttp_req_parse` (`clang -O3`, Ryzen 7 5800H / Windows 11); `cttp_req_parse` also checks TE/CL framing, chunked/keep-alive, `expect_continue`, and splits path/query in the same pass.
+
+| input | picohttpparser | cttp 0.2.0 |
+| --- | ---: | ---: |
+| request line only, 46 B | 32.4 ns | **25.2 ns** |
+| 8 headers, 284 B | 136 ns | **185 ns** |
+| 31 headers, 745 B | 399 ns | **481 ns** |
+
+The picohttpparser column predates 0.2.0, when `cttp_req_parse` gained full head-boundary scanning (`CTTP_NEED_MORE`); see [`bench/BASELINE.md`](bench/BASELINE.md) for like-for-like and server benchmarks.
 
 ## Build
 
 ```sh
-xmake                        # the library alone: two archives, nothing else
-xmake run tests              # build and run all 128, in about 3 s
-xmake run http_server 8099   # h1 and h2c; add tests/cert.pem tests/key.pem for TLS
-xmake audit                  # the gates: comments, layout, include graph, api doc, conditions, symbols
+xmake                        # build cttp and cttp_tls archives
+xmake run tests              # build and run all 128 tests (~3 s)
+xmake run http_server 8099   # h1 and h2c; pass tests/cert.pem tests/key.pem for TLS
+xmake audit                  # layout, include graph, doc sync, symbol and comment gates
 ```
 
-`xmake --all` adds the examples and the benchmarks, `--tag` and `--list` take the suite apart, and `xmake coverage --check` reads a layer at a time: [docs/testing.md](docs/testing.md) has each of them.
+Use `xmake --all` for examples and benchmarks; see [`docs/testing.md`](docs/testing.md) for `--tag`, `--list`, and `xmake coverage --check`.
 
-POSIX builds from the same commands through `src/net/net_posix.c`; on Windows the platform layer links `ws2_32`. TLS is the only dependency outside the C library: POSIX links the system `ssl` and `crypto`, and Windows has no built-in OpenSSL path, so `CTTP_OPENSSL` must name an install with `include/openssl` and `lib/VC/x64/MD/libssl.lib` and the build refuses to configure without it. On POSIX the same variable points at a non-system OpenSSL, which is how a macOS build reaches brew's keg-only `openssl@3`.
-
-```sh
-setx CTTP_OPENSSL C:/OpenSSL-Win64   # once; open a new shell afterwards
-```
-
-clang 19 or newer, gcc 14 or newer, or MSVC 19.5x: `xmake` takes clang by default and `xmake f --cttp_toolchain=gcc|msvc` switches. Apple clang is not enough, because C23 `constexpr` arrived in LLVM 19, so a macOS build uses `brew install llvm` and puts its `bin` first on `PATH`.
-
-MSVC's C frontend still has no `constexpr`, no fixed enum underlying type and no `nullptr`, so `port.h` spells those three as macros there: write `CTTP_NULL` instead of `nullptr` in your own code, and expect `sizeof (cttp_method)` to be 4 rather than 1. The structs that hold those fields keep the same size and layout as everywhere else.
-
-The test binary links every layer, so those DLLs must be on `PATH` even for a run that selects no TLS test; [`docs/testing.md`](docs/testing.md) explains what the `tests` target does about it. Each library is one directory under `src/` (`core`, `h2`, `net`, `tls`, `server`) plus its header in `include/cttp/`, so vendoring a layer means copying two directories.
+- **Toolchains**: C23 (`clang >= 19`, `gcc >= 14`, or `MSVC >= 19.5x`). Default is `clang`; switch with `xmake f --cttp_toolchain=gcc|msvc`. On macOS, install `brew install llvm` (Apple Clang lacks C23 `constexpr`). On MSVC C mode, use `CTTP_NULL` instead of `nullptr` and expect `sizeof(cttp_method) == 4`.
+- **OpenSSL**: POSIX links system `ssl`/`crypto`, while Windows (and Homebrew `openssl@3` on macOS) uses `CTTP_OPENSSL` pointing to an OpenSSL install (`include/openssl` and `lib/VC/x64/MD/libssl.lib` on Windows, e.g. `setx CTTP_OPENSSL C:/OpenSSL-Win64`). The `tests` binary links every layer, so OpenSSL DLLs must be on `PATH`.
+- **Vendoring**: each layer lives in `src/<layer>/` plus its header in `include/cttp/`.
 
 ## License
 
-GPL-3.0-or-later, see `LICENSE`.
+GPL-3.0-or-later, see [`LICENSE`](LICENSE).
