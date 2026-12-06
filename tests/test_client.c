@@ -144,10 +144,11 @@ static void on_body(void* user, cttp_call* c, cttp_str span, bool last) {
       t->send_on_cancel = false;
       cttp_call* next = CTTP_NULL;
       cttp_message msg = {
-        .head =
-          {.method = CTTP_M_GET,
-           .target = CTTP_LIT("/after"),
-           .authority = CTTP_LIT("example.com")},
+        .head = {
+          .method = CTTP_M_GET,
+          .target = CTTP_LIT("/after"),
+          .authority = CTTP_LIT("example.com")
+        },
       };
       if (cttp_client_send(t->cli, &msg, &next) == CTTP_OK) t->sent++;
     }
@@ -369,10 +370,11 @@ static bool drive_tls(cttp_client* cli, cttp_server* srv, tcx* t, int want, int 
 static cttp_result
 get(cttp_client* cli, char const* authority, char const* target, cttp_call** out) {
   cttp_message msg = {
-    .head =
-      {.method = CTTP_M_GET,
-       .target = {.data = target, .len = strlen(target)},
-       .authority = {.data = authority, .len = strlen(authority)}},
+    .head = {
+      .method = CTTP_M_GET,
+      .target = {.data = target, .len = strlen(target)},
+      .authority = {.data = authority, .len = strlen(authority)}
+    },
   };
   return cttp_client_send(cli, &msg, out);
 }

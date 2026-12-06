@@ -133,63 +133,68 @@ static void expect_fields(cttp_header const* f, size_t n, char const* const* wan
 static char const* const REQ_FIRST[] =
   {":method", "GET", ":scheme", "http", ":path", "/", ":authority", "www.example.com"};
 
-static char const* const REQ_SECOND[] =
-  {":method",
-   "GET",
-   ":scheme",
-   "http",
-   ":path",
-   "/",
-   ":authority",
-   "www.example.com",
-   "cache-control",
-   "no-cache"};
+static char const* const REQ_SECOND[] = {
+  ":method",
+  "GET",
+  ":scheme",
+  "http",
+  ":path",
+  "/",
+  ":authority",
+  "www.example.com",
+  "cache-control",
+  "no-cache"
+};
 
-static char const* const REQ_THIRD[] =
-  {":method",
-   "GET",
-   ":scheme",
-   "https",
-   ":path",
-   "/index.html",
-   ":authority",
-   "www.example.com",
-   "custom-key",
-   "custom-value"};
+static char const* const REQ_THIRD[] = {
+  ":method",
+  "GET",
+  ":scheme",
+  "https",
+  ":path",
+  "/index.html",
+  ":authority",
+  "www.example.com",
+  "custom-key",
+  "custom-value"
+};
 
-static char const* const RES_FIRST[] =
-  {":status",
-   "302",
-   "cache-control",
-   "private",
-   "date",
-   "Mon, 21 Oct 2013 20:13:21 GMT",
-   "location",
-   "https://www.example.com"};
+static char const* const RES_FIRST[] = {
+  ":status",
+  "302",
+  "cache-control",
+  "private",
+  "date",
+  "Mon, 21 Oct 2013 20:13:21 GMT",
+  "location",
+  "https://www.example.com"
+};
 
-static char const* const RES_SECOND[] =
-  {":status",
-   "307",
-   "cache-control",
-   "private",
-   "date",
-   "Mon, 21 Oct 2013 20:13:21 GMT",
-   "location",
-   "https://www.example.com"};
+static char const* const RES_SECOND[] = {
+  ":status",
+  "307",
+  "cache-control",
+  "private",
+  "date",
+  "Mon, 21 Oct 2013 20:13:21 GMT",
+  "location",
+  "https://www.example.com"
+};
 
-static char const* const RES_THIRD[] =
-  {":status",
-   "200",
-   "cache-control",
-   "private",
-   "date",
-   "Mon, 21 Oct 2013 20:13:22 GMT",
-   "location",
-   "https://www.example.com",
-   "content-encoding",
-   "gzip",
-   "set-cookie",
-   "foo=ASDJKHQKBZXOQWEOPIUAXQWEOIU; max-age=3600; version=1"};
+static char const* const RES_THIRD[] = {
+  ":status",
+  "200",
+  "cache-control",
+  "private",
+  "date",
+  "Mon, 21 Oct 2013 20:13:22 GMT",
+  "location",
+  "https://www.example.com",
+  "content-encoding",
+  "gzip",
+  "set-cookie",
+  "foo=ASDJKHQKBZXOQWEOPIUAXQWEOIU; max-age=3600; version=1"
+};
 
 #define PAIRS(list) (sizeof list / sizeof list[0] / 2)
 

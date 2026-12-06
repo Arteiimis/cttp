@@ -111,16 +111,17 @@ cttp_str cttp_result_name(cttp_result r) {
 static const struct {
   cttp_str name;
   cttp_method method;
-} method_table[] =
-  {{CTTP_LIT_INIT("GET"), CTTP_M_GET},
-   {CTTP_LIT_INIT("HEAD"), CTTP_M_HEAD},
-   {CTTP_LIT_INIT("POST"), CTTP_M_POST},
-   {CTTP_LIT_INIT("PUT"), CTTP_M_PUT},
-   {CTTP_LIT_INIT("DELETE"), CTTP_M_DELETE},
-   {CTTP_LIT_INIT("CONNECT"), CTTP_M_CONNECT},
-   {CTTP_LIT_INIT("OPTIONS"), CTTP_M_OPTIONS},
-   {CTTP_LIT_INIT("TRACE"), CTTP_M_TRACE},
-   {CTTP_LIT_INIT("PATCH"), CTTP_M_PATCH}};
+} method_table[] = {
+  {CTTP_LIT_INIT("GET"), CTTP_M_GET},
+  {CTTP_LIT_INIT("HEAD"), CTTP_M_HEAD},
+  {CTTP_LIT_INIT("POST"), CTTP_M_POST},
+  {CTTP_LIT_INIT("PUT"), CTTP_M_PUT},
+  {CTTP_LIT_INIT("DELETE"), CTTP_M_DELETE},
+  {CTTP_LIT_INIT("CONNECT"), CTTP_M_CONNECT},
+  {CTTP_LIT_INIT("OPTIONS"), CTTP_M_OPTIONS},
+  {CTTP_LIT_INIT("TRACE"), CTTP_M_TRACE},
+  {CTTP_LIT_INIT("PATCH"), CTTP_M_PATCH}
+};
 
 cttp_str cttp_method_name(cttp_method m) {
   for (size_t i = 0; i < sizeof(method_table) / sizeof(method_table[0]); i++) {

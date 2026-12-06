@@ -617,12 +617,11 @@ static cttp_result handle_continuation(cttp_h2_conn* c, cttp_h2_frame const* f) 
 
 static void reply_500(cttp_h2_conn* c, cttp_h2_stream* s) {
   cttp_message r = {
-    .head =
-      {
-        .status = 500,
-        .content_type = CTTP_LIT("text/plain"),
-        .len = 12,
-      },
+    .head = {
+      .status = 500,
+      .content_type = CTTP_LIT("text/plain"),
+      .len = 12,
+    },
     .body = CTTP_LIT("no response\n"),
     .flags = CTTP_M_COPY,
   };

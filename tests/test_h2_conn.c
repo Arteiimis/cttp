@@ -164,13 +164,12 @@ static void reset_counters(void) {
 }
 
 static cttp_h2_config const TEST_CFG = {
-  .handler =
-    {
-      .on_request = on_request,
-      .on_body = on_body,
-      .on_finish = on_finish,
-      .on_close = on_close,
-    },
+  .handler = {
+    .on_request = on_request,
+    .on_body = on_body,
+    .on_finish = on_finish,
+    .on_close = on_close,
+  },
   .stream_cap = STREAMS,
   .field_cap = FIELD_CAP,
   .arena_cap = ARENA_CAP,
@@ -277,13 +276,13 @@ static bool handshake(void) {
   memcpy(buf, PREFACE, PREFACE_LEN);
   size_t len = PREFACE_LEN
     + sup_h2_frame(
-                 buf + PREFACE_LEN,
-                 sizeof buf - PREFACE_LEN,
-                 CTTP_H2_SETTINGS,
-                 0,
-                 0,
-                 CTTP_NULL,
-                 0
+      buf + PREFACE_LEN,
+      sizeof buf - PREFACE_LEN,
+      CTTP_H2_SETTINGS,
+      0,
+      0,
+      CTTP_NULL,
+      0
     );
   if (len == 0 || feed(buf, len) != CTTP_OK) return false;
   drain();
@@ -312,13 +311,13 @@ static cttp_h2_hpack g_hp;
 TEST(init, "h2") {
   CHECK(start());
   CHECK(
-    sizeof g_mem >= cttp_h2_mem_size(&(
-      cttp_h2_config
-    ){.stream_cap = STREAMS,
+    sizeof g_mem >= cttp_h2_mem_size(&(cttp_h2_config){
+      .stream_cap = STREAMS,
       .field_cap = FIELD_CAP,
       .arena_cap = ARENA_CAP,
       .table_cap = TABLE_CAP,
-      .out_cap = OUT_CAP})
+      .out_cap = OUT_CAP
+    })
   );
   CHECK(cttp_h2_mem_size(CTTP_NULL) == 0);
 

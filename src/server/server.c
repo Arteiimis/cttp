@@ -559,15 +559,14 @@ static void h2_free(struct cttp_conn* c) {
 static bool h2_setup(struct cttp_conn* c) {
   cttp_server* srv = c->srv;
   cttp_h2_config cfg = {
-    .handler =
-      {
-        .user = c,
-        .on_open = h2_on_open,
-        .on_request = h2_on_request,
-        .on_body = h2_on_body,
-        .on_finish = h2_on_finish,
-        .on_close = h2_on_close,
-      },
+    .handler = {
+      .user = c,
+      .on_open = h2_on_open,
+      .on_request = h2_on_request,
+      .on_body = h2_on_body,
+      .on_finish = h2_on_finish,
+      .on_close = h2_on_close,
+    },
     .stream_cap = srv->max_streams,
     .field_cap = CTTP_H2_HEADERS_DEFAULT,
     .arena_cap = srv->cfg.max_header,

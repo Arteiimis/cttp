@@ -168,11 +168,12 @@ static void app_request(void* user, cttp_stream* s) {
       {CTTP_LIT("X-Test"), CTTP_LIT("yes")},
     };
     cttp_message r = {
-      .head =
-        {.status = 200,
-         .content_type = CTTP_LIT("text/plain"),
-         .fields = extra,
-         .field_count = sizeof extra / sizeof extra[0]},
+      .head = {
+        .status = 200,
+        .content_type = CTTP_LIT("text/plain"),
+        .fields = extra,
+        .field_count = sizeof extra / sizeof extra[0]
+      },
       .body = CTTP_LIT("ok"),
     };
     (void)cttp_stream_reply(s, &r);

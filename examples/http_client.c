@@ -255,10 +255,11 @@ int main(int argc, char** argv) {
   (void)snprintf(authority, sizeof authority, "%s:%u", host, (unsigned)port);
   struct fetch first = {};
   cttp_message get = {
-    .head =
-      {.method = CTTP_M_GET,
-       .target = {.data = path, .len = strlen(path)},
-       .authority = {.data = authority, .len = strlen(authority)}},
+    .head = {
+      .method = CTTP_M_GET,
+      .target = {.data = path, .len = strlen(path)},
+      .authority = {.data = authority, .len = strlen(authority)}
+    },
   };
   if (!run_call(cli, &get, &first)) {
     fprintf(stderr, "cttp: %s did not answer\n", url);
@@ -283,10 +284,11 @@ int main(int argc, char** argv) {
     target[len] = '\0';
     struct fetch moved = {};
     cttp_message follow = {
-      .head =
-        {.method = CTTP_M_GET,
-         .target = {.data = target, .len = len},
-         .authority = {.data = authority, .len = strlen(authority)}},
+      .head = {
+        .method = CTTP_M_GET,
+        .target = {.data = target, .len = len},
+        .authority = {.data = authority, .len = strlen(authority)}
+      },
     };
     if (run_call(cli, &follow, &moved)) {
       printf("GET %s -> %u, %zu body bytes\n", target, moved.status, moved.body_len);
@@ -296,11 +298,12 @@ int main(int argc, char** argv) {
   struct upload up = {.left = 64u * 1024u};
   struct fetch sent = {};
   cttp_message put = {
-    .head =
-      {.method = CTTP_M_POST,
-       .target = CTTP_LIT("/upload"),
-       .authority = {.data = authority, .len = strlen(authority)},
-       .content_type = CTTP_LIT("application/octet-stream")},
+    .head = {
+      .method = CTTP_M_POST,
+      .target = CTTP_LIT("/upload"),
+      .authority = {.data = authority, .len = strlen(authority)},
+      .content_type = CTTP_LIT("application/octet-stream")
+    },
     .source = {.ctx = &up, .read = upload_read},
   };
   if (run_call(cli, &put, &sent)) {

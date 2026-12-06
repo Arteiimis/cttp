@@ -25,11 +25,12 @@ static bool write_u24(cttp_writer* w, uint32_t v) {
 }
 
 static bool write_u32(cttp_writer* w, uint32_t v) {
-  char bytes[4] =
-    {(char)(unsigned char)(v >> 24),
-     (char)(unsigned char)(v >> 16),
-     (char)(unsigned char)(v >> 8),
-     (char)(unsigned char)v};
+  char bytes[4] = {
+    (char)(unsigned char)(v >> 24),
+    (char)(unsigned char)(v >> 16),
+    (char)(unsigned char)(v >> 8),
+    (char)(unsigned char)v
+  };
   return cttp_put(w, bytes, sizeof bytes);
 }
 
@@ -116,10 +117,11 @@ bool cttp_h2_put_ctl(cttp_writer* w, cttp_h2_ctl const* ctl) {
 
     case CTTP_H2_PING: {
       if (!ctl->tag) return false;
-      cttp_h2_frame f =
-        {.type = CTTP_H2_PING,
-         .flags = (ctl->flags & CTTP_H2_FLAG_ACK) ? CTTP_H2_FLAG_ACK : 0,
-         .stream_id = 0};
+      cttp_h2_frame f = {
+        .type = CTTP_H2_PING,
+        .flags = (ctl->flags & CTTP_H2_FLAG_ACK) ? CTTP_H2_FLAG_ACK : 0,
+        .stream_id = 0
+      };
       if (!cttp_h2_frame_reserve(w, &f)) return false;
       return cttp_put(w, ctl->tag, 8) && cttp_h2_frame_commit(w, &f);
     }
@@ -153,9 +155,10 @@ bool cttp_h2_put_ctl(cttp_writer* w, cttp_h2_ctl const* ctl) {
 
 bool cttp_h2_put_data(cttp_writer* w, uint32_t stream_id, size_t len, bool end_stream) {
   if (!w || len > LENGTH_MAX) return false;
-  cttp_h2_frame f =
-    {.type = CTTP_H2_DATA,
-     .flags = end_stream ? CTTP_H2_FLAG_END_STREAM : 0,
-     .stream_id = stream_id};
+  cttp_h2_frame f = {
+    .type = CTTP_H2_DATA,
+    .flags = end_stream ? CTTP_H2_FLAG_END_STREAM : 0,
+    .stream_id = stream_id
+  };
   return write_head(w, &f, len);
 }
