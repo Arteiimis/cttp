@@ -421,7 +421,9 @@ jobs:
           version=$(awk '/^#define CTTP_VERSION_(MAJOR|MINOR|PATCH) /{printf "%s%s", sep, $3; sep="."}' include/cttp/core.h)
           python3 - "$readelf" "$version" $(find build/android-arm64 -name 'libcttp*.so*') <<'PY'
           import os, re, subprocess, sys
-          readelf, version, libs = sys.argv[1], sys.argv[2], sys.argv[3:]
+          readelf, version, found = sys.argv[1], sys.argv[2], sys.argv[3:]
+          library = re.compile(r"^libcttp\w*\.so(\.\d+)*$")
+          libs = [path for path in found if library.match(os.path.basename(path))]
           if not libs:
               sys.exit("no libcttp*.so* was built")
           major = version.split(".")[0]
