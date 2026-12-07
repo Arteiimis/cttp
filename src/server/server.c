@@ -705,7 +705,7 @@ static bool conn_advance(cttp_server* srv, struct cttp_conn* c) {
 
 static bool conn_readable(cttp_server* srv, struct cttp_conn* c) {
   if (c->state == CTTP_CONN_TLS) return conn_advance(srv, c);
-  if (c->have == c->cap) conn_compact(c);
+  if (c->have == c->cap && c->state == CTTP_CONN_HEAD) conn_compact(c);
   size_t space = c->cap - c->have;
   if (space > 0) {
     size_t got = 0;
@@ -850,6 +850,7 @@ cttp_result cttp_server_open(cttp_server** out, cttp_server_config const* cfg) {
   }
   cttp_result r = cttp_net_listen(&srv->listener, srv->cfg.addr, srv->cfg.backlog);
   if (r != CTTP_OK) {
+    cttp_net_fini();
     cttp_server_close(srv);
     return r;
   }
@@ -859,7 +860,7 @@ cttp_result cttp_server_open(cttp_server** out, cttp_server_config const* cfg) {
 
 void cttp_server_close(cttp_server* srv) {
   if (!srv) return;
-  for (size_t i = 0; i < srv->max_conns; i++) {
+  for (size_t i = 0; srv->conns && i < srv->max_conns; i++) {
     if (srv->conns[i].state == CTTP_CONN_IDLE) continue;
     if (srv->conns[i].h2_mode) cttp_h2_close(srv->conns[i].h2);
     if (!srv->conns[i].h2_mode && srv->conns[i].have_request && !srv->conns[i].stream.finished) {
