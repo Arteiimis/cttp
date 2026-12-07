@@ -153,7 +153,7 @@ jobs:
           cd "$RUNNER_TEMP/unpacked/cttp-$VERSION"
           xmake f -c -y --cttp_toolchain=gcc -m release --cflags="-Werror -fno-stack-protector"
           xmake -y
-          xmake run tests --quiet --expect=136
+          xmake run tests --quiet --expect=146
           xmake audit
           xmake release --notes=y > "$GITHUB_WORKSPACE/release-notes.md"
           cat "$GITHUB_WORKSPACE/release-notes.md"

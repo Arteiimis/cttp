@@ -157,7 +157,7 @@ jobs:
           # parser result, and --expect turns a suite that silently lost a file
           # into a failure instead of a green run.
           xmake run tests --quiet --not-tag=net --expect=77
-          xmake run tests --quiet --tag=net --expect=68
+          xmake run tests --quiet --tag=net --expect=69
           xmake audit
       - name: examples and benchmarks
         if: matrix.cc == 'clang' && matrix.version == '23'
@@ -202,7 +202,7 @@ jobs:
           xmake f -c -y --cttp_toolchain=clang -m release --cflags="-Werror -fno-stack-protector -fno-builtin-bcmp"
           xmake -y
           xmake run tests --quiet --not-tag=net --expect=77
-          xmake run tests --quiet --tag=net --expect=68
+          xmake run tests --quiet --tag=net --expect=69
           xmake audit
 
   sanitize:
@@ -243,7 +243,7 @@ jobs:
           xmake f -c -y --cttp_toolchain=clang -m debug --cflags="-Werror" --policies=build.sanitizer.address,build.sanitizer.undefined
           xmake -y
           xmake run tests --quiet --not-tag=net --expect=77
-          xmake run tests --quiet --tag=net --expect=68
+          xmake run tests --quiet --tag=net --expect=69
 
   windows:
     name: windows ${{ matrix.tc }}
@@ -301,7 +301,7 @@ jobs:
           xmake f -c -y --cttp_toolchain=${{ matrix.tc }} -m ${{ matrix.mode }} --cflags="${{ matrix.flags }}"
           xmake -y
           xmake run tests --quiet --not-tag=net --expect=77
-          xmake run tests --quiet --tag=net --expect=68
+          xmake run tests --quiet --tag=net --expect=69
           xmake audit
 
   macos:
@@ -323,7 +323,7 @@ jobs:
           xmake f -c -y --cttp_toolchain=clang -m release --cflags="-Werror -fno-stack-protector -fno-builtin-bcmp"
           xmake -y
           xmake run tests --quiet --not-tag=net --expect=77
-          xmake run tests --quiet --tag=net --expect=68
+          xmake run tests --quiet --tag=net --expect=69
           xmake audit
       - name: examples and benchmarks
         run: xmake --all -y
@@ -378,7 +378,7 @@ jobs:
         run: |
           mkdir -p build/coverage
           xmake -y
-          xmake run tests --quiet --expect=145
+          xmake run tests --quiet --expect=146
       - name: report and gate
         run: xmake coverage --check --html
       - uses: actions/upload-artifact@v7

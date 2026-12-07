@@ -217,6 +217,15 @@ static void app_request(void* user, cttp_stream* s) {
   }
   if (cttp_eq(req->path, CTTP_LIT("/echo"))) return;
   if (cttp_eq(req->path, CTTP_LIT("/nothing"))) return;
+  if (cttp_eq(req->path, CTTP_LIT("/mismatch"))) {
+    cttp_message bad = {
+      .head = {.status = 200, .len = 9},
+      .body = CTTP_LIT("short"),
+    };
+    CHECK(!cttp_stream_reply(s, &bad));
+    (void)reply(s, 200, CTTP_LIT("text/plain"), CTTP_LIT("ok"), CTTP_M_COPY);
+    return;
+  }
   (void)reply(s, 404, CTTP_LIT("text/plain"), CTTP_LIT("not found"), 0);
 }
 
@@ -589,6 +598,24 @@ TEST(source_failure, "server,net") {
   CHECK(sup_connect(srv, &cl));
   CHECK(SEND(srv, &cl, "GET /fail HTTP/1.1\r\nHost: h\r\n\r\n"));
   CHECK(!sup_next_reply(srv, &cl, &r));
+
+  sup_close(&cl);
+  cttp_server_close(srv);
+}
+
+TEST(reply_length_mismatch, "server,net") {
+  cttp_server* srv = start_server(test_cfg());
+  CHECK(srv != CTTP_NULL);
+  if (!srv) return;
+
+  sup_client cl;
+  sup_reply r;
+  CHECK(sup_connect(srv, &cl));
+  CHECK(SEND(srv, &cl, "GET /mismatch HTTP/1.1\r\nHost: h\r\n\r\n"));
+  CHECK(client_next(srv, &cl, &r));
+  CHECK(r.status == 200);
+  CHECK(r.content_length == 2);
+  CHECK(r.body_len == 2 && memcmp(r.body, "ok", 2) == 0);
 
   sup_close(&cl);
   cttp_server_close(srv);

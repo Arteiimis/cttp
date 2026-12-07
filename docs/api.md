@@ -143,7 +143,7 @@ void        cttp_server_close(cttp_server*);
 
 A streamed body declares no length on h1 (`head.len` must be `CTTP_LEN_NONE`, which means chunked); h2 takes an exact total and resets the stream when the source produces a different number of bytes. A source with nothing ready answers `CTTP_NEED_MORE` and the exchange waits for the next poll, so a producer on another thread never has to block the loop or end a body it has not finished.
 
-A copied body has to fit the space `cttp_stream_space` reports: when it does not, the call returns false, queues nothing, and the handler may answer again smaller. A body of any size belongs on the `source` path, which is pulled one output buffer at a time.
+A copied body has to fit the space `cttp_stream_space` reports: when it does not, the call returns false, queues nothing, and the handler may answer again smaller. A body of any size belongs on the `source` path, which is pulled one output buffer at a time. A reply that declares a `len` its one-shot body does not carry is refused the same way, so the head and the bytes that follow it cannot disagree about where the body ends.
 
 ```c
 /* copied: the bytes may go away when the call returns */

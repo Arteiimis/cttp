@@ -233,6 +233,9 @@ static bool conn_reply_put(struct cttp_conn* c, cttp_message const* r) {
   } else if (declared == 0 || declared == CTTP_LEN_NONE) {
     declared = r->body.len;
   }
+  bool stated_length = declared != 0 && declared != CTTP_LEN_NONE;
+  bool length_mismatch = stated_length && !streaming && !bodyless && declared != r->body.len;
+  if (length_mismatch) return false;
 
   unsigned flags = c->req.method == CTTP_M_HEAD ? CTTP_H_HEAD : 0;
   if (!conn_queue_head(c, &r->head, declared, keep, flags)) return false;
