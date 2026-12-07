@@ -616,6 +616,7 @@ cttp_result cttp_req_from_fields(cttp_req* r) {
   for (size_t i = 0; i < r->field_count; i++) {
     cttp_str name = r->fields[i].name;
     cttp_str value = r->fields[i].value;
+    if (!cttp_is_field(value)) return CTTP_EPROTO;
     if (name.len > 0 && name.data[0] == ':') {
       if (regular) return CTTP_EPROTO;
       if (cttp_eq(name, CTTP_LIT(":authority"))) {

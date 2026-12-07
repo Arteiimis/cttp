@@ -1059,3 +1059,42 @@ TEST(scan_edges, "core") {
     CHECK(res.head_len == strlen(heads[i]));
   }
 }
+
+static void fields_case(cttp_header* fields, cttp_str value) {
+  fields[0].name = CTTP_LIT(":method");
+  fields[0].value = CTTP_LIT("GET");
+  fields[1].name = CTTP_LIT(":scheme");
+  fields[1].value = CTTP_LIT("http");
+  fields[2].name = CTTP_LIT(":path");
+  fields[2].value = CTTP_LIT("/x");
+  fields[3].name = CTTP_LIT("x-test");
+  fields[3].value = value;
+}
+
+TEST(field_values_reject_controls, "core") {
+  cttp_header fields[4];
+  cttp_req req;
+  char split[8] = {'a', '\r', '\n', 'b', '\0', 'c', '\177', 'e'};
+
+  fields_case(fields, CTTP_LIT("ok"));
+  req = (cttp_req){.fields = fields, .field_count = 4, .field_cap = 4};
+  CHECK_RESULT(cttp_req_from_fields(&req), CTTP_OK);
+  CHECK_STR(req.path, "/x");
+  CHECK(req.method == CTTP_M_GET);
+
+  fields_case(fields, (cttp_str){.data = split, .len = 3});
+  req = (cttp_req){.fields = fields, .field_count = 4, .field_cap = 4};
+  CHECK_RESULT(cttp_req_from_fields(&req), CTTP_EPROTO);
+
+  fields_case(fields, (cttp_str){.data = split + 3, .len = 3});
+  req = (cttp_req){.fields = fields, .field_count = 4, .field_cap = 4};
+  CHECK_RESULT(cttp_req_from_fields(&req), CTTP_EPROTO);
+
+  fields_case(fields, (cttp_str){.data = split + 6, .len = 2});
+  req = (cttp_req){.fields = fields, .field_count = 4, .field_cap = 4};
+  CHECK_RESULT(cttp_req_from_fields(&req), CTTP_EPROTO);
+
+  fields_case(fields, CTTP_LIT("a\tb"));
+  req = (cttp_req){.fields = fields, .field_count = 4, .field_cap = 4};
+  CHECK_RESULT(cttp_req_from_fields(&req), CTTP_OK);
+}
