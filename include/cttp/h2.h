@@ -169,9 +169,9 @@ void cttp_h2_hpack_init(cttp_h2_hpack* hp, char* table, size_t cap);
 /**
  * @brief One decode, as a context.
  *
- * A name or value that is a plain literal stays a view into @c block; anything
- * Huffman coded or taken from the dynamic table is copied into @c arena, because
- * a later field of the same block can evict the entry it came from.
+ * A name or value that is not taken from the static table is copied into @c arena,
+ * never handed back as a view into @c block, so the caller may reuse the block as
+ * soon as the call returns.
  */
 typedef struct cttp_h2_hpack_ctx {
   cttp_h2_hpack* hp;

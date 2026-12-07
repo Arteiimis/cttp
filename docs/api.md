@@ -81,7 +81,7 @@ cttp_result cttp_h2_hpack_get(cttp_h2_hpack_ctx*);
 cttp_req const* cttp_h2_stream_req(cttp_h2_stream const*);
 ```
 
-`cttp_h2_conn` and `cttp_h2_stream` are opaque: `cttp_h2_size()` and `cttp_h2_mem_size()` place them, the accessors are what you may read. `feed` consumes whole frames and leaves a partial one for the next call. A reply's `source` is read as the output buffer drains, one DATA frame per read.
+`cttp_h2_conn` and `cttp_h2_stream` are opaque: `cttp_h2_size()` and `cttp_h2_mem_size()` place them, the accessors are what you may read. `feed` consumes whole frames and leaves a partial one for the next call. A reply's `source` is read as the output buffer drains, one DATA frame per read. Every name and value `cttp_h2_hpack_get` decodes that is not in the static table lands in the caller's arena, so a decoded field list never borrows the block it was decoded from.
 
 ## tls
 

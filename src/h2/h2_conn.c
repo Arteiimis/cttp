@@ -42,6 +42,7 @@ struct cttp_h2_stream {
   bool responded;
   bool finished;
   bool reset;
+  bool closing;
   bool peer_done;
 };
 
@@ -66,6 +67,7 @@ struct cttp_h2_conn {
   size_t preface_seen;
   size_t block_len;
   uint32_t block_stream;
+  bool block_end_stream;
   uint32_t last_stream_id;
   uint32_t peer_max_frame;
   int64_t peer_initial_window;
@@ -92,13 +94,25 @@ static void normalize(cttp_h2_config* cfg) {
   if (cfg->initial_window == 0) cfg->initial_window = 65535;
 }
 
+static size_t grow(size_t total, size_t count, size_t size) {
+  if (size != 0 && count > (SIZE_MAX - 8) / size) return SIZE_MAX;
+  size_t padded = align8(count * size);
+  if (total > SIZE_MAX - padded) return SIZE_MAX;
+  return total + padded;
+}
+
+static size_t mul(size_t a, size_t b) {
+  if (b != 0 && a > SIZE_MAX / b) return SIZE_MAX;
+  return a * b;
+}
+
 static size_t measure(cttp_h2_config const* cfg) {
-  size_t need = align8(sizeof(cttp_h2_stream) * cfg->stream_cap);
-  need += align8(sizeof(cttp_header) * cfg->field_cap * cfg->stream_cap);
-  need += align8(cfg->arena_cap * cfg->stream_cap);
-  need += align8(cfg->table_cap);
-  need += align8(cfg->out_cap);
-  need += align8(cfg->block_cap);
+  size_t need = grow(0, cfg->stream_cap, sizeof(cttp_h2_stream));
+  need = grow(need, mul(cfg->field_cap, cfg->stream_cap), sizeof(cttp_header));
+  need = grow(need, mul(cfg->arena_cap, cfg->stream_cap), 1);
+  need = grow(need, cfg->table_cap, 1);
+  need = grow(need, cfg->out_cap, 1);
+  need = grow(need, cfg->block_cap, 1);
   return need;
 }
 
@@ -223,7 +237,23 @@ static void stream_finish(cttp_h2_conn* c, cttp_h2_stream* s) {
   if (c->cfg.handler.on_finish) c->cfg.handler.on_finish(c->cfg.handler.user, s);
 }
 
+static bool stream_queued(cttp_h2_conn const* c, cttp_h2_stream const* s) {
+  for (size_t i = 0; i < c->out_count; i++) {
+    if (c->outq[i].stream == s) return true;
+  }
+  return false;
+}
+
 static void stream_close(cttp_h2_conn* c, cttp_h2_stream* s) {
+  if (stream_queued(c, s)) {
+    s->closing = true;
+    s->reset = true;
+    s->responded = false;
+    s->src = (cttp_source){};
+    s->src_done = true;
+    s->src_waiting = false;
+    return;
+  }
   stream_finish(c, s);
   for (size_t i = 0; i < c->out_count; i++) {
     if (c->outq[i].stream == s) {
@@ -235,6 +265,7 @@ static void stream_close(cttp_h2_conn* c, cttp_h2_stream* s) {
   s->id = 0;
   s->responded = false;
   s->reset = false;
+  s->closing = false;
   s->peer_done = false;
   s->send_body = CTTP_NIL;
   s->send_pos = 0;
@@ -320,7 +351,7 @@ static bool pump_source(cttp_h2_conn* c, cttp_h2_stream* s) {
 }
 
 static void pump_stream(cttp_h2_conn* c, cttp_h2_stream* s) {
-  if (!s->responded || s->state == CTTP_H2_ST_CLOSED) return;
+  if (!s->responded || s->closing || s->state == CTTP_H2_ST_CLOSED) return;
   if (s->state == CTTP_H2_ST_HALF_LOCAL) return;
 
   while (s->send_pos < s->send_body.len) {
@@ -413,7 +444,7 @@ static bool put_reply_head(
 }
 
 bool cttp_h2_reply(cttp_h2_conn* c, cttp_h2_stream* s, cttp_message const* r) {
-  if (!c || !s || !r || s->responded || s->reset) return false;
+  if (!c || !s || !r || s->responded || s->reset || s->closing) return false;
   if (s->state != CTTP_H2_ST_OPEN && s->state != CTTP_H2_ST_HALF_REMOTE) return false;
   if (r->head.field_count > 0 && !r->head.fields) return false;
   if (r->head.status < 100 || r->head.status > 599) return false;
@@ -428,6 +459,9 @@ bool cttp_h2_reply(cttp_h2_conn* c, cttp_h2_stream* s, cttp_message const* r) {
   } else if (declared == 0 || declared == CTTP_LEN_NONE) {
     declared = r->body.len;
   }
+  bool stated_length = declared != 0 && declared != CTTP_LEN_NONE;
+  bool length_mismatch = stated_length && !streaming && !bodyless && declared != r->body.len;
+  if (length_mismatch) return false;
 
   bool copy = !streaming && (r->flags & CTTP_M_COPY) != 0 && !bodyless;
   if (copy && r->body.len > 0 && !r->body.data) return false;
@@ -596,6 +630,7 @@ static cttp_result handle_headers(cttp_h2_conn* c, cttp_h2_frame const* f) {
     if (len > c->block_cap) return CTTP_EOVERFLOW;
     memcpy(c->block, payload, len);
     c->block_stream = f->stream_id;
+    c->block_end_stream = end_stream;
     c->block_len = len;
     return CTTP_OK;
   }
@@ -611,8 +646,7 @@ static cttp_result handle_continuation(cttp_h2_conn* c, cttp_h2_frame const* f) 
   c->block_len += f->length;
   if ((f->flags & CTTP_H2_FLAG_END_HEADERS) == 0) return CTTP_OK;
   c->block_stream = 0;
-  bool end_stream = (f->flags & CTTP_H2_FLAG_END_STREAM) != 0;
-  return finish_head(c, s, (cttp_str){.data = c->block, .len = c->block_len}, end_stream);
+  return finish_head(c, s, (cttp_str){.data = c->block, .len = c->block_len}, c->block_end_stream);
 }
 
 static void reply_500(cttp_h2_conn* c, cttp_h2_stream* s) {
@@ -631,7 +665,7 @@ static void reply_500(cttp_h2_conn* c, cttp_h2_stream* s) {
 static cttp_result handle_data(cttp_h2_conn* c, cttp_h2_frame const* f) {
   if (f->stream_id == 0) return CTTP_EPROTO;
   cttp_h2_stream* s = stream_find(c, f->stream_id);
-  if (!s) {
+  if (!s || s->closing) {
     int64_t amount = (int64_t)f->length;
     if (amount > c->recv_window) return CTTP_EPROTO;
     c->recv_window -= amount;
@@ -721,6 +755,9 @@ finish_head(cttp_h2_conn* c, cttp_h2_stream* s, cttp_str block, bool end_stream)
   }
   s->body_left = s->req.body.kind == CTTP_BODY_LENGTH ? s->req.body.len : UINT64_MAX;
   s->body_received = 0;
+  bool declared = s->req.body.kind == CTTP_BODY_LENGTH;
+  bool body_missing = end_stream && declared && s->body_left != 0;
+  if (body_missing) return CTTP_EPROTO;
 
   if (c->cfg.handler.on_request) c->cfg.handler.on_request(c->cfg.handler.user, s);
   if (end_stream) {
@@ -914,6 +951,11 @@ void cttp_h2_sent(cttp_h2_conn* c, size_t bytes) {
   for (size_t i = 0; i < nfinished; i++) {
     stream_finish(c, finished[i]);
     if (finished[i]->peer_done) finished[i]->state = CTTP_H2_ST_CLOSED;
+  }
+  for (size_t i = 0; i < c->stream_cap; i++) {
+    if (!c->streams[i].closing) continue;
+    if (stream_queued(c, &c->streams[i])) continue;
+    stream_close(c, &c->streams[i]);
   }
   cttp_h2_pump(c);
 }

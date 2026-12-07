@@ -42,6 +42,14 @@ static bool g_silent;
 static bool g_check_access;
 static cttp_str g_reply = {.data = "ok", .len = 2};
 
+static char g_lease[16];
+static bool g_lease_reply;
+static bool g_check_head;
+static char g_path[64];
+static size_t g_path_len;
+static char g_target[64];
+static size_t g_target_len;
+
 static bool respond(cttp_h2_stream* s, unsigned status, cttp_str body, unsigned flags) {
   cttp_message r = {
     .head = {.status = status, .content_type = CTTP_LIT("text/plain")},
@@ -71,6 +79,9 @@ static cttp_result src_read(void* ctx, char* dst, size_t cap, size_t* written) {
   return n == 0 ? CTTP_EDONE : CTTP_OK;
 }
 
+static bool g_mismatch_reply;
+static bool g_mismatch_ok;
+
 static void on_request(void* user, cttp_h2_stream* s) {
   (void)user;
   g_requests++;
@@ -78,12 +89,25 @@ static void on_request(void* user, cttp_h2_stream* s) {
   if (req) g_req = *req;
   g_bodies = 0;
   g_body_len = 0;
+  if (g_mismatch_reply) {
+    cttp_message bad = {
+      .head = {.status = 200, .len = 9},
+      .body = CTTP_LIT("short"),
+    };
+    g_mismatch_ok = cttp_h2_reply(g_conn, s, &bad);
+  }
   if (g_check_access) {
     CHECK(cttp_h2_stream_id(s) == 1);
     unsigned state = cttp_h2_stream_state(s);
     CHECK(state == CTTP_H2_ST_OPEN || state == CTTP_H2_ST_HALF_REMOTE);
     CHECK(cttp_h2_stream_req(s) == req);
     CHECK(cttp_h2_stream_slot(s) < STREAMS);
+  }
+  if (g_check_head && cttp_h2_stream_id(s) == 1) {
+    g_path_len = req->path.len < sizeof g_path ? req->path.len : sizeof g_path;
+    memcpy(g_path, req->path.data, g_path_len);
+    g_target_len = req->target.len < sizeof g_target ? req->target.len : sizeof g_target;
+    memcpy(g_target, req->target.data, g_target_len);
   }
   if (g_source_reply) {
     cttp_message r = {
@@ -124,6 +148,14 @@ static void on_body(void* user, cttp_h2_stream* s, cttp_str span, bool last) {
   }
   if (!last) return;
   g_ends++;
+  if (g_check_head && cttp_h2_stream_id(s) == 1) {
+    cttp_req const* kept = cttp_h2_stream_req(s);
+    CHECK(kept != CTTP_NULL);
+    CHECK_U64(kept->path.len, g_path_len);
+    CHECK(g_path_len > 0 && memcmp(kept->path.data, g_path, g_path_len) == 0);
+    CHECK_U64(kept->target.len, g_target_len);
+    CHECK(g_target_len > 0 && memcmp(kept->target.data, g_target, g_target_len) == 0);
+  }
   if (g_silent) return;
   (void)respond(s, 200, g_reply, 0);
 }
@@ -132,6 +164,7 @@ static void on_finish(void* user, cttp_h2_stream* s) {
   (void)user;
   (void)s;
   g_finishes++;
+  if (g_lease_reply) memset(g_lease, 'X', sizeof g_lease);
 }
 
 static void on_close(void* user, cttp_h2_conn* c) {
@@ -159,6 +192,12 @@ static void reset_counters(void) {
   g_src_blocked = false;
   g_silent = false;
   g_check_access = false;
+  g_lease_reply = false;
+  g_check_head = false;
+  g_mismatch_reply = false;
+  g_mismatch_ok = false;
+  g_path_len = 0;
+  g_target_len = 0;
   g_reply = (cttp_str){.data = "ok", .len = 2};
   memset(&g_req, 0, sizeof g_req);
 }
@@ -589,12 +628,13 @@ TEST(continuation, "h2") {
   char block[256];
   size_t block_len = sup_h2_block(block, sizeof block, "GET", "/split", "h", CTTP_NULL);
   size_t half = block_len / 2;
-  size_t len = sup_h2_frame(buf, sizeof buf, CTTP_H2_HEADERS, 0, 1, block, half);
+  size_t len =
+    sup_h2_frame(buf, sizeof buf, CTTP_H2_HEADERS, CTTP_H2_FLAG_END_STREAM, 1, block, half);
   len += sup_h2_frame(
     buf + len,
     sizeof buf - len,
     CTTP_H2_CONTINUATION,
-    (unsigned char)(CTTP_H2_FLAG_END_HEADERS | CTTP_H2_FLAG_END_STREAM),
+    CTTP_H2_FLAG_END_HEADERS,
     1,
     block + half,
     block_len - half
@@ -1210,4 +1250,214 @@ TEST(stream_accessors, "h2") {
   CHECK_STR(g_req.path, "/acc");
   drain();
   CHECK(g_finishes == 1);
+}
+
+static bool sink_has_data(uint32_t stream_id, char const* want, size_t len) {
+  cttp_h2_frame f;
+  for (struct scan sc = {0}; next_frame(&sc, &f);) {
+    if (f.type != CTTP_H2_DATA || f.stream_id != stream_id || f.length != len) continue;
+    if (memcmp(f.payload, want, len) == 0) return true;
+  }
+  return false;
+}
+
+TEST(continuation_ignores_end_stream, "h2") {
+  CHECK(start());
+  CHECK(handshake());
+  char buf[512];
+  char block[256];
+  size_t block_len = sup_h2_block(block, sizeof block, "GET", "/flags", "h", CTTP_NULL);
+  size_t half = block_len / 2;
+  size_t len = sup_h2_frame(buf, sizeof buf, CTTP_H2_HEADERS, 0, 1, block, half);
+  len += sup_h2_frame(
+    buf + len,
+    sizeof buf - len,
+    CTTP_H2_CONTINUATION,
+    (unsigned char)(CTTP_H2_FLAG_END_HEADERS | CTTP_H2_FLAG_END_STREAM),
+    1,
+    block + half,
+    block_len - half
+  );
+  CHECK_RESULT(feed(buf, len), CTTP_OK);
+  CHECK_U64(g_requests, 1);
+  CHECK_U64(g_ends, 0);
+}
+
+TEST(reset_borrowed_body, "h2") {
+  memset(g_lease, 'L', sizeof g_lease);
+  CHECK(start());
+  CHECK(handshake());
+  g_respond_in_request = true;
+  g_lease_reply = true;
+  g_reply = (cttp_str){.data = g_lease, .len = 8};
+
+  char buf[256];
+  size_t len = simple_request(buf, sizeof buf, "/lease", false);
+  CHECK_RESULT(feed(buf, len), CTTP_OK);
+  CHECK_U64(g_requests, 1);
+  CHECK_U64(g_finishes, 0);
+
+  cttp_str parts[CTTP_NET_SLICES];
+  cttp_h2_pump(g_conn);
+  CHECK(cttp_h2_pending(g_conn, parts, CTTP_NET_SLICES) > 0);
+
+  len = sup_h2_frame(buf, sizeof buf, CTTP_H2_RST_STREAM, 0, 1, "\0\0\0\10", 4);
+  CHECK_RESULT(feed(buf, len), CTTP_OK);
+  CHECK_U64(g_finishes, 0);
+
+  drain();
+  CHECK(sink_has_data(1, "LLLLLLLL", 8));
+  CHECK_U64(g_finishes, 1);
+}
+
+TEST(head_survives_feed_buffer, "h2") {
+  CHECK(start());
+  CHECK(handshake());
+  g_check_head = true;
+
+  char head[512];
+  char block[256];
+  size_t block_len = sup_h2_block(block, sizeof block, "POST", "/stable-path", "h", "4");
+  size_t len =
+    sup_h2_frame(head, sizeof head, CTTP_H2_HEADERS, CTTP_H2_FLAG_END_HEADERS, 1, block, block_len);
+  CHECK_RESULT(feed(head, len), CTTP_OK);
+  CHECK_U64(g_requests, 1);
+  CHECK_STR(g_req.path, "/stable-path");
+  memset(head, 'Z', len);
+
+  char data[64];
+  len = sup_h2_frame(data, sizeof data, CTTP_H2_DATA, CTTP_H2_FLAG_END_STREAM, 1, "body", 4);
+  CHECK_RESULT(feed(data, len), CTTP_OK);
+  CHECK_U64(g_ends, 1);
+  drain();
+  CHECK_U64(g_finishes, 1);
+}
+
+TEST(head_survives_next_block, "h2") {
+  CHECK(start());
+  CHECK(handshake());
+  g_check_head = true;
+
+  char buf[1024];
+  char block[256];
+  size_t block_len = sup_h2_block(block, sizeof block, "POST", "/first-path", "h", "4");
+  size_t len = sup_h2_frame(buf, sizeof buf, CTTP_H2_HEADERS, 0, 1, block, block_len);
+  len += sup_h2_frame(
+    buf + len,
+    sizeof buf - len,
+    CTTP_H2_CONTINUATION,
+    CTTP_H2_FLAG_END_HEADERS,
+    1,
+    CTTP_NULL,
+    0
+  );
+  CHECK_RESULT(feed(buf, len), CTTP_OK);
+  CHECK_U64(g_requests, 1);
+  CHECK_STR(g_req.path, "/first-path");
+
+  block_len = sup_h2_block(block, sizeof block, "POST", "/second-path", "h", CTTP_NULL);
+  len = sup_h2_frame(buf, sizeof buf, CTTP_H2_HEADERS, 0, 3, block, block_len);
+  len += sup_h2_frame(
+    buf + len,
+    sizeof buf - len,
+    CTTP_H2_CONTINUATION,
+    CTTP_H2_FLAG_END_HEADERS,
+    3,
+    CTTP_NULL,
+    0
+  );
+  CHECK_RESULT(feed(buf, len), CTTP_OK);
+  CHECK_U64(g_requests, 2);
+
+  len = sup_h2_frame(buf, sizeof buf, CTTP_H2_DATA, CTTP_H2_FLAG_END_STREAM, 1, "body", 4);
+  CHECK_RESULT(feed(buf, len), CTTP_OK);
+  CHECK_U64(g_ends, 1);
+  drain();
+}
+
+TEST(short_content_length, "h2") {
+  CHECK(start());
+  CHECK(handshake());
+
+  char buf[512];
+  char block[256];
+  size_t block_len = sup_h2_block(block, sizeof block, "POST", "/short", "h", "4");
+  size_t len = sup_h2_frame(
+    buf,
+    sizeof buf,
+    CTTP_H2_HEADERS,
+    (unsigned char)(CTTP_H2_FLAG_END_HEADERS | CTTP_H2_FLAG_END_STREAM),
+    1,
+    block,
+    block_len
+  );
+  CHECK(len > 0);
+  CHECK_RESULT(feed(buf, len), CTTP_EPROTO);
+  CHECK_U64(g_requests, 0);
+  CHECK_U64(g_ends, 0);
+  CHECK_U64(g_finishes, 0);
+}
+
+TEST(header_list_budget, "h2") {
+  CHECK(start());
+  CHECK(handshake());
+
+  char value[3000];
+  memset(value, 'v', sizeof value);
+  char block[4096];
+  cttp_writer w;
+  cttp_writer_init(&w, block, sizeof block);
+  CHECK(h2_encode_field(&w, CTTP_LIT(":method"), CTTP_LIT("GET")));
+  CHECK(h2_encode_field(&w, CTTP_LIT(":scheme"), CTTP_LIT("http")));
+  CHECK(h2_encode_field(&w, CTTP_LIT(":path"), CTTP_LIT("/wide")));
+  CHECK(h2_encode_field(&w, CTTP_LIT("x-wide"), (cttp_str){value, sizeof value}));
+  size_t block_len = cttp_writer_len(&w);
+  CHECK(block_len > ARENA_CAP);
+
+  char frames[8192];
+  size_t len = sup_h2_frame(
+    frames,
+    sizeof frames,
+    CTTP_H2_HEADERS,
+    (unsigned char)(CTTP_H2_FLAG_END_HEADERS | CTTP_H2_FLAG_END_STREAM),
+    1,
+    block,
+    block_len
+  );
+  CHECK(len > 0);
+  CHECK_RESULT(feed(frames, len), CTTP_EOVERFLOW);
+  CHECK_U64(g_requests, 0);
+}
+
+TEST(reply_length_mismatch, "h2") {
+  CHECK(start());
+  CHECK(handshake());
+  g_mismatch_reply = true;
+
+  char buf[256];
+  size_t len = simple_request(buf, sizeof buf, "/lie", true);
+  CHECK_RESULT(feed(buf, len), CTTP_OK);
+  CHECK_U64(g_requests, 1);
+  CHECK(!g_mismatch_ok);
+  CHECK_U64(g_ends, 1);
+
+  drain();
+  CHECK(sink_has_data(1, "ok", 2));
+}
+
+TEST(mem_size_overflow, "h2") {
+  cttp_h2_config cfg = TEST_CFG;
+  cfg.stream_cap = SIZE_MAX;
+  CHECK_U64(cttp_h2_mem_size(&cfg), SIZE_MAX);
+
+  cfg = TEST_CFG;
+  cfg.field_cap = SIZE_MAX;
+  CHECK_U64(cttp_h2_mem_size(&cfg), SIZE_MAX);
+
+  cfg = TEST_CFG;
+  cfg.arena_cap = SIZE_MAX / 4;
+  cfg.mem = g_mem;
+  cfg.mem_size = sizeof g_mem;
+  CHECK(start());
+  CHECK_RESULT(cttp_h2_init(g_conn, &cfg), CTTP_EINVAL);
 }

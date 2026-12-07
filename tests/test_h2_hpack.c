@@ -211,8 +211,9 @@ TEST(literals, "h2") {
   );
   char const* const c21[] = {"custom-key", "custom-header"};
   expect_fields(f, n, c21, PAIRS(c21));
-  CHECK(f[0].name.data >= g_block && f[0].name.data < g_block + sizeof g_block);
-  CHECK(used == 0);
+  CHECK(f[0].name.data >= g_arena && f[0].name.data < g_arena + ARENA_CAP);
+  CHECK(f[0].value.data >= g_arena && f[0].value.data < g_arena + ARENA_CAP);
+  CHECK(used > 0);
 
   CHECK_RESULT(decode(&hp, "040c2f73616d706c652f70617468", &f, &n, ARENA_CAP, &used), CTTP_OK);
   char const* const c22[] = {":path", "/sample/path"};
@@ -480,7 +481,12 @@ TEST(encoder, "h2") {
   );
   char const* const encoded[] = {":status", "418", "x-test", "yes", "cache-control", "no-cache"};
   expect_fields(g_fields, n, encoded, PAIRS(encoded));
-  CHECK(used == 0);
+  for (size_t i = 0; i < n; i++) {
+    bool name_outside = g_fields[i].name.data < buf || g_fields[i].name.data >= buf + sizeof buf;
+    bool value_outside = g_fields[i].value.data < buf || g_fields[i].value.data >= buf + sizeof buf;
+    CHECK(name_outside);
+    CHECK(value_outside);
+  }
 }
 
 TEST(status_codes, "h2") {

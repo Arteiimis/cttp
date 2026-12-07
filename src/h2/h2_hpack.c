@@ -124,7 +124,8 @@ static cttp_result read_string(
   char* arena,
   size_t arena_cap,
   size_t* arena_used,
-  cttp_str* out
+  cttp_str* out,
+  bool* copied
 ) {
   if (*at >= block.len) return CTTP_EPROTO;
   bool huffman = ((unsigned char)block.data[*at] & 0x80) != 0;
@@ -136,6 +137,7 @@ static cttp_result read_string(
   *at += (size_t)len;
   if (!huffman) {
     *out = (cttp_str){.data = src, .len = (size_t)len};
+    *copied = false;
     return CTTP_OK;
   }
   if (*arena_used > arena_cap) return CTTP_ELIMIT;
@@ -144,6 +146,7 @@ static cttp_result read_string(
   if (r != CTTP_OK) return r;
   *out = (cttp_str){.data = arena + *arena_used, .len = produced};
   *arena_used += produced;
+  *copied = true;
   return CTTP_OK;
 }
 
@@ -274,15 +277,18 @@ cttp_result cttp_h2_hpack_get(cttp_h2_hpack_ctx* ctx) {
       uint64_t index = 0;
       cttp_result r = read_int(block, &at, prefix, &index);
       if (r != CTTP_OK) return r;
+      bool name_copied = true;
+      bool value_copied = true;
       if (index == 0) {
-        r = read_string(block, &at, arena, arena_cap, arena_used, &name);
+        r = read_string(block, &at, arena, arena_cap, arena_used, &name, &name_copied);
         if (r != CTTP_OK) return r;
       } else {
         cttp_str ignored = CTTP_NIL;
         if (!lookup(hp, index, &name, &ignored)) return CTTP_EPROTO;
         copy_name = index > (uint64_t)STATIC_COUNT;
+        name_copied = !copy_name;
       }
-      r = read_string(block, &at, arena, arena_cap, arena_used, &value);
+      r = read_string(block, &at, arena, arena_cap, arena_used, &value, &value_copied);
       if (r != CTTP_OK) return r;
       if (copy_name) {
         if (*arena_used > arena_cap || arena_cap - *arena_used < name.len) return CTTP_ELIMIT;
@@ -290,8 +296,11 @@ cttp_result cttp_h2_hpack_get(cttp_h2_hpack_ctx* ctx) {
         name = (cttp_str){.data = arena + *arena_used, .len = name.len};
         *arena_used += name.len;
         copy_name = false;
+        name_copied = true;
       }
       if (incremental) table_add(hp, name, value);
+      copy_name = !name_copied;
+      copy_value = !value_copied;
     }
 
     if (count == field_cap) return CTTP_ELIMIT;
