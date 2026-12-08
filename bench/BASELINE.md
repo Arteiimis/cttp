@@ -42,17 +42,17 @@ A reply larger than one send costs several `sendv` calls, so `calls/req` there i
 | bench | cttp | picohttpparser | llhttp | nghttp2 |
 | --- | ---: | ---: | ---: | ---: |
 | request_parse request line (46 B) | 18.7 ns | 32.0 ns | 56.5 ns |  |
-| request_parse 8 minimal headers (123 B) | 118.8 ns | 86.0 ns | 187.3 ns |  |
-| request_parse 8 headers (284 B) | 134.4 ns | 135.3 ns | 254.1 ns |  |
-| request_parse 8 headers 48-byte values (514 B) | 138.9 ns | 162.8 ns | 307.4 ns |  |
-| request_parse 31 headers (745 B) | 334.7 ns | 395.6 ns | 671.1 ns |  |
-| res_parse 8 headers (199 B) | 116.2 ns | 94.6 ns | 200.5 ns |  |
+| request_parse 8 minimal headers (123 B) | 113.5 ns | 86.2 ns | 187.3 ns |  |
+| request_parse 8 headers (284 B) | 129.1 ns | 135.3 ns | 254.1 ns |  |
+| request_parse 8 headers 48-byte values (514 B) | 112.7 ns | 165.3 ns | 307.4 ns |  |
+| request_parse 31 headers (745 B) | 334.7 ns | 393.8 ns | 671.1 ns |  |
+| res_parse 8 headers (199 B) | 116.2 ns | 94.6 ns | 199.5 ns |  |
 | field_next x-header-29 over 31 headers | 237.9 ns | 145.1 ns |  |  |
 | head_put 200 application/json | 85.9 ns |  |  |  |
 | date_format http_date | 21.1 ns |  |  |  |
-| body_next chunked 16 KiB (16384 B) | 48.4 ns |  | 146.5 ns |  |
-| hpack_decode 8 fields (248 B) | 103.5 ns |  |  | 770.8 ns |
-| h2_frame_next 8 frames (1032 B) | 36.0 ns |  |  |  |
+| body_next chunked 16 KiB (16384 B) | 48.1 ns |  | 146.5 ns |  |
+| hpack_decode 8 fields (248 B) | 105.1 ns |  |  | 770.8 ns |
+| h2_frame_next 8 frames (1032 B) | 35.8 ns |  |  |  |
 | server 1 conn depth 1 | 32 kreq/s |  |  |  |
 | server 1 conn depth 8 | 232 kreq/s |  |  |  |
 | server 1 conn depth 32 | 486 kreq/s |  |  |  |

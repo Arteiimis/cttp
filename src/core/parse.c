@@ -309,52 +309,64 @@ static cttp_result parse_status_line(cttp_res* res, cttp_str line) {
   return CTTP_OK;
 }
 
-static cttp_result fram_add(struct framing* out, cttp_header const* h) {
-  cttp_str name = h->name;
-  cttp_str value = h->value;
+static cttp_result fram_te(struct framing* out, cttp_str value) {
+  out->has_te = true;
+  size_t cursor = 0;
+  cttp_str item;
+  while (cttp_list_next(value, &cursor, &item)) {
+    if (item.len > 0) {
+      out->last_coding = item;
+      out->coding_count++;
+    }
+  }
+  return CTTP_OK;
+}
 
-  if (name.len == 17) {
-    if (!cttp_eq_ci(name, CTTP_LIT("transfer-encoding"))) return CTTP_OK;
-    out->has_te = true;
-    size_t cursor = 0;
-    cttp_str item;
-    while (cttp_list_next(value, &cursor, &item)) {
-      if (item.len > 0) {
-        out->last_coding = item;
-        out->coding_count++;
-      }
+static cttp_result fram_cl(struct framing* out, cttp_str value) {
+  size_t cursor = 0;
+  cttp_str item;
+  while (cttp_list_next(value, &cursor, &item)) {
+    uint64_t v = 0;
+    cttp_result r = cttp_u64(item, &v);
+    if (r != CTTP_OK) return r == CTTP_EOVERFLOW ? CTTP_EOVERFLOW : CTTP_EPROTO;
+    if (out->has_cl && v != out->cl) return CTTP_EPROTO;
+    out->cl = v;
+    out->has_cl = true;
+  }
+  return CTTP_OK;
+}
+
+static cttp_result fram_connection(struct framing* out, cttp_str value) {
+  size_t cursor = 0;
+  cttp_str item;
+  while (cttp_list_next(value, &cursor, &item)) {
+    if (cttp_eq_ci(item, CTTP_LIT("close"))) out->conn_close = true;
+    else if (cttp_eq_ci(item, CTTP_LIT("keep-alive"))) out->conn_keep_alive = true;
+    else if (cttp_eq_ci(item, CTTP_LIT("upgrade"))) out->conn_upgrade = true;
+  }
+  return CTTP_OK;
+}
+
+static cttp_result fram_add(struct framing* out, cttp_header const* h) {
+  cttp_str const name = h->name;
+  cttp_str const value = h->value;
+  if (name.len == 0) return CTTP_OK;
+
+  unsigned char const first = (unsigned char)(name.data[0] | 0x20);
+  if (first != 'c' && first != 'e' && first != 't') return CTTP_OK;
+  if (first == 'c') {
+    if (name.len == 14 && cttp_eq_ci(name, CTTP_LIT("content-length"))) return fram_cl(out, value);
+    if (name.len == 10 && cttp_eq_ci(name, CTTP_LIT("connection")))
+      return fram_connection(out, value);
+    return CTTP_OK;
+  }
+  if (first == 'e') {
+    if (name.len == 6 && cttp_eq_ci(name, CTTP_LIT("expect"))) {
+      out->expect_continue |= cttp_list_has(value, CTTP_LIT("100-continue"));
     }
     return CTTP_OK;
   }
-  if (name.len == 14) {
-    if (!cttp_eq_ci(name, CTTP_LIT("content-length"))) return CTTP_OK;
-    size_t cursor = 0;
-    cttp_str item;
-    while (cttp_list_next(value, &cursor, &item)) {
-      uint64_t v = 0;
-      cttp_result r = cttp_u64(item, &v);
-      if (r != CTTP_OK) return r == CTTP_EOVERFLOW ? CTTP_EOVERFLOW : CTTP_EPROTO;
-      if (out->has_cl && v != out->cl) return CTTP_EPROTO;
-      out->cl = v;
-      out->has_cl = true;
-    }
-    return CTTP_OK;
-  }
-  if (name.len == 10) {
-    if (!cttp_eq_ci(name, CTTP_LIT("connection"))) return CTTP_OK;
-    size_t cursor = 0;
-    cttp_str item;
-    while (cttp_list_next(value, &cursor, &item)) {
-      if (cttp_eq_ci(item, CTTP_LIT("close"))) out->conn_close = true;
-      else if (cttp_eq_ci(item, CTTP_LIT("keep-alive"))) out->conn_keep_alive = true;
-      else if (cttp_eq_ci(item, CTTP_LIT("upgrade"))) out->conn_upgrade = true;
-    }
-    return CTTP_OK;
-  }
-  if (name.len == 6) {
-    if (!cttp_eq_ci(name, CTTP_LIT("expect"))) return CTTP_OK;
-    out->expect_continue |= cttp_list_has(value, CTTP_LIT("100-continue"));
-  }
+  if (name.len == 17 && cttp_eq_ci(name, CTTP_LIT("transfer-encoding"))) return fram_te(out, value);
   return CTTP_OK;
 }
 
