@@ -20,12 +20,60 @@ bool cttp_eq(cttp_str a, cttp_str b) {
   return a.len == 0 || memcmp(a.data, b.data, a.len) == 0;
 }
 
-bool cttp_eq_ci(cttp_str a, cttp_str b) {
-  if (a.len != b.len) return false;
-  for (size_t i = 0; i < a.len; i++) {
-    if (cttp_lower((unsigned char)a.data[i]) != cttp_lower((unsigned char)b.data[i])) return false;
+static unsigned long long fold_ascii_8(unsigned long long w) {
+  unsigned long long const ASCII_HIGHS = 0x8080808080808080ULL;
+  unsigned long long const ASCII_LOWS = 0x7F7F7F7F7F7F7F7FULL;
+  unsigned long long const low = w & ASCII_LOWS;
+  unsigned long long const at_least_a = (low + 0x3F3F3F3F3F3F3F3FULL) & ASCII_HIGHS;
+  unsigned long long const at_least_brace = (low + 0x2626262626262626ULL) & ASCII_HIGHS;
+  unsigned long long const upper = at_least_a & ~at_least_brace & ~(w & ASCII_HIGHS);
+  return w | (upper >> 2);
+}
+
+static bool eq_ci_bytes(char const* a, char const* b, size_t n) {
+  size_t i = 0;
+#if CT_HAS_SSE2
+  __m128i const A_MINUS_ONE = _mm_set1_epi8((char)0x40);
+  __m128i const Z_PLUS_ONE = _mm_set1_epi8((char)0x5B);
+  __m128i const LOWERCASE_BIT = _mm_set1_epi8((char)0x20);
+  for (; i + 16 <= n; i += 16) {
+    __m128i va;
+    __m128i vb;
+    memcpy(&va, a + i, sizeof va);
+    memcpy(&vb, b + i, sizeof vb);
+    va = _mm_or_si128(
+      va,
+      _mm_and_si128(
+        _mm_and_si128(_mm_cmpgt_epi8(va, A_MINUS_ONE), _mm_cmplt_epi8(va, Z_PLUS_ONE)),
+        LOWERCASE_BIT
+      )
+    );
+    vb = _mm_or_si128(
+      vb,
+      _mm_and_si128(
+        _mm_and_si128(_mm_cmpgt_epi8(vb, A_MINUS_ONE), _mm_cmplt_epi8(vb, Z_PLUS_ONE)),
+        LOWERCASE_BIT
+      )
+    );
+    if (_mm_movemask_epi8(_mm_cmpeq_epi8(va, vb)) != 0xFFFF) return false;
+  }
+#endif
+  for (; i + 8 <= n; i += 8) {
+    unsigned long long wa;
+    unsigned long long wb;
+    memcpy(&wa, a + i, sizeof wa);
+    memcpy(&wb, b + i, sizeof wb);
+    if (fold_ascii_8(wa) != fold_ascii_8(wb)) return false;
+  }
+  for (; i < n; i++) {
+    if (cttp_lower((unsigned char)a[i]) != cttp_lower((unsigned char)b[i])) return false;
   }
   return true;
+}
+
+bool cttp_eq_ci(cttp_str a, cttp_str b) {
+  if (a.len != b.len) return false;
+  return a.len == 0 || eq_ci_bytes(a.data, b.data, a.len);
 }
 
 cttp_str cttp_trim(cttp_str s) {

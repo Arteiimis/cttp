@@ -13,14 +13,6 @@ static uint64_t const SWAR_LOW20_ONES = 0x2020202020202020ULL;
 static uint64_t const SWAR_LOW21_ONES = 0x2121212121212121ULL;
 static uint64_t const SWAR_QMARK_ONES = 0x3F3F3F3F3F3F3F3FULL;
 
-#if defined(__SSE2__) \
-  || (defined(_MSC_VER) && !defined(__clang__) && (defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)))
-  #include <emmintrin.h>
-  #define CT_HAS_SSE2 1
-#else
-  #define CT_HAS_SSE2 0
-#endif
-
 #if CTTP_MSVC_C23 || (defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__))
 enum {
   CT_LITTLE_ENDIAN = 1

@@ -3,6 +3,14 @@
 
 #include <stdbool.h>
 
+#if defined(__SSE2__) \
+  || (defined(_MSC_VER) && !defined(__clang__) && (defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)))
+  #include <emmintrin.h>
+  #define CT_HAS_SSE2 1
+#else
+  #define CT_HAS_SSE2 0
+#endif
+
 static unsigned char const CTTP_TCHAR[256] = {
   ['!'] = 1, ['#'] = 1, ['$'] = 1, ['%'] = 1, ['&'] = 1, ['\''] = 1, ['*'] = 1, ['+'] = 1,
   ['-'] = 1, ['.'] = 1, ['0'] = 1, ['1'] = 1, ['2'] = 1, ['3'] = 1,  ['4'] = 1, ['5'] = 1,

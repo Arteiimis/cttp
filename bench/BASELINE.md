@@ -18,7 +18,7 @@ Absolute numbers are machine-bound: a laptop on battery reports half of this, an
 | layer | peers | what the peer does that cttp does not, so the pair is a superset against a subset |
 | --- | --- | --- |
 | `request_parse`, `res_parse` | picohttpparser, llhttp | the benchmark runs the same bytes through all three; cttp also decides framing (`TE`/`CL`, chunked, keep-alive) and splits the target into path and query in the same pass. It is ahead of picohttpparser on four of these six rows and behind on the two where that extra work has the least to do: `8 minimal headers` by 26 ns and `res_parse` by 29 ns |
-| `field_next` | picohttpparser | cttp has a lookup that walks the parsed fields case-insensitively; picohttpparser has none, so its row is the loop a caller writes, comparing names with `memcmp` |
+| `field_next` | picohttpparser | cttp has a lookup that walks the parsed fields case-insensitively; picohttpparser has none, so its row is the loop a caller writes, comparing names with `memcmp`. Folding case as it compares is what the remaining gap buys: 1.6x over `memcmp` on names that are already lowercase |
 | `body_next` | llhttp | cttp decodes the chunked body alone; llhttp parses the request head in front of the same body, which is 50 of 16 400 bytes |
 | `hpack_decode` | nghttp2 | cttp implements the literal and static-table forms over caller-provided storage; nghttp2 implements RFC 7541 entire, dynamic table and Huffman included |
 | `h2_frame_next`, `h2_put_*` | none | nghttp2 has no frame-level API to compare against, so these rows only track cttp against itself |
@@ -41,24 +41,24 @@ A reply larger than one send costs several `sendv` calls, so `calls/req` there i
 <!-- bench:baseline -->
 | bench | cttp | picohttpparser | llhttp | nghttp2 |
 | --- | ---: | ---: | ---: | ---: |
-| request_parse request line (46 B) | 20.5 ns | 35.1 ns | 56.5 ns |  |
-| request_parse 8 minimal headers (123 B) | 118.8 ns | 92.9 ns | 187.3 ns |  |
-| request_parse 8 headers (284 B) | 145.8 ns | 148.9 ns | 254.1 ns |  |
-| request_parse 8 headers 48-byte values (514 B) | 138.9 ns | 173.4 ns | 307.4 ns |  |
-| request_parse 31 headers (745 B) | 359.3 ns | 424.6 ns | 671.1 ns |  |
-| res_parse 8 headers (199 B) | 130.9 ns | 101.7 ns | 200.5 ns |  |
-| field_next x-header-29 over 31 headers | 425.8 ns | 150.9 ns |  |  |
-| head_put 200 application/json | 90.8 ns |  |  |  |
-| date_format http_date | 21.7 ns |  |  |  |
-| body_next chunked 16 KiB (16384 B) | 51.4 ns |  | 157.3 ns |  |
-| hpack_decode 8 fields (248 B) | 113.6 ns |  |  | 825.1 ns |
-| h2_frame_next 8 frames (1032 B) | 37.4 ns |  |  |  |
-| server 1 conn depth 1 | 29 kreq/s |  |  |  |
-| server 1 conn depth 8 | 209 kreq/s |  |  |  |
-| server 1 conn depth 32 | 430 kreq/s |  |  |  |
-| server 4 conns depth 16 | 338 kreq/s |  |  |  |
-| server 16 conns depth 8 | 175 kreq/s |  |  |  |
-| server 16 conns depth 32 | 300 kreq/s |  |  |  |
+| request_parse request line (46 B) | 18.7 ns | 32.0 ns | 56.5 ns |  |
+| request_parse 8 minimal headers (123 B) | 118.8 ns | 86.0 ns | 187.3 ns |  |
+| request_parse 8 headers (284 B) | 134.4 ns | 135.3 ns | 254.1 ns |  |
+| request_parse 8 headers 48-byte values (514 B) | 138.9 ns | 162.8 ns | 307.4 ns |  |
+| request_parse 31 headers (745 B) | 334.7 ns | 395.6 ns | 671.1 ns |  |
+| res_parse 8 headers (199 B) | 116.2 ns | 94.6 ns | 200.5 ns |  |
+| field_next x-header-29 over 31 headers | 237.9 ns | 145.1 ns |  |  |
+| head_put 200 application/json | 85.9 ns |  |  |  |
+| date_format http_date | 21.1 ns |  |  |  |
+| body_next chunked 16 KiB (16384 B) | 48.4 ns |  | 146.5 ns |  |
+| hpack_decode 8 fields (248 B) | 103.5 ns |  |  | 770.8 ns |
+| h2_frame_next 8 frames (1032 B) | 36.0 ns |  |  |  |
+| server 1 conn depth 1 | 32 kreq/s |  |  |  |
+| server 1 conn depth 8 | 232 kreq/s |  |  |  |
+| server 1 conn depth 32 | 486 kreq/s |  |  |  |
+| server 4 conns depth 16 | 376 kreq/s |  |  |  |
+| server 16 conns depth 8 | 201 kreq/s |  |  |  |
+| server 16 conns depth 32 | 340 kreq/s |  |  |  |
 | server 64 KiB 1 conn depth 1 | 7663 req/s |  |  |  |
 | server 64 KiB 4 conns depth 2 | 6189 req/s |  |  |  |
 | server 64 KiB 4 conns depth 8 | 3222 req/s |  |  |  |
