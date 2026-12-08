@@ -15,6 +15,11 @@ name: ci
 # GitHub action is used only on Windows, where it downloads a prebuilt exe: on
 # Linux and macOS it clones the entire xmake repository with every pull ref to
 # resolve a version, which measured 131 s on macOS and about 45 s per Linux job.
+#
+# The benchmark row reports and does not block: a shared runner moves 10-30%
+# between two runs of the same binary, so a throughput threshold there would
+# fail on noise. What can turn it red is the run's own checks, which are the
+# deterministic half of bench/ and hold on any machine.
 
 on:
   push:
@@ -465,6 +470,54 @@ jobs:
           export CTTP_OPENSSL="$PWD/build/openssl-android/x86_64"
           xmake f -y -p android -a x86_64 --ndk="$ANDROID_NDK_HOME" --cttp_shared=n -o build/android-x86_64
           xmake -y tests
+
+  bench:
+    name: linux clang-23 benchmarks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - name: toolchain
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends libssl-dev
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm.gpg
+          echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/noble/ llvm-toolchain-noble-23 main" | sudo tee /etc/apt/sources.list.d/llvm.list >/dev/null
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends clang-23 llvm-23
+          mkdir -p "$HOME/bin"
+          for t in clang clang++ llvm-ar llvm-nm llvm-ranlib; do
+            ln -sf "/usr/bin/$t-23" "$HOME/bin/$t"
+          done
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v6
+        id: xmake
+        with:
+          path: ~/.local
+          key: xmake-3.1.3-${{ runner.os }}-${{ runner.arch }}
+      - name: install xmake
+        if: steps.xmake.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o /tmp/xmake.run https://github.com/xmake-io/xmake/releases/download/v3.1.3/xmake-v3.1.3.gz.run
+          sh /tmp/xmake.run -q
+      - name: xmake on PATH
+        run: |
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/xmake" --version | head -1
+      - name: build the comparisons from their pinned versions
+        run: |
+          xmake f -c -y --cttp_toolchain=clang -m release --cttp_bench_peers=y --cflags="-Werror"
+          xmake -y bench
+      - name: run every row
+        run: xmake bench
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: bench-${{ github.sha }}
+          path: build/**/bench.json
+          retention-days: 14
 
   ci-ok:
     name: ci

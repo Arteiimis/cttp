@@ -1,93 +1,73 @@
 # Baseline
 
-Ryzen 7 5800H, Windows 11, clang 23.1.6, `-O3` (`xmake f -m release`). Medians of three runs. Absolute `req/s` is machine-bound; ratios and per-request cost are the parts that travel.
+One machine, one record: Ryzen 7 5800H, Windows 11, clang 23.1.7, `xmake f -m release` (`-O3 -DNDEBUG`), 2026-12-08. `xmake bench --update` merges a run into the record row by row and keeps whichever is faster, so these are the best numbers this machine has produced rather than the last ones. The table below is the block `xmake bench --markdown` prints, and `xmake audit` fails when this file and [`baseline.json`](baseline.json) disagree, so the two cannot drift apart.
 
 ```sh
 xmake f -m release
-xmake
-xmake run bench_parse
-xmake run bench_server
+xmake f --cttp_bench_peers=y     # llhttp, nghttp2 and picohttpparser, pinned
+xmake -y bench
+xmake bench                      # run, compare with baseline.json, print the tables
+xmake bench --check              # fail when a row is 15% slower than the record
+xmake bench --update             # lower the record to whatever was faster
 ```
 
-`bench_server` drives the real server over loopback from the same thread and prints, per shape, `req/s`, `us/req`, and the server's counters: `poll`/`recv`/`sendv` calls per request, replies per request, bytes compacted per request. The counters are deterministic; throughput moves 10-30% between runs.
+Absolute numbers are machine-bound: a laptop on battery reports half of this, and a compiler build moves the parsers by 30%. Ratios between implementations measured in the same run, and bytes per operation, are the parts that travel. A cell is the median of five rounds, where each round runs every row once, so a machine that throttles partway through slows every row instead of the ones that came last. `xmake bench --check` compares the fastest round of each row rather than the median, because heat only ever makes a run slower.
 
-## Socket calls per request
+## What each row compares
 
-One loopback send costs 14.3 us on this machine (16.2 us for a send+recv pair, 1.5 us for `WSAPoll`), while parsing a request costs about 0.13 us. Throughput is set by the call count:
+| layer | peers | what the peer does that cttp does not, so the pair is a superset against a subset |
+| --- | --- | --- |
+| `request_parse`, `res_parse` | picohttpparser, llhttp | the benchmark runs the same bytes through all three; cttp also decides framing (`TE`/`CL`, chunked, keep-alive) and splits the target into path and query in the same pass |
+| `field_next` | picohttpparser | cttp has a lookup that walks the parsed fields case-insensitively; picohttpparser has none, so its row is the loop a caller writes, comparing names with `memcmp` |
+| `body_next` | llhttp | cttp decodes the chunked body alone; llhttp parses the request head in front of the same body, which is 50 of 16 400 bytes |
+| `hpack_decode` | nghttp2 | cttp implements the literal and static-table forms over caller-provided storage; nghttp2 implements RFC 7541 entire, dynamic table and Huffman included |
+| `h2_frame_next`, `h2_put_*` | none | nghttp2 has no frame-level API to compare against, so these rows only track cttp against itself |
+| `server`, `connect` | none | `server` drives the real server from the same process over loopback; `--serve` plus `--connect` measure the machine instead of the library |
 
-```
-calls/request = (1 poll + conns * recv + conns * ceil(depth / 16) * sendv) / (conns * depth)
-```
+## The 64 KiB rows
 
-| shape | model | counters |
-| --- | ---: | ---: |
-| 1 conn, depth 1 | 3.000 | 3.000 |
-| 1 conn, depth 8 | 0.375 | 0.375 |
-| 1 conn, depth 32 | 0.125 | 0.125 |
-| 4 conns, depth 16 | 0.141 | 0.141 |
-| 16 conns, depth 8 | 0.258 | 0.258 |
-| 16 conns, depth 32 | 0.096 | 0.096 |
+A reply larger than one send costs several `sendv` calls, so `calls/req` there is a note rather than a check: the small-body shapes hold the model exactly (`(1 + conns + conns·ceil(depth/16)) / (conns·depth)`), and the large ones say how far above it they had to go.
 
-## Core parser
+## What the numbers do not say
 
-| benchmark | ns/op |
-| --- | ---: |
-| `request_parse` request line only (46 B) | 19 |
-| `request_parse` 8 headers (284 B) | 133 |
-| `request_parse` 8 headers, 48-byte values (486 B) | 92 |
-| `request_parse` 31 headers (745 B) | 326 |
-| `header_next` for `host` over 31 headers | 11.6 |
-| `head_scan` 8 headers / 32 headers | 45 / 141 |
-| `write_response` 4 headers | 58 |
-| `format_http_date` | 21 |
-| chunked decode, 16 KiB | 300-330 GB/s (it copies nothing) |
+- `server` shares one thread between the client and the server, so it measures per-request cost, not the machine's ceiling. Two processes reach further: `xmake run bench -- --serve=cttp --port=8099` in one shell, `xmake run bench -- --connect=127.0.0.1:8099 --conns=4 --depth=8` in another.
+- `MiB/s` rides on the response bytes the server wrote, not on what the client read.
+- The recorded `calls/req`, `replies/req` and `copied/req` are the server's own counters. Only cttp exposes them; no peer does, so the comparison there is cttp against itself.
+- The 2026-12-03 record this file used to carry measured `request_parse 8 headers` at 133 ns; the same input now measures 184. picohttpparser's row moved from 136 to 149 in the same span, so the difference is the machine and the compiler build as much as the code, which is why a row here is the best this machine produced rather than a merge of several machines.
+- `server 64 KiB 1 conn depth 1` is the noisiest row by an order of magnitude: it has measured anywhere between 0.6 and 8 thousand requests per second on this machine over one afternoon. `xmake bench --check --ignore="64 KiB 1 conn"` leaves it out of the comparison, and a reader should take the row as a floor.
 
-## Server
+## Results
 
-| benchmark | req/s | note |
-| --- | ---: | --- |
-| 1 conn, depth 1 | 25-32k | three syscalls per request, nothing to batch |
-| 1 conn, depth 8 | 169-213k | |
-| 1 conn, depth 32 | 371-474k | two sends per 32 requests |
-| 4 conns, depth 16 | 278-357k | |
-| 16 conns, depth 8 | 169-213k | depth 8 per socket, so no batching gain |
-| 16 conns, depth 32 | 371-425k | |
-| round trip, 1 conn | p50 30-36 us | |
+<!-- bench:baseline -->
+| bench | cttp | picohttpparser | llhttp | nghttp2 |
+| --- | ---: | ---: | ---: | ---: |
+| request_parse request line (46 B) | 25.0 ns | 35.1 ns | 55.4 ns |  |
+| request_parse 8 minimal headers (123 B) | 151.2 ns | 92.9 ns | 187.3 ns |  |
+| request_parse 8 headers (284 B) | 184.3 ns | 148.9 ns | 254.1 ns |  |
+| request_parse 8 headers 48-byte values (514 B) | 192.2 ns | 173.4 ns | 307.4 ns |  |
+| request_parse 31 headers (745 B) | 487.4 ns | 424.6 ns | 671.1 ns |  |
+| res_parse 8 headers (199 B) | 156.1 ns | 101.7 ns | 201.3 ns |  |
+| field_next x-header-29 over 31 headers | 430.0 ns | 150.9 ns |  |  |
+| head_put 200 application/json | 90.8 ns |  |  |  |
+| date_format http_date | 21.7 ns |  |  |  |
+| body_next chunked 16 KiB (16384 B) | 51.4 ns |  | 157.3 ns |  |
+| hpack_decode 8 fields (248 B) | 113.6 ns |  |  | 832.6 ns |
+| h2_frame_next 8 frames (1032 B) | 37.4 ns |  |  |  |
+| server 1 conn depth 1 | 29 kreq/s |  |  |  |
+| server 1 conn depth 8 | 209 kreq/s |  |  |  |
+| server 1 conn depth 32 | 430 kreq/s |  |  |  |
+| server 4 conns depth 16 | 338 kreq/s |  |  |  |
+| server 16 conns depth 8 | 178 kreq/s |  |  |  |
+| server 16 conns depth 32 | 294 kreq/s |  |  |  |
+| server 64 KiB 1 conn depth 1 | 7663 req/s |  |  |  |
+| server 64 KiB 4 conns depth 2 | 6189 req/s |  |  |  |
+| server 64 KiB 4 conns depth 8 | 3222 req/s |  |  |  |
+<!-- bench:end -->
 
-64 KiB response body, static buffer, one scatter/gather send, no copy:
+## Why these peers and not others
 
-| shape | throughput |
-| --- | ---: |
-| 1 conn, depth 1 | 362 MiB/s |
-| 4 conns, depth 2 | 355 MiB/s |
-| 4 conns, depth 8 | 296 MiB/s |
-
-## Against picohttpparser
-
-Not vendored: fetched into a scratch directory, compiled with the same compiler and flags, run in the same process as cttp so both see the same bytes and the same code generation.
-
-```sh
-dir="$TEMP/cttp-parser-compare" && mkdir -p "$dir"
-curl -sL -o "$dir/picohttpparser.c" https://raw.githubusercontent.com/h2o/picohttpparser/master/picohttpparser.c
-curl -sL -o "$dir/picohttpparser.h" https://raw.githubusercontent.com/h2o/picohttpparser/master/picohttpparser.h
-clang -std=c23 -O3 -DNDEBUG -Iinclude -I"$dir" -o "$dir/cmp.exe" "$dir/cmp.c" "$dir/picohttpparser.c" src/core/*.c
-"$dir/cmp.exe"
-```
-
-`cmp.c` is a throwaway harness outside the repo: warm-up, 500k/300k/2M iterations, three rounds, `timespec_get`.
-
-| input | picohttpparser | cttp |
-| --- | ---: | ---: |
-| request line only (46 B) | 32.4 ns | **18.7 ns** |
-| 8 minimal headers (110 B) | 84.4 ns | **81.3 ns** |
-| 8 headers with 48-byte values (486 B) | 165.5 ns | **91.7 ns** |
-| 8 headers (284 B) | 136.1 ns | **133.0 ns** |
-| 31 headers (745 B) | 398.8 ns | **328.9 ns** |
-
-picohttpparser finds structure and rejects control bytes; cttp does the same plus framing decisions and the target split, so the numbers compare a superset against a subset. llhttp is not measured: its releases carry no pre-generated C, the sources are produced from `llhttp.ts` at build time.
-
-## Notes
-
-- The single-connection 64 KiB row is the noisiest number here, moving between 34 and 362 MiB/s across runs; the multi-connection rows hold within 10%.
-- `bench_server` shares one thread between client and server, so it measures per-request cost, not the machine's ceiling. A separate-process client reached 472 MiB/s on the 4x8 shape where the in-process one reaches 296.
-- Non-SSE2 builds are checked by compiling the suite with `-mno-sse2`; the word-at-a-time path must stay green.
+- **picohttpparser** and **llhttp** are the two HTTP/1 parsers this layer is compared against everywhere: picohttpparser is the reference micro-parser, llhttp is what Node.js parses with.
+- **nghttp2** is the HTTP/2 implementation curl, nginx and every gRPC stack link, so the h2 rows have one default answer rather than a menu.
+- An embedded server (mongoose, civetweb, libmicrohttpd) would need its own process, its own handler and its own build, and mongoose and civetweb share the `mg_` symbol prefix, so they cannot share one binary. `--serve` and `--connect` are what that comparison would be built on when someone asks for it.
+- h2o, nginx and drogon are products or frameworks: they own threads, allocators and configuration, so a number against them compares deployments, not libraries.
+- libcurl is a whole transfer stack — redirects, cookies, DNS cache, its own buffer policy — so putting it in the same table as `cttp_client_send` would measure everything except the call.

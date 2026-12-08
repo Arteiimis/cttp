@@ -112,15 +112,19 @@ if (!cttp_head_put(&w, &h)) { /* w.err: CTTP_ENOSPC or CTTP_EINVAL */ }
 
 ## Benchmarks
 
-`phr_parse_request` vs `cttp_req_parse` (`clang -O3`, Ryzen 7 5800H / Windows 11); `cttp_req_parse` also checks TE/CL framing, chunked/keep-alive, `expect_continue`, and splits path/query in the same pass.
+One binary, `xmake run bench`, runs cttp and the parsers it is compared against over the same bytes in the same process: `--tag=core,h2,server`, `--peers` for the paired rows, `--list` for what is there. `xmake bench` compares the run against [`bench/baseline.json`](bench/baseline.json) and prints the tables; `xmake f --cttp_bench_peers=y` fetches llhttp, nghttp2 and picohttpparser at pinned versions.
 
-| input | picohttpparser | cttp |
-| --- | ---: | ---: |
-| request line only, 46 B | 32.4 ns | **18.7 ns** |
-| 8 headers, 284 B | 136.1 ns | **133.0 ns** |
-| 31 headers, 745 B | 398.8 ns | **328.9 ns** |
+`--tag=core --peers` on a Ryzen 7 5800H / Windows 11, clang 23.1.7, `-O3`:
 
-The numbers are the ones measured in [`bench/BASELINE.md`](bench/BASELINE.md), which carries the full set, the server's per-request cost and the commands that produced them. picohttpparser finds structure and rejects control bytes; cttp does the same plus framing decisions and the target split, so the comparison runs a superset against a subset.
+<!-- bench:readme -->
+| bench | cttp | picohttpparser | llhttp |
+| --- | ---: | ---: | ---: |
+| request_parse request line (46 B) | 25.0 ns | 35.1 ns | 55.4 ns |
+| request_parse 8 headers (284 B) | 184.3 ns | 148.9 ns | 254.1 ns |
+| request_parse 31 headers (745 B) | 487.4 ns | 424.6 ns | 671.1 ns |
+<!-- bench:end -->
+
+Every number above comes from [`bench/BASELINE.md`](bench/BASELINE.md), which carries the whole set and the run that produced it; `xmake audit` fails when this table, that file and the recorded run disagree. cttp finds structure and rejects control bytes as picohttpparser does, and also decides framing, keep-alive and the target split in the same pass, so the comparison runs a superset against a subset. [`docs/benchmark.md`](docs/benchmark.md) says what each row measures and why the other candidates are not there.
 
 ## Build
 
