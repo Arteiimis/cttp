@@ -95,31 +95,12 @@ inline static size_t low_hit(uint64_t hit) {
   return CT_LITTLE_ENDIAN ? at : (size_t)7 - at;
 }
 
-static cttp_result head_scan(char const* buf, size_t len, size_t* head_len) {
-  if (!buf || !head_len) return CTTP_EINVAL;
-  size_t limit = len < CTTP_HEAD_BYTES_DEFAULT ? len : CTTP_HEAD_BYTES_DEFAULT;
-  size_t i = 0;
+static cttp_result head_short(size_t budget) {
+  return budget >= CTTP_HEAD_BYTES_DEFAULT ? CTTP_ELIMIT : CTTP_NEED_MORE;
+}
 
-  while (i + 4 <= limit) {
-    while (i + 8 <= limit) {
-      uint64_t w;
-      memcpy(&w, buf + i, sizeof w);
-      uint64_t hit = swar_eq(w, SWAR_CR_ONES);
-      if (hit == 0) {
-        i += 8;
-        continue;
-      }
-      i += low_hit(hit);
-      break;
-    }
-    if (i + 4 > limit) break;
-    if (buf[i] == '\r' && buf[i + 1] == '\n' && buf[i + 2] == '\r' && buf[i + 3] == '\n') {
-      *head_len = i + 4;
-      return CTTP_OK;
-    }
-    i++;
-  }
-  return len >= CTTP_HEAD_BYTES_DEFAULT ? CTTP_ELIMIT : CTTP_NEED_MORE;
+static size_t head_budget(size_t len) {
+  return len < CTTP_HEAD_BYTES_DEFAULT ? len : CTTP_HEAD_BYTES_DEFAULT;
 }
 
 enum scan_rule {
@@ -270,23 +251,34 @@ static cttp_result parse_version(cttp_str version, unsigned* minor) {
   return CTTP_OK;
 }
 
+static cttp_result version_verdict(char const* p, char const* end) {
+  static char const EXPECTED[] = "HTTP/1.1\r\n";
+  size_t const n = (size_t)(end - p);
+  for (size_t i = 0; i < n; i++) {
+    char const c = p[i];
+    bool const ok = i == 7 ? c >= '0' && c <= '9' : c == EXPECTED[i];
+    if (!ok) return CTTP_EPROTO;
+  }
+  return CTTP_NEED_MORE;
+}
+
 static cttp_result
 parse_start_line(char const* buf, char const* end, cttp_req* out, char const** next) {
   char const* p = buf;
   char const* method = p;
   while (p < end && CTTP_TCHAR[(unsigned char)*p] != 0) p++;
   size_t method_len = (size_t)(p - method);
-  if (p == end) return CTTP_EPROTO;
+  if (p == end) return CTTP_NEED_MORE;
   if (method_len == 0 || method_len > 32 || *p != ' ') return CTTP_EPROTO;
 
   char const* tstart = p + 1;
   cttp_result err = CTTP_OK;
   char const* tstop = scan_region(tstart, end, SCAN_TARGET, SWAR_SP_ONES, SWAR_LOW21_ONES, &err);
-  if (!tstop) return CTTP_EPROTO;
+  if (!tstop) return err;
   if (tstop == tstart) return CTTP_EPROTO;
 
   p = tstop + 1;
-  if ((size_t)(end - p) < 10) return CTTP_EPROTO;
+  if ((size_t)(end - p) < 10) return version_verdict(p, end);
   unsigned minor = 0;
   cttp_result v = parse_version((cttp_str){.data = p, .len = 8}, &minor);
   if (v != CTTP_OK) return v;
@@ -385,9 +377,9 @@ static cttp_result parse_fields(
 ) {
   size_t count = 0;
   for (;;) {
-    if (p == end) return CTTP_EPROTO;
+    if (p == end) return CTTP_NEED_MORE;
     if (*p == '\r') {
-      if (p + 1 == end) return CTTP_EPROTO;
+      if (p + 1 == end) return CTTP_NEED_MORE;
       if (p[1] != '\n') return CTTP_EPROTO;
       *out_count = count;
       *next = p + 2;
@@ -397,7 +389,7 @@ static cttp_result parse_fields(
 
     char const* name = p;
     while (p < end && CTTP_TCHAR[(unsigned char)*p] != 0) p++;
-    if (p == end) return CTTP_EPROTO;
+    if (p == end) return CTTP_NEED_MORE;
     if (p == name || *p != ':') return CTTP_EPROTO;
     size_t name_len = (size_t)(p - name);
     p++;
@@ -406,8 +398,8 @@ static cttp_result parse_fields(
 
     cttp_result err = CTTP_OK;
     char const* cr = scan_region(p, end, SCAN_VALUE, SWAR_CR_ONES, SWAR_LOW20_ONES, &err);
-    if (!cr) return CTTP_EPROTO;
-    if (cr + 1 == end) return CTTP_EPROTO;
+    if (!cr) return err;
+    if (cr + 1 == end) return CTTP_NEED_MORE;
     if (cr[1] != '\n') return CTTP_EPROTO;
 
     char const* vend = cr;
@@ -473,16 +465,7 @@ static void split_target(cttp_str target, cttp_str* path, cttp_str* query) {
   if (path->len == 0) *path = CTTP_LIT("/");
 }
 
-cttp_result cttp_req_parse(cttp_req* out, char const* buf, size_t len) {
-  if (!out || !buf || (!out->fields && out->field_cap > 0)) return CTTP_EINVAL;
-  out->body = (cttp_body){};
-  out->flags = 0;
-
-  size_t scanned = 0;
-  cttp_result scan = head_scan(buf, len, &scanned);
-  if (scan != CTTP_OK) return scan;
-
-  char const* const end = buf + len;
+static cttp_result req_parse(cttp_req* out, char const* buf, char const* end) {
   char const* p = buf;
   cttp_result r = parse_start_line(buf, end, out, &p);
   if (r != CTTP_OK) return r;
@@ -506,6 +489,16 @@ cttp_result cttp_req_parse(cttp_req* out, char const* buf, size_t len) {
   return CTTP_OK;
 }
 
+cttp_result cttp_req_parse(cttp_req* out, char const* buf, size_t len) {
+  if (!out || !buf || (!out->fields && out->field_cap > 0)) return CTTP_EINVAL;
+  out->body = (cttp_body){};
+  out->flags = 0;
+
+  size_t const budget = head_budget(len);
+  cttp_result r = req_parse(out, buf, buf + budget);
+  return r == CTTP_NEED_MORE ? head_short(budget) : r;
+}
+
 void cttp_res_skip_body(cttp_res* res) {
   if (!res) return;
   res->body.kind = CTTP_BODY_NONE;
@@ -513,21 +506,11 @@ void cttp_res_skip_body(cttp_res* res) {
   res->flags &= ~(unsigned)CTTP_F_OTHER_CODING;
 }
 
-cttp_result cttp_res_parse(cttp_res* out, char const* buf, size_t len) {
-  if (!out || !buf || (!out->fields && out->field_cap > 0)) return CTTP_EINVAL;
-  out->body = (cttp_body){};
-  out->reason = CTTP_NIL;
-  out->flags = 0;
-
-  size_t scanned = 0;
-  cttp_result scan = head_scan(buf, len, &scanned);
-  if (scan != CTTP_OK) return scan;
-
-  char const* const end = buf + len;
+static cttp_result res_parse(cttp_res* out, char const* buf, char const* end) {
   cttp_result err = CTTP_OK;
   char const* cr = find_cr(buf, end, &err);
-  if (!cr) return CTTP_EPROTO;
-  if (cr + 1 == end) return CTTP_EPROTO;
+  if (!cr) return err;
+  if (cr + 1 == end) return CTTP_NEED_MORE;
   if (cr[1] != '\n') return CTTP_EPROTO;
 
   cttp_result r = parse_status_line(out, (cttp_str){.data = buf, .len = (size_t)(cr - buf)});
@@ -558,6 +541,17 @@ cttp_result cttp_res_parse(cttp_res* out, char const* buf, size_t len) {
     out->flags &= ~(unsigned)CTTP_F_KEEP_ALIVE;
   }
   return CTTP_OK;
+}
+
+cttp_result cttp_res_parse(cttp_res* out, char const* buf, size_t len) {
+  if (!out || !buf || (!out->fields && out->field_cap > 0)) return CTTP_EINVAL;
+  out->body = (cttp_body){};
+  out->reason = CTTP_NIL;
+  out->flags = 0;
+
+  size_t const budget = head_budget(len);
+  cttp_result r = res_parse(out, buf, buf + budget);
+  return r == CTTP_NEED_MORE ? head_short(budget) : r;
 }
 
 bool cttp_field_next(

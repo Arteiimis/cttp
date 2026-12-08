@@ -17,7 +17,7 @@ Absolute numbers are machine-bound: a laptop on battery reports half of this, an
 
 | layer | peers | what the peer does that cttp does not, so the pair is a superset against a subset |
 | --- | --- | --- |
-| `request_parse`, `res_parse` | picohttpparser, llhttp | the benchmark runs the same bytes through all three; cttp also decides framing (`TE`/`CL`, chunked, keep-alive) and splits the target into path and query in the same pass |
+| `request_parse`, `res_parse` | picohttpparser, llhttp | the benchmark runs the same bytes through all three; cttp also decides framing (`TE`/`CL`, chunked, keep-alive) and splits the target into path and query in the same pass. It is ahead of picohttpparser on four of these six rows and behind on the two where that extra work has the least to do: `8 minimal headers` by 26 ns and `res_parse` by 29 ns |
 | `field_next` | picohttpparser | cttp has a lookup that walks the parsed fields case-insensitively; picohttpparser has none, so its row is the loop a caller writes, comparing names with `memcmp` |
 | `body_next` | llhttp | cttp decodes the chunked body alone; llhttp parses the request head in front of the same body, which is 50 of 16 400 bytes |
 | `hpack_decode` | nghttp2 | cttp implements the literal and static-table forms over caller-provided storage; nghttp2 implements RFC 7541 entire, dynamic table and Huffman included |
@@ -33,32 +33,32 @@ A reply larger than one send costs several `sendv` calls, so `calls/req` there i
 - `server` shares one thread between the client and the server, so it measures per-request cost, not the machine's ceiling. Two processes reach further: `xmake run bench -- --serve=cttp --port=8099` in one shell, `xmake run bench -- --connect=127.0.0.1:8099 --conns=4 --depth=8` in another.
 - `MiB/s` rides on the response bytes the server wrote, not on what the client read.
 - The recorded `calls/req`, `replies/req` and `copied/req` are the server's own counters. Only cttp exposes them; no peer does, so the comparison there is cttp against itself.
-- The 2026-12-03 record this file used to carry measured `request_parse 8 headers` at 133 ns; the same input now measures 184. picohttpparser's row moved from 136 to 149 in the same span, so the difference is the machine and the compiler build as much as the code, which is why a row here is the best this machine produced rather than a merge of several machines.
-- `server 64 KiB 1 conn depth 1` is the noisiest row by an order of magnitude: it has measured anywhere between 0.6 and 8 thousand requests per second on this machine over one afternoon. `xmake bench --check --ignore="64 KiB 1 conn"` leaves it out of the comparison, and a reader should take the row as a floor.
+- The 2026-12-03 record this file used to carry measured `request_parse 8 headers` at 133 ns. The 0.2.0 API change gave that entry point a second pass over the head — it has to know whether the head is whole before it can parse one — which cost about a quarter of the row and put it at 184 ns here. That pass is gone again: parsing finds the end while validating, as it did in 0.1, so the row reads 146 ns and the ratio against picohttpparser, 1.02, is the one this file was written for. The peer's own row moved from 136 to 149 across the two records, which is the part that is machine and compiler build.
+- The three `64 KiB` shapes are noise-dominated: the same binary on the same machine has measured `4 conns depth 2` at 2.9 and at 6.4 thousand requests per second within a minute, because a reply that takes several `sendv` calls per request spends its time in the socket layer rather than in this library. `xmake bench --check --ignore="64 KiB"` removes them from the comparison, and a reader should take those rows as a floor.
 
 ## Results
 
 <!-- bench:baseline -->
 | bench | cttp | picohttpparser | llhttp | nghttp2 |
 | --- | ---: | ---: | ---: | ---: |
-| request_parse request line (46 B) | 25.0 ns | 35.1 ns | 55.4 ns |  |
-| request_parse 8 minimal headers (123 B) | 151.2 ns | 92.9 ns | 187.3 ns |  |
-| request_parse 8 headers (284 B) | 184.3 ns | 148.9 ns | 254.1 ns |  |
-| request_parse 8 headers 48-byte values (514 B) | 192.2 ns | 173.4 ns | 307.4 ns |  |
-| request_parse 31 headers (745 B) | 487.4 ns | 424.6 ns | 671.1 ns |  |
-| res_parse 8 headers (199 B) | 156.1 ns | 101.7 ns | 201.3 ns |  |
-| field_next x-header-29 over 31 headers | 430.0 ns | 150.9 ns |  |  |
+| request_parse request line (46 B) | 20.5 ns | 35.1 ns | 56.5 ns |  |
+| request_parse 8 minimal headers (123 B) | 118.8 ns | 92.9 ns | 187.3 ns |  |
+| request_parse 8 headers (284 B) | 145.8 ns | 148.9 ns | 254.1 ns |  |
+| request_parse 8 headers 48-byte values (514 B) | 138.9 ns | 173.4 ns | 307.4 ns |  |
+| request_parse 31 headers (745 B) | 359.3 ns | 424.6 ns | 671.1 ns |  |
+| res_parse 8 headers (199 B) | 130.9 ns | 101.7 ns | 200.5 ns |  |
+| field_next x-header-29 over 31 headers | 425.8 ns | 150.9 ns |  |  |
 | head_put 200 application/json | 90.8 ns |  |  |  |
 | date_format http_date | 21.7 ns |  |  |  |
 | body_next chunked 16 KiB (16384 B) | 51.4 ns |  | 157.3 ns |  |
-| hpack_decode 8 fields (248 B) | 113.6 ns |  |  | 832.6 ns |
+| hpack_decode 8 fields (248 B) | 113.6 ns |  |  | 825.1 ns |
 | h2_frame_next 8 frames (1032 B) | 37.4 ns |  |  |  |
 | server 1 conn depth 1 | 29 kreq/s |  |  |  |
 | server 1 conn depth 8 | 209 kreq/s |  |  |  |
 | server 1 conn depth 32 | 430 kreq/s |  |  |  |
 | server 4 conns depth 16 | 338 kreq/s |  |  |  |
-| server 16 conns depth 8 | 178 kreq/s |  |  |  |
-| server 16 conns depth 32 | 294 kreq/s |  |  |  |
+| server 16 conns depth 8 | 175 kreq/s |  |  |  |
+| server 16 conns depth 32 | 300 kreq/s |  |  |  |
 | server 64 KiB 1 conn depth 1 | 7663 req/s |  |  |  |
 | server 64 KiB 4 conns depth 2 | 6189 req/s |  |  |  |
 | server 64 KiB 4 conns depth 8 | 3222 req/s |  |  |  |

@@ -82,7 +82,7 @@ One result per line, keys in a fixed order, numbers three decimals deep: the fil
 
 The deterministic half gates. `bench_expect` failures, a row that counted nothing, a body that reported an error: all of them exit non-zero, and `xmake bench --update` refuses to record a run that failed one.
 
-The throughput half does not. `xmake bench --check` compares each row's fastest round with the fastest round in `bench/baseline.json` and fails when a row is more than `--tolerance` (15% by default) slower; that comparison is a laptop-or-workstation tool, because a shared CI runner moves 10–30% between runs of the same binary. `--ignore=text` leaves out the rows whose name contains it, which is what the one 64 KiB shape needs. What CI runs is `--json`, for the report and the artifact.
+The throughput half does not. `xmake bench --check` compares each row's fastest round with the fastest round in `bench/baseline.json` and fails when a row is more than `--tolerance` (15% by default) slower; that comparison is a laptop-or-workstation tool, because a shared CI runner moves 10–30% between runs of the same binary. `--ignore=text` leaves out the rows whose name contains it, which is what the large-reply shapes need: their time goes into the socket layer, and they move by a factor of two between runs of one binary. What CI runs is `--json`, for the report and the artifact.
 
 There is a reason this is not a CI gate and a reason to keep it a local one. A benchmark that fails builds on noise gets deleted or widened until it means nothing; a benchmark nobody runs locally grows stale silently. A 15% local gate against a committed record is wide enough to survive a thermal state and tight enough to catch an extra syscall.
 
