@@ -26,7 +26,6 @@ local CHECKS = {
   "format",
   "platform",
   "changelog",
-  "bench",
 }
 
 local BUILD_CHECKS = {

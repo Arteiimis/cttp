@@ -124,7 +124,7 @@ One binary, `xmake run bench`, runs cttp and the parsers it is compared against 
 | request_parse 31 headers (745 B) | 359.3 ns | 424.6 ns | 671.1 ns |
 <!-- bench:end -->
 
-Every number above comes from [`bench/BASELINE.md`](bench/BASELINE.md), which carries the whole set and the run that produced it; `xmake audit` fails when this table, that file and the recorded run disagree. cttp finds structure and rejects control bytes as picohttpparser does, and also decides framing, keep-alive and the target split in the same pass, so the comparison runs a superset against a subset. [`docs/benchmark.md`](docs/benchmark.md) says what each row measures and why the other candidates are not there.
+Every number above comes from [`bench/BASELINE.md`](bench/BASELINE.md), which carries the whole set and the run that produced it. cttp finds structure and rejects control bytes as picohttpparser does, and also decides framing, keep-alive and the target split in the same pass, so the comparison runs a superset against a subset. [`docs/benchmark.md`](docs/benchmark.md) says what each row measures and why the other candidates are not there.
 
 ## Build
 

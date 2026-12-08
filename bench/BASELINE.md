@@ -1,6 +1,6 @@
 # Baseline
 
-One machine, one record: Ryzen 7 5800H, Windows 11, clang 23.1.7, `xmake f -m release` (`-O3 -DNDEBUG`), 2026-12-08. `xmake bench --update` merges a run into the record row by row and keeps whichever is faster, so these are the best numbers this machine has produced rather than the last ones. The table below is the block `xmake bench --markdown` prints, and `xmake audit` fails when this file and [`baseline.json`](baseline.json) disagree, so the two cannot drift apart.
+One machine, one record: Ryzen 7 5800H, Windows 11, clang 23.1.7, `xmake f -m release` (`-O3 -DNDEBUG`), 2026-12-08. `xmake bench --update` merges a run into the record row by row and keeps whichever is faster, so these are the best numbers this machine has produced rather than the last ones. The table below is the block `xmake bench --markdown` prints from [`baseline.json`](baseline.json); pasting it by hand is the only step between the two, and nothing fails when someone forgets.
 
 ```sh
 xmake f -m release

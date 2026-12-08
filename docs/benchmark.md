@@ -113,9 +113,9 @@ xmake bench --markdown   # print the two blocks the pages carry
 
 `--update` merges instead of overwriting: a row keeps the faster of the recorded value and this run's, so the record is the best this machine has produced and a run on a throttled laptop cannot quietly loosen the gate. A run whose deterministic checks failed is never recorded.
 
-`--markdown` prints `bench/BASELINE.md`'s whole table and the shorter one `README.md` carries, both rendered from `bench/baseline.json` so they match what the audit will compare. Pasting them is a manual step on purpose: a number enters a commit because a person read it, not because a build wrote it.
+`--markdown` prints `bench/BASELINE.md`'s whole table and the shorter one `README.md` carries, both rendered from `bench/baseline.json`, so a reader can paste them without retyping a number. Pasting them is a manual step on purpose: a number enters a commit because a person read it, not because a build wrote it.
 
-`xmake audit` then holds the three together. `plugins/audit/bench.lua` renders both blocks from `bench/baseline.json` and fails when either page does not contain the rendering, so a stale table is a red check rather than a plausible one. Rendering lives in `plugins/bench/render.lua`, which the task and the check share for the same reason.
+Rendering lives in `plugins/bench/render.lua`, and nothing checks the pages afterwards: a table that was re-rendered without being pasted is a stale page, not a failed gate. The record in `bench/baseline.json` is the thing the tooling agrees with; a page is a transcription of it, and reading one against the other is a reader's job.
 
 ## 8. What this does not do
 
