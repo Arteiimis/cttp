@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2] - 2026-12-09
+
+### Changed
+
+- Parsing a request or response head is materially faster: the entry point no longer walks the head twice, and field names are compared case-insensitively eight bytes at a time.
+- `cttp_req_parse` and `cttp_res_parse` answer `CTTP_EPROTO` for a head that is not yet whole when the bytes already in it cannot become a legal start line; before, they waited for more bytes.
+
 ## [0.5.1] - 2026-12-08
 
 ### Security
@@ -34,3 +41,4 @@ All notable changes to this project are documented here, in the format of [Keep 
 
 [0.5.0]: https://github.com/Arteiimis/cttp/releases/tag/v0.5.0
 [0.5.1]: https://github.com/Arteiimis/cttp/compare/v0.5.0...v0.5.1
+[0.5.2]: https://github.com/Arteiimis/cttp/compare/v0.5.1...v0.5.2
