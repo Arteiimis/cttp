@@ -1,6 +1,17 @@
-# tests/ inherits the tree's clang-tidy configuration; these two checks are
-# about the program as shipped, not about the harness that exercises it.
+# tests/ inherits the tree's clang-tidy configuration; these checks are about
+# the program as shipped, not about the harness that exercises it.
+#
+# cert-err33-c and bugprone-signed-bitwise: a harness prints and fuzzes without
+# checking return values, and its bit patterns exist to be wrong.
+#
+# readability-function-cognitive-complexity and readability-function-size:
+# a test case is a scenario, and the assertions it makes are the scenario. Its
+# branches are steps of one protocol exchange and its length is the exchange;
+# splitting it into helpers moves the failure line away from the assertion that
+# failed. Library code under src/ and include/ keeps both checks.
 InheritParentConfig: true
 Checks: >
   -cert-err33-c,
-  -bugprone-signed-bitwise
+  -bugprone-signed-bitwise,
+  -readability-function-cognitive-complexity,
+  -readability-function-size
