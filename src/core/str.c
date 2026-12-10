@@ -114,7 +114,7 @@ cttp_result cttp_u64(cttp_str s, uint64_t* out) {
     if (c < '0' || c > '9') return CTTP_EINVAL;
     unsigned digit = (unsigned)(c - '0');
     if (value > (UINT64_MAX - digit) / 10) return CTTP_EOVERFLOW;
-    value = value * 10 + digit;
+    value = (value * 10) + digit;
   }
   *out = value;
   return CTTP_OK;
@@ -209,12 +209,12 @@ bool cttp_method_allows_body(cttp_method m) {
 static void civil_from_days(int64_t days, int64_t* year, unsigned* month, unsigned* day) {
   int64_t z = days + 719468;
   int64_t era = (z >= 0 ? z : z - 146096) / 146097;
-  unsigned doe = (unsigned)(z - era * 146097);
-  unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-  int64_t y = (int64_t)yoe + era * 400;
-  unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-  unsigned mp = (5 * doy + 2) / 153;
-  unsigned d = doy - (153 * mp + 2) / 5 + 1;
+  unsigned doe = (unsigned)(z - (era * 146097));
+  unsigned yoe = (doe - (doe / 1460) + (doe / 36524) - (doe / 146096)) / 365;
+  int64_t y = (int64_t)yoe + (era * 400);
+  unsigned doy = doe - ((365 * yoe) + (yoe / 4) - (yoe / 100));
+  unsigned mp = ((5 * doy) + 2) / 153;
+  unsigned d = doy - (((153 * mp) + 2) / 5) + 1;
   unsigned m = mp < 10 ? mp + 3 : mp - 9;
   *year = y + (m <= 2);
   *month = m;

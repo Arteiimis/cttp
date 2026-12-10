@@ -299,7 +299,7 @@ TEST(tls_h2, "tls,net") {
 
   cttp_h2_hpack_init(&g_h2_hp, g_h2_table, sizeof g_h2_table);
   char preface[64];
-  memcpy(preface, "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n", 24);
+  strcpy(preface, "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n");
   size_t settings_len =
     sup_h2_frame(preface + 24, sizeof preface - 24, CTTP_H2_SETTINGS, 0, 0, CTTP_NULL, 0);
   CHECK(settings_len > 0);
@@ -330,7 +330,7 @@ TEST(tls_h2, "tls,net") {
   size_t body_len = 0;
   bool end = false;
   for (int i = 0; i < 40 && !end; i++) {
-    cttp_h2_frame f;
+    cttp_h2_frame f = {};
     CHECK(tls_h2_frame(srv, &cl, &f));
     if (f.type == CTTP_H2_SETTINGS) {
       if ((f.flags & CTTP_H2_FLAG_ACK) != 0) continue;
@@ -360,12 +360,11 @@ TEST(tls_h2, "tls,net") {
         if (!cttp_eq(fields[k].name, CTTP_LIT(":status"))) continue;
         if (cttp_u64(fields[k].value, &v) == CTTP_OK) status = (unsigned)v;
       }
-    } else if (f.type == CTTP_H2_DATA) {
-      if (body_len + f.length <= sizeof body) {
-        memcpy(body + body_len, f.payload, f.length);
-        body_len += f.length;
-      }
+    } else if ((f.type == CTTP_H2_DATA) && (body_len + f.length <= sizeof body)) {
+      memcpy(body + body_len, f.payload, f.length);
+      body_len += f.length;
     }
+
     if ((f.flags & CTTP_H2_FLAG_END_STREAM) != 0) end = true;
   }
   CHECK(status == 200);

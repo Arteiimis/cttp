@@ -22,7 +22,7 @@ enum {
 static char g_huge[HUGE_BODY];
 
 static unsigned char huge_byte(size_t i) {
-  return (unsigned char)((i * 2654435761ull) >> 24);
+  return (unsigned char)((i * 2654435761ULL) >> 24);
 }
 
 static bool huge_pattern_ok(size_t at, char const* data, size_t len) {
@@ -283,7 +283,7 @@ static cttp_server* start_server(cttp_server_config cfg) {
   return srv;
 }
 
-#define SEND(srv, cl, lit) sup_send(srv, cl, lit, sizeof lit - 1)
+#define SEND(srv, cl, lit) sup_send(srv, cl, lit, sizeof(lit) - 1)
 
 static bool client_next_ex(cttp_server* srv, sup_client* cl, sup_reply* out, bool no_body) {
   return sup_next(srv, cl, out, no_body);
@@ -731,11 +731,11 @@ TEST(oversized_head, "server,net") {
   if (!srv) return;
 
   char big[20000];
-  size_t n = 0;
   int prefix = snprintf(big, sizeof big, "GET /text HTTP/1.1\r\nHost: h\r\nX-Pad: ");
   CHECK(prefix > 0 && (size_t)prefix < sizeof big);
-  n = (size_t)prefix;
-  while (n < sizeof big - 4) big[n++] = 'p';
+  size_t n = (size_t)prefix;
+  while (n + 4 < sizeof big) big[n++] = 'p';
+  if (n + 4 > sizeof big) n = sizeof big - 4;
   big[n++] = '\r';
   big[n++] = '\n';
   big[n++] = '\r';
@@ -813,7 +813,7 @@ TEST(slow_reader, "server,net,slow") {
   char const req[] = "GET /huge HTTP/1.1\r\nHost: h\r\n\r\n";
   CHECK(sup_send(srv, &cl, req, sizeof req - 1));
 
-  int64_t stalled = cttp_net_ms() + TEST_READ_MS / 2;
+  int64_t stalled = cttp_net_ms() + (TEST_READ_MS / 2);
   while (cttp_net_ms() < stalled) (void)cttp_server_poll(srv, 5);
 
   char head[1024];
@@ -875,7 +875,7 @@ TEST(slow_reader, "server,net,slow") {
   cttp_result tail = cttp_net_recv(cl.sock, scratch, sizeof scratch, &extra);
   CHECK(tail == CTTP_NEED_MORE && extra == 0);
 
-  CHECK(cttp_server_stats(srv).sends <= HUGE_BODY / (TEST_OUT_CAP / 2) + 8);
+  CHECK(cttp_server_stats(srv).sends <= (HUGE_BODY / (TEST_OUT_CAP / 2)) + 8);
 
   sup_reply r;
   CHECK(SEND(srv, &cl, "GET /text HTTP/1.1\r\nHost: h\r\n\r\n"));
@@ -981,7 +981,7 @@ static bool h2_open(cttp_server* srv, sup_client* cl) {
   if (!sup_connect(srv, cl)) return false;
   cttp_h2_hpack_init(&g_h2_hp, g_h2_table, sizeof g_h2_table);
   char preface[32];
-  memcpy(preface, "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n", 24);
+  strcpy(preface, "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n");
   if (!sup_send(srv, cl, preface, 24)) return false;
   return h2_write_frame(srv, cl, CTTP_H2_SETTINGS, 0, 0, CTTP_NULL, 0);
 }
@@ -1004,16 +1004,16 @@ static bool h2_expect_ctl(
     cttp_h2_frame f;
     if (!h2_frame(srv, cl, &f)) return false;
     if (f.type == CTTP_H2_SETTINGS) {
-      if ((f.flags & CTTP_H2_FLAG_ACK) == 0) {
-        if (!h2_write_frame(srv, cl, CTTP_H2_SETTINGS, CTTP_H2_FLAG_ACK, 0, CTTP_NULL, 0))
-          return false;
-      }
+      bool const acknowledged = (f.flags & CTTP_H2_FLAG_ACK) != 0;
+      bool const ack_sent = acknowledged
+        || h2_write_frame(srv, cl, CTTP_H2_SETTINGS, CTTP_H2_FLAG_ACK, 0, CTTP_NULL, 0);
+      if (!ack_sent) return false;
       continue;
     }
     if (f.type != type || f.stream_id != want_stream) continue;
     if (type == CTTP_H2_GOAWAY) {
       if (f.length < 8) return false;
-      uint32_t last = be32(f.payload) & 0x7FFFFFFFu;
+      uint32_t last = be32(f.payload) & 0x7FFFFFFFU;
       return be32(f.payload + 4) == want_error && last == 19;
     }
     return f.length == 4 && be32(f.payload) == want_error;
@@ -1026,10 +1026,10 @@ static bool h2_reply(cttp_server* srv, sup_client* cl, uint32_t want_stream, str
     cttp_h2_frame f;
     if (!h2_frame(srv, cl, &f)) return false;
     if (f.type == CTTP_H2_SETTINGS) {
-      if ((f.flags & CTTP_H2_FLAG_ACK) == 0) {
-        if (!h2_write_frame(srv, cl, CTTP_H2_SETTINGS, CTTP_H2_FLAG_ACK, 0, CTTP_NULL, 0))
-          return false;
-      }
+      bool const acknowledged = (f.flags & CTTP_H2_FLAG_ACK) != 0;
+      bool const ack_sent = acknowledged
+        || h2_write_frame(srv, cl, CTTP_H2_SETTINGS, CTTP_H2_FLAG_ACK, 0, CTTP_NULL, 0);
+      if (!ack_sent) return false;
       continue;
     }
     if (f.stream_id != want_stream) continue;

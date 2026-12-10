@@ -63,7 +63,7 @@ bool harness_str_is(cttp_str s, char const* lit);
   #error "no pre-main registration hook: build with clang, gcc or msvc"
 #endif
 
-#define SUITE(name_) static struct cttp_suite g_suite = {.name = name_};
+#define SUITE(name_) static struct cttp_suite g_suite = {.name = (name_)};
 
 #define SETUP(fn)                    \
   static void fn(void);              \
@@ -82,7 +82,7 @@ bool harness_str_is(cttp_str s, char const* lit);
   static struct cttp_test c_##name_ = { \
     .suite = &g_suite,                  \
     .name = #name_,                     \
-    .tags = tags_,                      \
+    .tags = (tags_),                    \
     .file = __FILE__,                   \
     .line = __LINE__,                   \
     .fn = cttp_case_##name_,            \

@@ -30,7 +30,7 @@ static cttp_result from_wsa(void) {
 }
 
 static cttp_result set_nonblocking(SOCKET s) {
-  u_long mode = 1u;
+  u_long mode = 1U;
   return ioctlsocket(s, (long)FIONBIO, &mode) == 0 ? CTTP_OK : CTTP_EPROTO;
 }
 
@@ -226,11 +226,12 @@ int cttp_net_poll(cttp_poll_fd* fds, size_t count, int timeout_ms) {
 
   WSAPOLLFD native[CTTP_POLL_MAX];
   for (size_t i = 0; i < count; i++) {
+    unsigned events = 0;
+    if (fds[i].events & (unsigned)CTTP_POLL_READ) events |= POLLRDNORM;
+    if (fds[i].events & (unsigned)CTTP_POLL_WRITE) events |= POLLWRNORM;
     native[i].fd = sock_of(fds[i].sock);
-    native[i].events = 0;
+    native[i].events = (SHORT)events;
     native[i].revents = 0;
-    if (fds[i].events & CTTP_POLL_READ) native[i].events |= POLLRDNORM;
-    if (fds[i].events & CTTP_POLL_WRITE) native[i].events |= POLLWRNORM;
     fds[i].ready = 0;
   }
 
@@ -238,11 +239,13 @@ int cttp_net_poll(cttp_poll_fd* fds, size_t count, int timeout_ms) {
   if (ready <= 0) return ready;
 
   for (size_t i = 0; i < count; i++) {
-    SHORT revents = native[i].revents;
+    unsigned const revents = (unsigned)native[i].revents;
     if (revents == 0) continue;
-    if (revents & (POLLRDNORM | POLLIN)) fds[i].ready |= CTTP_POLL_READ;
-    if (revents & (POLLWRNORM | POLLOUT)) fds[i].ready |= CTTP_POLL_WRITE;
-    if (revents & (POLLERR | POLLHUP | POLLNVAL)) fds[i].ready |= CTTP_POLL_READ | CTTP_POLL_WRITE;
+    if (revents & POLLIN) fds[i].ready |= (unsigned)CTTP_POLL_READ;
+    if (revents & POLLOUT) fds[i].ready |= (unsigned)CTTP_POLL_WRITE;
+    if (revents & (unsigned)(POLLERR | POLLHUP | POLLNVAL)) {
+      fds[i].ready |= (unsigned)CTTP_POLL_READ | (unsigned)CTTP_POLL_WRITE;
+    }
   }
   return ready;
 }

@@ -1,6 +1,7 @@
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "cttp/server.h"
 #include "cttp/tls.h"
@@ -75,7 +76,7 @@ static void on_request(void* user, cttp_stream* s) {
     return;
   }
   if (get && cttp_eq(req->path, CTTP_LIT("/stream"))) {
-    g_stream_left = 1u << 20;
+    g_stream_left = 1U << 20;
     cttp_message r = {
       .head = {.status = 200, .content_type = CTTP_LIT("text/plain"), .len = CTTP_LEN_NONE},
       .source = {.ctx = CTTP_NULL, .read = stream_read},
@@ -117,42 +118,46 @@ static void on_finish(void* user, cttp_stream* s) {
   cttp_stream_set_user(s, CTTP_NULL);
 }
 
-static cttp_str read_pem(char const* path) {
+static char* read_pem(char const* path) {
   FILE* f = fopen(path, "rb");
-  if (!f) return CTTP_NIL;
+  if (!f) return CTTP_NULL;
   (void)fseek(f, 0, SEEK_END);
   long size = ftell(f);
   (void)fseek(f, 0, SEEK_SET);
   if (size <= 0) {
     fclose(f);
-    return CTTP_NIL;
+    return CTTP_NULL;
   }
   char* data = malloc((size_t)size + 1);
   if (!data) {
     fclose(f);
-    return CTTP_NIL;
+    return CTTP_NULL;
   }
   size_t got = fread(data, 1, (size_t)size, f);
   fclose(f);
   data[got] = '\0';
-  return (cttp_str){.data = data, .len = got};
+  return data;
 }
 
 int main(int argc, char** argv) {
   unsigned short port = 8080;
-  if (argc > 1) port = (unsigned short)atoi(argv[1]);
+  if (argc > 1) port = (unsigned short)strtol(argv[1], CTTP_NULL, 10);
 
   cttp_tls* tls = CTTP_NULL;
   if (argc > 3) {
     cttp_tls_attach();
+    char* cert = read_pem(argv[2]);
+    char* key = read_pem(argv[3]);
     cttp_tls_config tcfg = {
-      .cert = read_pem(argv[2]),
-      .key = read_pem(argv[3]),
+      .cert = {.data = cert, .len = cert ? strlen(cert) : 0},
+      .key = {.data = key, .len = key ? strlen(key) : 0},
       .alpn = (cttp_str[]){CTTP_LIT("h2"), CTTP_LIT("http/1.1")},
       .alpn_count = 2,
     };
     if (tcfg.cert.len == 0 || tcfg.key.len == 0 || cttp_tls_open(&tls, &tcfg) != CTTP_OK) {
       fprintf(stderr, "cttp: cannot load %s and %s\n", argv[2], argv[3]);
+      free(cert);
+      free(key);
       return 1;
     }
   }

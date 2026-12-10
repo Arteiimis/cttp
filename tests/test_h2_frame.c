@@ -111,11 +111,11 @@ TEST(rejects, "h2") {
   cttp_writer w;
 
   cttp_writer_init(&w, buf, sizeof buf);
-  CHECK(!cttp_h2_put_data(&w, 1, 0x1000000u, false));
+  CHECK(!cttp_h2_put_data(&w, 1, 0x1000000U, false));
   CHECK(cttp_writer_len(&w) == 0);
 
   cttp_writer_init(&w, buf, sizeof buf);
-  cttp_h2_ctl ctl = {.type = 0x0au};
+  cttp_h2_ctl ctl = {.type = 0x0aU};
   CHECK(!cttp_h2_put_ctl(&w, &ctl));
 
   cttp_h2_setting one = {.id = CTTP_H2_SET_ENABLE_PUSH, .value = 0};

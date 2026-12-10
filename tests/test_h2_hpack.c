@@ -105,11 +105,11 @@ static cttp_result decode(
   size_t arena_cap,
   size_t* arena_used
 ) {
-  size_t len = sup_hex(hex, g_block, sizeof g_block);
-  if (len == SIZE_MAX) return CTTP_EINVAL;
   *fields = g_fields;
   *count = 0;
   *arena_used = 0;
+  size_t len = sup_hex(hex, g_block, sizeof g_block);
+  if (len == SIZE_MAX) return CTTP_EINVAL;
   return decode_into(
     hp,
     (cttp_str){.data = g_block, .len = len},
@@ -126,7 +126,7 @@ static void expect_fields(cttp_header const* f, size_t n, char const* const* wan
   CHECK(n == pairs);
   for (size_t i = 0; i < pairs && i < n; i++) {
     CHECK_STR(f[i].name, want[i * 2]);
-    CHECK_STR(f[i].value, want[i * 2 + 1]);
+    CHECK_STR(f[i].value, want[(i * 2) + 1]);
   }
 }
 
@@ -196,7 +196,7 @@ static char const* const RES_THIRD[] = {
   "foo=ASDJKHQKBZXOQWEOPIUAXQWEOIU; max-age=3600; version=1"
 };
 
-#define PAIRS(list) (sizeof list / sizeof list[0] / 2)
+#define PAIRS(list) (sizeof(list) / sizeof(list)[0] / 2)
 
 TEST(literals, "h2") {
   cttp_h2_hpack hp;

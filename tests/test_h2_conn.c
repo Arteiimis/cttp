@@ -103,7 +103,7 @@ static void on_request(void* user, cttp_h2_stream* s) {
     CHECK(cttp_h2_stream_req(s) == req);
     CHECK(cttp_h2_stream_slot(s) < STREAMS);
   }
-  if (g_check_head && cttp_h2_stream_id(s) == 1) {
+  if (g_check_head && req && cttp_h2_stream_id(s) == 1) {
     g_path_len = req->path.len < sizeof g_path ? req->path.len : sizeof g_path;
     memcpy(g_path, req->path.data, g_path_len);
     g_target_len = req->target.len < sizeof g_target ? req->target.len : sizeof g_target;
@@ -119,7 +119,7 @@ static void on_request(void* user, cttp_h2_stream* s) {
   }
   if (g_copy_in_request) {
     char scratch[64];
-    memcpy(scratch, "copied", 6);
+    strcpy(scratch, "copied");
     cttp_message r = {
       .head = {.status = 200, .content_type = CTTP_LIT("text/plain")},
       .body = {.data = g_copy_len > sizeof scratch ? g_copy_text : scratch, .len = g_copy_len},
@@ -261,7 +261,7 @@ struct scan {
 static bool next_frame(struct scan* sc, cttp_h2_frame* f) {
   if (sc->at + CTTP_H2_FRAME_HEAD > g_sink_len) return false;
   size_t used = 0;
-  if (cttp_h2_frame_next(g_sink + sc->at, g_sink_len - sc->at, 0xFFFFFFu, f, &used) != CTTP_OK) {
+  if (cttp_h2_frame_next(g_sink + sc->at, g_sink_len - sc->at, 0xFFFFFFU, f, &used) != CTTP_OK) {
     return false;
   }
   sc->at += used;

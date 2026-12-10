@@ -181,8 +181,7 @@ static bool raw_open(raw* r, char const* reply, size_t reply_len, bool close_aft
   r->reply = reply;
   r->reply_len = reply_len;
   r->close_after_reply = close_after;
-  if (cttp_net_listen(&r->listener, (cttp_addr){"127.0.0.1", 0}, 8) != CTTP_OK) return false;
-  return true;
+  return cttp_net_listen(&r->listener, (cttp_addr){"127.0.0.1", 0}, 8) == CTTP_OK;
 }
 
 static void raw_close(raw* r) {

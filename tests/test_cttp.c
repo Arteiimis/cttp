@@ -643,19 +643,19 @@ TEST(fuzz, "core,fuzz") {
                      "identity\r\n\r\nabc";
   size_t seed_len = strlen(seed);
   char buf[256];
-  sup_rng_seed(0x9E3779B9u);
+  sup_rng_seed(0x9E3779B9U);
 
   for (int iter = 0; iter < 200000; iter++) {
-    memcpy(buf, seed, seed_len);
+    memcpy(buf, seed, seed_len + 1);
     size_t len = seed_len;
 
     uint32_t flips = sup_rng() % 6;
     for (uint32_t f = 0; f < flips; f++) {
       size_t idx = sup_rng() % len;
       switch (sup_rng() % 4) {
-        case 0 : buf[idx] = (char)('\r'); break;
-        case 1 : buf[idx] = (char)('\n'); break;
-        case 2 : buf[idx] = (char)(':'); break;
+        case 0 : buf[idx] = (char)'\r'; break;
+        case 1 : buf[idx] = (char)'\n'; break;
+        case 2 : buf[idx] = (char)':'; break;
         default: buf[idx] = (char)(sup_rng() & 0xFF); break;
       }
     }
@@ -1000,11 +1000,11 @@ TEST(head_limits, "core") {
 
   char const* tail = " / HTTP/1.1\r\n\r\n";
   memset(raw, 'M', 32);
-  memcpy(raw + 32, tail, strlen(tail));
+  memcpy(raw + 32, tail, strlen(tail) + 1);
   CHECK_RESULT(parse_request(raw, 32 + strlen(tail), &req, fields, 8), CTTP_OK);
   CHECK(req.token.len == 32);
   memset(raw, 'M', 33);
-  memcpy(raw + 33, tail, strlen(tail));
+  memcpy(raw + 33, tail, strlen(tail) + 1);
   CHECK_RESULT(parse_request(raw, 33 + strlen(tail), &req, fields, 8), CTTP_EPROTO);
 
   char const* one = "X / HTTP/1.1\r\n\r\n";

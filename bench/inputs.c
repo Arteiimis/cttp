@@ -52,16 +52,20 @@ static size_t CHUNKED_MESSAGE_LEN;
 
 static bool g_built;
 
+static void put(char* buf, size_t cap, size_t* at, char ch) {
+  if (*at + 1 < cap) buf[(*at)++] = ch;
+}
+
 static void build_wide_request(void) {
   size_t n = (size_t)snprintf(REQ_WIDE, sizeof REQ_WIDE, "GET / HTTP/1.1\r\n");
-  for (int i = 0; i < 8 && n < sizeof REQ_WIDE; i++) {
+  for (int i = 0; i < 8 && n + 1 < sizeof REQ_WIDE; i++) {
     n += (size_t)snprintf(REQ_WIDE + n, sizeof REQ_WIDE - n, "X-Value-%02d: ", i);
-    for (int k = 0; k < 48 && n < sizeof REQ_WIDE; k++) { REQ_WIDE[n++] = (char)('a' + k % 26); }
-    REQ_WIDE[n++] = '\r';
-    REQ_WIDE[n++] = '\n';
+    for (int k = 0; k < 48; k++) put(REQ_WIDE, sizeof REQ_WIDE, &n, (char)('a' + (k % 26)));
+    put(REQ_WIDE, sizeof REQ_WIDE, &n, '\r');
+    put(REQ_WIDE, sizeof REQ_WIDE, &n, '\n');
   }
-  REQ_WIDE[n++] = '\r';
-  REQ_WIDE[n++] = '\n';
+  put(REQ_WIDE, sizeof REQ_WIDE, &n, '\r');
+  put(REQ_WIDE, sizeof REQ_WIDE, &n, '\n');
   REQ_WIDE[n] = '\0';
   REQ_WIDE_LEN = n;
 }
@@ -85,8 +89,8 @@ static void build_chunked_body(void) {
     memset(CHUNKED + n, 'a' + c, 4096);
     n += 4096;
     payload += 4096;
-    CHUNKED[n++] = '\r';
-    CHUNKED[n++] = '\n';
+    put(CHUNKED, sizeof CHUNKED, &n, '\r');
+    put(CHUNKED, sizeof CHUNKED, &n, '\n');
   }
   n += (size_t)snprintf(CHUNKED + n, sizeof CHUNKED - n, "0\r\n\r\n");
   CHUNKED_LEN = n;
@@ -196,7 +200,7 @@ static void build_frames(void) {
   size_t n = 0;
   uint32_t stream = 1;
   for (int i = 0; i < 8; i++) {
-    size_t const payload = 64 + (size_t)i * 16;
+    size_t const payload = 64 + ((size_t)i * 16);
     FRAMES[n++] = 0;
     FRAMES[n++] = 0;
     FRAMES[n++] = (char)payload;

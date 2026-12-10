@@ -68,11 +68,12 @@ void sup_expect_hex(cttp_writer const* w, char const* hex) {
   char want[512];
   size_t want_len = sup_hex(hex, want, sizeof want);
   CHECK(want_len != SIZE_MAX);
+  if (want_len == SIZE_MAX) return;
   CHECK_U64(cttp_writer_len(w), want_len);
   if (cttp_writer_len(w) == want_len) CHECK(memcmp(w->data, want, want_len) == 0);
 }
 
-static uint32_t g_seed = 0x12345678u;
+static uint32_t g_seed = 0x12345678U;
 static bool g_seeded;
 
 void sup_rng_seed(uint32_t seed) {
@@ -316,7 +317,7 @@ size_t sup_data_bytes(char const* frames, size_t len) {
   while (at + CTTP_H2_FRAME_HEAD <= len) {
     cttp_h2_frame f;
     size_t used = 0;
-    if (cttp_h2_frame_next(frames + at, len - at, 0xFFFFFFu, &f, &used) != CTTP_OK) break;
+    if (cttp_h2_frame_next(frames + at, len - at, 0xFFFFFFU, &f, &used) != CTTP_OK) break;
     if (f.type == CTTP_H2_DATA) sum += f.length;
     at += used;
   }
