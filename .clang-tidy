@@ -1,0 +1,125 @@
+# clang-tidy configuration for cttp.
+#
+# The set is written out, never inherited as a bare wildcard: every family
+# below is enabled, then each family's noise is removed one check at a time.
+# A clang-tidy upgrade therefore cannot turn this gate red on its own, and
+# every `-check` line has a reason in the block after `Checks`.
+Checks: >
+  -*,
+
+  clang-analyzer-*,
+  -clang-analyzer-optin.*,
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,
+
+  bugprone-*,
+  -bugprone-argument-comment,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-unsafe-functions,
+
+  cert-*,
+  -cert-dcl51-cpp,
+
+  concurrency-*,
+
+  misc-*,
+  -misc-header-include-cycle,
+  -misc-include-cleaner,
+
+  portability-*,
+
+  readability-*,
+  -readability-avoid-const-params-in-decls,
+  -readability-braces-around-statements,
+  -readability-identifier-length,
+  -readability-implicit-bool-conversion,
+  -readability-magic-numbers,
+  -readability-named-parameter,
+  -readability-trailing-comma,
+  -readability-use-concise-preprocessor-directives
+
+# A diagnostic in a header is the header's, not the caller's: without this
+# regex every finding in include/ is printed once per translation unit.
+HeaderFilterRegex: '^(include|src|tests|bench|examples)[\\/]'
+
+# h2_huff.h is generated; its coding style is the generator's, not ours.
+ExcludeHeaderFilterRegex: '^src[\\/]h2[\\/]h2_huff\.h$'
+
+# Nothing outside the tree is ours to fix, and OpenSSL's headers are not
+# reached through a system include path.
+SystemHeaders: false
+
+# Fixes come out in the shape .clang-format asks for.
+FormatStyle: file
+
+# The gate passes --warnings-as-errors=* itself: a command-line flag cannot
+# override a value written here, and `xmake tidy` has to run the fixers in a
+# mode that reports instead of failing on the first remaining finding.
+WarningsAsErrors: ''
+
+CheckOptions:
+  # A function that needs more than this is a function with a next step in it.
+  readability-function-size.LineThreshold: 80
+  readability-function-size.StatementThreshold: 800
+  readability-function-cognitive-complexity.Threshold: 25
+
+  # The naming conventions that hold everywhere in the tree. Constant kinds
+  # are absent on purpose: this tree spells protocol byte tables and SWAR
+  # masks in capitals and lookup tables in lower case, which no single rule
+  # expresses, so those kinds stay unchecked.
+  readability-identifier-naming.EnumConstantCase: UPPER_CASE
+  readability-identifier-naming.MacroDefinitionCase: UPPER_CASE
+  # Leading and trailing underscore: bench/harness.h builds names with
+  # BENCH_JOIN_ and friends; a leading underscore belongs to the compiler.
+  readability-identifier-naming.MacroDefinitionIgnoredRegexp: '_.*|.*_'
+  readability-identifier-naming.EnumCase: lower_case
+  readability-identifier-naming.StructCase: lower_case
+  readability-identifier-naming.UnionCase: lower_case
+  readability-identifier-naming.TypedefCase: lower_case
+  readability-identifier-naming.FunctionCase: lower_case
+  readability-identifier-naming.ParameterCase: lower_case
+  readability-identifier-naming.FieldCase: lower_case
+
+  # _POSIX_C_SOURCE and the feature-test macros are reserved by the standard
+  # and required by this tree: defining them is the point, not a mistake.
+  bugprone-reserved-identifier.AllowedIdentifiers: '_POSIX_C_SOURCE;_DEFAULT_SOURCE;_GNU_SOURCE;_XOPEN_SOURCE'
+  cert-dcl37-c.AllowedIdentifiers: '_POSIX_C_SOURCE;_DEFAULT_SOURCE;_GNU_SOURCE;_XOPEN_SOURCE'
+
+# Why each exclusion exists.
+#
+# clang-analyzer-optin.*: the padding and portability checks ask for struct
+#   layouts and APIs the protocol work does not negotiate; they are a review
+#   question, not a compiler question.
+# clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling: asks
+#   for memcpy_s and friends, C11 Annex K, which neither glibc nor MSVC
+#   implements. libuv disables the same check for the same reason.
+# bugprone-argument-comment: reads /*param=*/ comments, which internal code
+#   may not carry.
+# bugprone-easily-swappable-parameters: a C API is positional by design;
+#   (buf, len) is the idiom this library is made of, not a hazard.
+# bugprone-unsafe-functions: the same C11 Annex K story as the analyzer check.
+# cert-dcl51-cpp: the C++ twin of cert-dcl37-c, which stays on.
+# misc-header-include-cycle: reports inside third-party headers, where the
+#   cycle is OpenSSL's, and no header filter reaches it.
+# misc-include-cleaner: wants every symbol's own header included directly.
+#   This tree's headers are layers (cttp.h is the umbrella, src/core/chars.h
+#   and src/h2/h2_internal.h are internal), and it also reports every symbol
+#   MSVC and OpenSSL hand out through a single header. Turning it on is a
+#   header-architecture decision first; run it by hand as
+#   `clang-tidy --checks=-*,misc-include-cleaner` when that decision is on
+#   the table.
+# readability-avoid-const-params-in-decls: const on a by-value parameter is a
+#   C++ habit; in C it changes nothing a caller sees.
+# readability-braces-around-statements: .clang-format sets
+#   AllowShortIfStatementsOnASingleLine: AllIfsAndElse and
+#   AllowShortLoopsOnASingleLine, so this check and the formatter disagree.
+# readability-identifier-length: bans i, n, p and one-letter loop counters,
+#   which is the loop idiom, not a defect.
+# readability-implicit-bool-conversion: if (p) is C, not C++.
+# readability-magic-numbers: the literals here are the protocol (200, 431,
+#   0x20, 9); naming each one hides the RFC it comes from.
+# readability-named-parameter: an unnamed parameter is how C says "unused";
+#   this check contradicts misc-unused-parameters, which stays on.
+# readability-trailing-comma: the last enumerator carries its /**< */ on the
+#   same line, so a trailing comma buys nothing.
+# readability-use-concise-preprocessor-directives: #if defined(A) && defined(B)
+#   has no #ifdef spelling, and mixing the two forms reads worse than one.

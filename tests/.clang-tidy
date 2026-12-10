@@ -1,0 +1,6 @@
+# tests/ inherits the tree's clang-tidy configuration; these two checks are
+# about the program as shipped, not about the harness that exercises it.
+InheritParentConfig: true
+Checks: >
+  -cert-err33-c,
+  -bugprone-signed-bitwise

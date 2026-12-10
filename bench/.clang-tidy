@@ -1,0 +1,8 @@
+# bench/ inherits the tree's clang-tidy configuration. A benchmark measures
+# the machine, so it prints without checking returns and builds bit patterns
+# out of literals; the library's rules on those two stay in src/.
+InheritParentConfig: true
+Checks: >
+  -cert-err33-c,
+  -bugprone-signed-bitwise,
+  -concurrency-mt-unsafe
