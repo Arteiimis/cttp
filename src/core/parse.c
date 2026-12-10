@@ -103,97 +103,7 @@ inline static bool scan_byte_ok(enum scan_rule rule, unsigned char c) {
   return rule == SCAN_TARGET ? is_target_char(c) : is_field_content_char(c);
 }
 
-static char const* scan_stop(char const* at, char stop, cttp_result* err) {
-  if (*at == stop) {
-    *err = CTTP_OK;
-    return at;
-  }
-  if (*at == '\t') {
-    *err = CTTP_OK;
-    return CTTP_NULL;
-  }
-  *err = CTTP_EPROTO;
-  return CTTP_NULL;
-}
-
-static char const*
-scan_tail(char const* p, size_t n, enum scan_rule rule, char stop, size_t* at, cttp_result* err) {
-  for (size_t i = *at; i < n; i++) {
-    if (p[i] == stop) {
-      *err = CTTP_OK;
-      return p + i;
-    }
-    if (!scan_byte_ok(rule, (unsigned char)p[i])) {
-      *err = CTTP_EPROTO;
-      return CTTP_NULL;
-    }
-  }
-  *err = CTTP_NEED_MORE;
-  return CTTP_NULL;
-}
-
-#if CT_HAS_SSE2
-static char const* scan_blocks_sse(
-  char const* p,
-  size_t n,
-  enum scan_rule rule,
-  char stop,
-  size_t* at,
-  cttp_result* err
-) {
-  __m128i const limit = _mm_set1_epi8((char)(rule == SCAN_TARGET ? 0x20 : 0x1F));
-  __m128i const del = _mm_set1_epi8(0x7F);
-  __m128i const zero = _mm_setzero_si128();
-
-  size_t i = *at;
-  while (i + 16 <= n) {
-    __m128i v;
-    memcpy(&v, p + i, sizeof v);
-    __m128i below = _mm_cmpeq_epi8(_mm_subs_epu8(v, limit), zero);
-    __m128i hit = _mm_or_si128(below, _mm_cmpeq_epi8(v, del));
-    unsigned mask = (unsigned)_mm_movemask_epi8(hit);
-    while (mask != 0) {
-      unsigned k = cttp_ctz32(mask);
-      char const* found = scan_stop(p + i + k, stop, err);
-      if (found) return found;
-      if (*err != CTTP_OK) return CTTP_NULL;
-      mask &= mask - 1;
-    }
-    i += 16;
-  }
-  *at = i;
-  *err = CTTP_NEED_MORE;
-  return CTTP_NULL;
-}
-#endif
-
-static char const* scan_blocks_swar(
-  char const* p,
-  size_t n,
-  char stop,
-  uint64_t below_ones,
-  size_t* at,
-  cttp_result* err
-) {
-  size_t i = *at;
-  while (i + 8 <= n) {
-    uint64_t w;
-    memcpy(&w, p + i, sizeof w);
-    uint64_t hit = swar_below(w, below_ones) | swar_eq(w, SWAR_DEL_ONES);
-    while (hit != 0) {
-      size_t k = low_hit(hit);
-      char const* found = scan_stop(p + i + k, stop, err);
-      if (found) return found;
-      if (*err != CTTP_OK) return CTTP_NULL;
-      hit &= hit - 1;
-    }
-    i += 8;
-  }
-  *at = i;
-  *err = CTTP_NEED_MORE;
-  return CTTP_NULL;
-}
-
+// NOLINTNEXTLINE(readability-function-cognitive-complexity, readability-function-size)
 static char const* scan_region(
   char const* p,
   char const* end,
@@ -203,18 +113,82 @@ static char const* scan_region(
 ) {
   char const stop = rule == SCAN_TARGET ? ' ' : '\r';
   size_t const n = (size_t)(end - p);
-  size_t at = 0;
-  char const* found = CTTP_NULL;
+  size_t i = 0;
 
 #if CT_HAS_SSE2
-  found = scan_blocks_sse(p, n, rule, stop, &at, err);
-  if (*err != CTTP_NEED_MORE) return found;
+  __m128i const limit = _mm_set1_epi8((char)(rule == SCAN_TARGET ? 0x20 : 0x1F));
+  __m128i const del = _mm_set1_epi8(0x7F);
+  __m128i const zero = _mm_setzero_si128();
+  while (i + 16 <= n) {
+    __m128i v;
+    memcpy(&v, p + i, sizeof v);
+    __m128i below = _mm_cmpeq_epi8(_mm_subs_epu8(v, limit), zero);
+    __m128i hit = _mm_or_si128(below, _mm_cmpeq_epi8(v, del));
+    unsigned mask = (unsigned)_mm_movemask_epi8(hit);
+    while (mask != 0) {
+      unsigned k = cttp_ctz32(mask);
+      unsigned char c = (unsigned char)p[i + k];
+      if (c == (unsigned char)stop) {
+        *err = CTTP_OK;
+        return p + i + k;
+      }
+      if (rule != SCAN_VALUE || c != '\t') {
+        *err = CTTP_EPROTO;
+        return CTTP_NULL;
+      }
+      mask &= mask - 1;
+    }
+    i += 16;
+  }
 #endif
-  found = scan_blocks_swar(p, n, stop, below_ones, &at, err);
-  if (*err != CTTP_NEED_MORE) return found;
-  return scan_tail(p, n, rule, stop, &at, err);
-}
 
+  while (i + 8 <= n) {
+    uint64_t w;
+    memcpy(&w, p + i, sizeof w);
+    uint64_t hit = swar_below(w, below_ones) | swar_eq(w, SWAR_DEL_ONES);
+    if (hit == 0) {
+      i += 8;
+      continue;
+    }
+    size_t k = low_hit(hit);
+    unsigned char c = (unsigned char)p[i + k];
+    if (c == (unsigned char)stop) {
+      *err = CTTP_OK;
+      return p + i + k;
+    }
+    if (rule == SCAN_VALUE && c == '\t') {
+      for (size_t j = k + 1; j < 8; j++) {
+        unsigned char d = (unsigned char)p[i + j];
+        if (d == (unsigned char)stop) {
+          *err = CTTP_OK;
+          return p + i + j;
+        }
+        if (!is_field_content_char(d)) {
+          *err = CTTP_EPROTO;
+          return CTTP_NULL;
+        }
+      }
+      i += 8;
+      continue;
+    }
+    *err = CTTP_EPROTO;
+    return CTTP_NULL;
+  }
+
+  for (; i < n; i++) {
+    unsigned char c = (unsigned char)p[i];
+    if (c == (unsigned char)stop) {
+      *err = CTTP_OK;
+      return p + i;
+    }
+    if (!scan_byte_ok(rule, c)) {
+      *err = CTTP_EPROTO;
+      return CTTP_NULL;
+    }
+  }
+  *err = CTTP_NEED_MORE;
+  return CTTP_NULL;
+}
 static char const* find_byte(char const* p, size_t n, uint64_t want_ones) {
   size_t i = 0;
   while (i + 8 <= n) {
@@ -390,44 +364,25 @@ static cttp_result fram_add(struct framing* out, cttp_header const* h) {
   return CTTP_OK;
 }
 
-struct field_at {
-  char const* name;
-  size_t name_len;
-  char const* value;
-  size_t value_len;
-  char const* next;
-};
-
-static cttp_result next_field(char const* p, char const* end, struct field_at* out) {
-  if (p == end) return CTTP_NEED_MORE;
-  if (*p == '\r') {
-    if (p + 1 == end) return CTTP_NEED_MORE;
-    if (p[1] != '\n') return CTTP_EPROTO;
-    out->next = p + 2;
-    return CTTP_EDONE;
-  }
-
-  char const* name = p;
-  while (p < end && CTTP_TCHAR[(unsigned char)*p] != 0) p++;
-  if (p == end) return CTTP_NEED_MORE;
-  if (p == name || *p != ':') return CTTP_EPROTO;
-  out->name = name;
-  out->name_len = (size_t)(p - name);
-  p++;
-
-  while (p < end && (*p == ' ' || *p == '\t')) p++;
-
+static cttp_result field_value(char const* p, char const* end, cttp_str* value, char const** next) {
   cttp_result err = CTTP_OK;
   char const* cr = scan_region(p, end, SCAN_VALUE, SWAR_LOW20_ONES, &err);
   if (!cr) return err;
   if (cr + 1 == end) return CTTP_NEED_MORE;
   if (cr[1] != '\n') return CTTP_EPROTO;
-
   char const* vend = cr;
   while (vend > p && (vend[-1] == ' ' || vend[-1] == '\t')) vend--;
-  out->value = p;
-  out->value_len = (size_t)(vend - p);
-  out->next = cr + 2;
+  *value = (cttp_str){.data = p, .len = (size_t)(vend - p)};
+  *next = cr + 2;
+  return CTTP_OK;
+}
+
+static cttp_result
+fields_done(char const* p, char const* end, size_t count, size_t* out_count, char const** next) {
+  if (p + 1 == end) return CTTP_NEED_MORE;
+  if (p[1] != '\n') return CTTP_EPROTO;
+  *out_count = count;
+  *next = p + 2;
   return CTTP_OK;
 }
 
@@ -442,25 +397,31 @@ static cttp_result parse_fields(
 ) {
   size_t count = 0;
   for (;;) {
-    struct field_at at = {.name = p, .name_len = 0, .value = p, .value_len = 0, .next = p};
-    cttp_result r = next_field(p, end, &at);
-    if (r == CTTP_EDONE) {
-      *out_count = count;
-      *next = at.next;
-      return CTTP_OK;
-    }
+    if (p == end) return CTTP_NEED_MORE;
+    if (*p == '\r') return fields_done(p, end, count, out_count, next);
+
+    char const* name = p;
+    while (p < end && CTTP_TCHAR[(unsigned char)*p] != 0) p++;
+    if (p == end) return CTTP_NEED_MORE;
+    if (p == name || *p != ':') return CTTP_EPROTO;
+    size_t const name_len = (size_t)(p - name);
+    p++;
+    while (p < end && (*p == ' ' || *p == '\t')) p++;
+
+    cttp_str value = CTTP_NIL;
+    char const* after = p;
+    cttp_result r = field_value(p, end, &value, &after);
     if (r != CTTP_OK) return r;
     if (count >= cap) return CTTP_ELIMIT;
 
     cttp_header* h = &fields[count++];
-    h->name = (cttp_str){.data = at.name, .len = at.name_len};
-    h->value = (cttp_str){.data = at.value, .len = at.value_len};
+    h->name = (cttp_str){.data = name, .len = name_len};
+    h->value = value;
     r = fram_add(fr, h);
     if (r != CTTP_OK) return r;
-    p = at.next;
+    p = after;
   }
 }
-
 static cttp_result
 decide_body(struct framing const* f, cttp_body* body, bool is_request, bool* other_coding) {
   *other_coding = false;
