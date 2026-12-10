@@ -76,7 +76,7 @@ double bench_now_ns(void) {
 #else
   struct timespec ts;
   (void)clock_gettime(CLOCK_MONOTONIC, &ts);
-  return (double)ts.tv_sec * 1e9 + (double)ts.tv_nsec;
+  return ((double)ts.tv_sec * 1e9) + (double)ts.tv_nsec;
 #endif
 }
 

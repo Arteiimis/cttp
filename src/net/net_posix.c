@@ -253,10 +253,11 @@ int cttp_net_poll(cttp_poll_fd* fds, size_t count, int timeout_ms) {
   struct pollfd native[CTTP_POLL_MAX];
   for (size_t i = 0; i < count; i++) {
     native[i].fd = (int)fds[i].sock.handle;
-    native[i].events = 0;
     native[i].revents = 0;
-    if ((fds[i].events & (unsigned)CTTP_POLL_READ) != 0) native[i].events |= POLLIN;
-    if ((fds[i].events & (unsigned)CTTP_POLL_WRITE) != 0) native[i].events |= POLLOUT;
+    unsigned events = 0;
+    if ((fds[i].events & (unsigned)CTTP_POLL_READ) != 0) events |= (unsigned)POLLIN;
+    if ((fds[i].events & (unsigned)CTTP_POLL_WRITE) != 0) events |= (unsigned)POLLOUT;
+    native[i].events = (short)events;
     fds[i].ready = 0;
   }
 
