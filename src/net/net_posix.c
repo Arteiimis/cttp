@@ -1,40 +1,41 @@
-#if !defined(__APPLE__) && !defined(_POSIX_C_SOURCE)
-  #define _POSIX_C_SOURCE 200809L
-#endif
+#if !defined(_WIN32)
+  #if !defined(__APPLE__) && !defined(_POSIX_C_SOURCE)
+    #define _POSIX_C_SOURCE 200809L
+  #endif
 
-#include <arpa/inet.h>
-#include <errno.h>
-#include <fcntl.h>
-#include <netinet/in.h>
-#include <poll.h>
-#include <string.h>
-#include <sys/socket.h>
-#include <sys/uio.h>
-#include <time.h>
-#include <unistd.h>
+  #include <arpa/inet.h>
+  #include <errno.h>
+  #include <fcntl.h>
+  #include <netinet/in.h>
+  #include <poll.h>
+  #include <string.h>
+  #include <sys/socket.h>
+  #include <sys/uio.h>
+  #include <time.h>
+  #include <unistd.h>
 
-#include "cttp/net.h"
+  #include "cttp/net.h"
 
 static void* mut(char const* p) {
   return (void*)(uintptr_t)p;
 }
 
-#if defined(MSG_NOSIGNAL)
+  #if defined(MSG_NOSIGNAL)
 enum {
   CT_SEND_FLAGS = MSG_NOSIGNAL
 };
-#else
+  #else
 enum {
   CT_SEND_FLAGS = 0
 };
-#endif
+  #endif
 
 static cttp_result from_errno(void) {
   switch (errno) {
     case EAGAIN:
-#if EWOULDBLOCK != EAGAIN
+  #if EWOULDBLOCK != EAGAIN
     case EWOULDBLOCK:
-#endif
+  #endif
     case EINTR     : return CTTP_NEED_MORE;
     case ECONNRESET:
     case EPIPE     :
@@ -44,13 +45,13 @@ static cttp_result from_errno(void) {
 }
 
 static cttp_result guard_sigpipe(int fd) {
-#if defined(SO_NOSIGPIPE)
+  #if defined(SO_NOSIGPIPE)
   int one = 1;
   if (setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, (socklen_t)sizeof one) != 0)
     return CTTP_EPROTO;
-#else
+  #else
   (void)fd;
-#endif
+  #endif
   return CTTP_OK;
 }
 
@@ -278,3 +279,6 @@ unsigned short cttp_net_port(cttp_socket sock) {
   if (ss.ss_family == AF_INET) return ntohs(((struct sockaddr_in const*)&ss)->sin_port);
   return 0;
 }
+#else
+typedef int cttp_net_posix_is_not_built_on_windows;
+#endif

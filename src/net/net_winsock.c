@@ -1,10 +1,11 @@
-#include <limits.h>
-#include <string.h>
-#include <time.h>
-#include <winsock2.h>
-#include <ws2tcpip.h>
+#if defined(_WIN32)
+  #include <limits.h>
+  #include <string.h>
+  #include <time.h>
+  #include <winsock2.h>
+  #include <ws2tcpip.h>
 
-#include "cttp/net.h"
+  #include "cttp/net.h"
 
 static SOCKET sock_of(cttp_socket s) {
   return (SOCKET)(uintptr_t)s.handle;
@@ -258,3 +259,6 @@ unsigned short cttp_net_port(cttp_socket sock) {
   if (ss.ss_family == AF_INET) return ntohs(((struct sockaddr_in const*)&ss)->sin_port);
   return 0;
 }
+#else
+typedef int cttp_net_winsock_is_not_built_on_posix;
+#endif
