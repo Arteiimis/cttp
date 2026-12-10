@@ -58,7 +58,8 @@ static cttp_result guard_sigpipe(int fd) {
 static cttp_result set_nonblocking(int fd) {
   int flags = fcntl(fd, F_GETFL, 0);
   if (flags < 0) return CTTP_EPROTO;
-  return fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 ? CTTP_OK : CTTP_EPROTO;
+  unsigned const mode = (unsigned)flags | (unsigned)O_NONBLOCK;
+  return fcntl(fd, F_SETFL, (int)mode) == 0 ? CTTP_OK : CTTP_EPROTO;
 }
 
 static cttp_result
@@ -117,7 +118,7 @@ int64_t cttp_net_now(void) {
 int64_t cttp_net_ms(void) {
   struct timespec ts;
   if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
-  return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000);
+  return ((int64_t)ts.tv_sec * 1000) + (int64_t)(ts.tv_nsec / 1000000);
 }
 
 static cttp_result
@@ -230,6 +231,7 @@ cttp_result cttp_net_send(cttp_socket sock, cttp_str const* parts, size_t count,
     iov[i].iov_base = mut(parts[i].data);
     iov[i].iov_len = parts[i].len;
   }
+  // NOLINTNEXTLINE(readability-redundant-parentheses): typeof takes a parenthesised expression
   struct msghdr msg = {.msg_iov = iov, .msg_iovlen = (typeof(msg.msg_iovlen))count};
   ssize_t n = sendmsg((int)sock.handle, &msg, CT_SEND_FLAGS);
   if (n >= 0) {
@@ -253,8 +255,8 @@ int cttp_net_poll(cttp_poll_fd* fds, size_t count, int timeout_ms) {
     native[i].fd = (int)fds[i].sock.handle;
     native[i].events = 0;
     native[i].revents = 0;
-    if (fds[i].events & CTTP_POLL_READ) native[i].events |= POLLIN;
-    if (fds[i].events & CTTP_POLL_WRITE) native[i].events |= POLLOUT;
+    if ((fds[i].events & (unsigned)CTTP_POLL_READ) != 0) native[i].events |= POLLIN;
+    if ((fds[i].events & (unsigned)CTTP_POLL_WRITE) != 0) native[i].events |= POLLOUT;
     fds[i].ready = 0;
   }
 
@@ -262,11 +264,13 @@ int cttp_net_poll(cttp_poll_fd* fds, size_t count, int timeout_ms) {
   if (ready <= 0) return ready;
 
   for (size_t i = 0; i < count; i++) {
-    short revents = native[i].revents;
+    unsigned const revents = (unsigned)native[i].revents;
     if (revents == 0) continue;
-    if (revents & POLLIN) fds[i].ready |= CTTP_POLL_READ;
-    if (revents & POLLOUT) fds[i].ready |= CTTP_POLL_WRITE;
-    if (revents & (POLLERR | POLLHUP | POLLNVAL)) fds[i].ready |= CTTP_POLL_READ | CTTP_POLL_WRITE;
+    if ((revents & (unsigned)POLLIN) != 0) fds[i].ready |= CTTP_POLL_READ;
+    if ((revents & (unsigned)POLLOUT) != 0) fds[i].ready |= CTTP_POLL_WRITE;
+    if ((revents & (unsigned)(POLLERR | POLLHUP | POLLNVAL)) != 0) {
+      fds[i].ready |= CTTP_POLL_READ | CTTP_POLL_WRITE;
+    }
   }
   return ready;
 }

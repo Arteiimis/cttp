@@ -92,6 +92,7 @@ uint32_t sup_rng(void) {
       free(copy);
     }
 #else
+    // NOLINTNEXTLINE(concurrency-mt-unsafe): the seed is read once, before any thread exists
     char const* env = getenv("CTTP_TEST_SEED");
     if (env != CTTP_NULL && *env != '\0') g_seed = (uint32_t)strtoul(env, CTTP_NULL, 0);
 #endif
