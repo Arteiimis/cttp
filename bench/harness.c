@@ -152,13 +152,17 @@ static int compare_items(void const* a, void const* b) {
   bench_item const* y = *(bench_item* const*)b;
   int by_file = strcmp(x->file, y->file);
   if (by_file != 0) { return by_file; }
-  return x->line < y->line ? -1 : (x->line > y->line ? 1 : 0);
+  if (x->line < y->line) { return -1; }
+  if (x->line > y->line) { return 1; }
+  return 0;
 }
 
 static int compare_double(void const* a, void const* b) {
   double x = *(double const*)a;
   double y = *(double const*)b;
-  return x < y ? -1 : (x > y ? 1 : 0);
+  if (x < y) { return -1; }
+  if (x > y) { return 1; }
+  return 0;
 }
 
 static bool tags_hold(char const* tags, char const* wanted) {
@@ -285,7 +289,7 @@ static bench_stats stats_of(bench_result const* r) {
   if (r->sample_count % 2 == 1) {
     out.median = sorted[r->sample_count / 2];
   } else {
-    out.median = (sorted[r->sample_count / 2 - 1] + sorted[r->sample_count / 2]) / 2.0;
+    out.median = (sorted[(r->sample_count / 2) - 1] + sorted[r->sample_count / 2]) / 2.0;
   }
   out.min = sorted[0];
   out.max = sorted[r->sample_count - 1];
@@ -318,7 +322,7 @@ static size_t scale_iters(bench_result* r) {
     double const scale = g_min_time_ns / elapsed * 1.2;
     size_t next = (size_t)((double)iters * scale) + 1;
     if (next <= iters) { next = iters + 1; }
-    if (next > 1000000000u) { next = 1000000000u; }
+    if (next > 1000000000U) { next = 1000000000U; }
     iters = next;
   }
   return iters;
@@ -395,6 +399,33 @@ static size_t peers_of(bench_result const* results, size_t count, size_t index) 
   return peers;
 }
 
+static bool name_first(bench_result const* results, size_t i) {
+  for (size_t k = 0; k < i; k++) {
+    if (strcmp(results[i].item->name, results[k].item->name) == 0) { return false; }
+  }
+  return true;
+}
+
+static double base_median(bench_result const* results, size_t count, size_t i) {
+  double base = 0.0;
+  for (size_t k = 0; k < count; k++) {
+    bool const same_name = strcmp(results[i].item->name, results[k].item->name) == 0;
+    if (same_name && strcmp(results[k].item->impl, "cttp") == 0) {
+      base = stats_of(&results[k]).median;
+    }
+  }
+  return base;
+}
+
+static void print_impl(bench_result const* r, double base) {
+  bench_stats const stats = stats_of(r);
+  if (base > 0.0) {
+    printf("  %-14s %10.2f  %.2fx\n", r->item->impl, stats.median, stats.median / base);
+    return;
+  }
+  printf("  %-14s %10.2f\n", r->item->impl, stats.median);
+}
+
 static void print_compare(bench_result const* results, size_t count) {
   bool any = false;
   for (size_t i = 0; i < count; i++) {
@@ -403,30 +434,12 @@ static void print_compare(bench_result const* results, size_t count) {
   if (!any) { return; }
   printf("\n");
   for (size_t i = 0; i < count; i++) {
-    bool first = true;
-    for (size_t k = 0; k < i; k++) {
-      if (strcmp(results[i].item->name, results[k].item->name) == 0) {
-        first = false;
-        break;
-      }
-    }
-    if (!first) { continue; }
+    if (!name_first(results, i)) { continue; }
     printf("%s (%s)\n", results[i].item->name, results[i].unit);
-    double base = 0.0;
-    for (size_t k = 0; k < count; k++) {
-      bool const same_name = strcmp(results[i].item->name, results[k].item->name) == 0;
-      if (same_name && strcmp(results[k].item->impl, "cttp") == 0) {
-        base = stats_of(&results[k]).median;
-      }
-    }
+    double const base = base_median(results, count, i);
     for (size_t k = 0; k < count; k++) {
       if (strcmp(results[i].item->name, results[k].item->name) != 0) { continue; }
-      bench_stats const stats = stats_of(&results[k]);
-      if (base > 0.0) {
-        printf("  %-14s %10.2f  %.2fx\n", results[k].item->impl, stats.median, stats.median / base);
-      } else {
-        printf("  %-14s %10.2f\n", results[k].item->impl, stats.median);
-      }
+      print_impl(&results[k], base);
     }
   }
 }
@@ -565,63 +578,162 @@ static void usage(void) {
   );
 }
 
-int bench_main(int argc, char* argv[]) {
-  char const* tags = 0;
-  char const* not_tags = 0;
-  char const* filter = 0;
-  char const* json = 0;
-  bool list = false;
-  bool list_tags_flag = false;
-  bool peers_only = false;
+struct cli_args {
+  char const* tags;
+  char const* not_tags;
+  char const* filter;
+  char const* json;
+  bool list;
+  bool list_tags;
+  bool peers;
+};
 
-  for (int i = 1; i < argc; i++) {
-    char const* arg = argv[i];
-    if (strcmp(arg, "--") == 0) { continue; }
-    if (strncmp(arg, "--tag=", 6) == 0) {
-      tags = arg + 6;
-    } else if (strncmp(arg, "--not-tag=", 10) == 0) {
-      not_tags = arg + 10;
-    } else if (strncmp(arg, "--filter=", 9) == 0) {
-      filter = arg + 9;
-    } else if (strncmp(arg, "--json=", 7) == 0) {
-      json = arg + 7;
-    } else if (strncmp(arg, "--repeat=", 9) == 0) {
-      g_repeat = strtoul(arg + 9, 0, 10);
-    } else if (strncmp(arg, "--min-time=", 11) == 0) {
-      g_min_time_ns = strtod(arg + 11, 0) * 1e6;
-    } else if (strncmp(arg, "--seconds=", 10) == 0) {
-      g_seconds = strtod(arg + 10, 0);
-    } else if (strcmp(arg, "--list") == 0) {
-      list = true;
-    } else if (strcmp(arg, "--list-tags") == 0) {
-      list_tags_flag = true;
-    } else if (strcmp(arg, "--quiet") == 0) {
-      g_quiet = true;
-    } else if (strcmp(arg, "--peers") == 0) {
-      peers_only = true;
-    } else if (strcmp(arg, "--help") == 0 || strcmp(arg, "-h") == 0) {
-      usage();
-      return 0;
-    } else {
-      fprintf(stderr, "bench: unknown flag %s\n", arg);
-      usage();
-      return 2;
-    }
+enum arg_read {
+  ARG_CONTINUE,
+  ARG_DONE
+};
+
+static enum arg_read read_arg(struct cli_args* a, char const* arg, int* code) {
+  if (strcmp(arg, "--") == 0) { return ARG_CONTINUE; }
+  if (strncmp(arg, "--tag=", 6) == 0) {
+    a->tags = arg + 6;
+    return ARG_CONTINUE;
   }
+  if (strncmp(arg, "--not-tag=", 10) == 0) {
+    a->not_tags = arg + 10;
+    return ARG_CONTINUE;
+  }
+  if (strncmp(arg, "--filter=", 9) == 0) {
+    a->filter = arg + 9;
+    return ARG_CONTINUE;
+  }
+  if (strncmp(arg, "--json=", 7) == 0) {
+    a->json = arg + 7;
+    return ARG_CONTINUE;
+  }
+  if (strncmp(arg, "--repeat=", 9) == 0) {
+    g_repeat = strtoul(arg + 9, 0, 10);
+    return ARG_CONTINUE;
+  }
+  if (strncmp(arg, "--min-time=", 11) == 0) {
+    g_min_time_ns = strtod(arg + 11, 0) * 1e6;
+    return ARG_CONTINUE;
+  }
+  if (strncmp(arg, "--seconds=", 10) == 0) {
+    g_seconds = strtod(arg + 10, 0);
+    return ARG_CONTINUE;
+  }
+  if (strcmp(arg, "--list") == 0) {
+    a->list = true;
+    return ARG_CONTINUE;
+  }
+  if (strcmp(arg, "--list-tags") == 0) {
+    a->list_tags = true;
+    return ARG_CONTINUE;
+  }
+  if (strcmp(arg, "--quiet") == 0) {
+    g_quiet = true;
+    return ARG_CONTINUE;
+  }
+  if (strcmp(arg, "--peers") == 0) {
+    a->peers = true;
+    return ARG_CONTINUE;
+  }
+  if (strcmp(arg, "--help") == 0 || strcmp(arg, "-h") == 0) {
+    usage();
+    *code = 0;
+    return ARG_DONE;
+  }
+  fprintf(stderr, "bench: unknown flag %s\n", arg);
+  usage();
+  *code = 2;
+  return ARG_DONE;
+}
 
+static int validate_args(struct cli_args const* a) {
   if (g_repeat == 0 || g_repeat > 1000) {
     fprintf(stderr, "bench: --repeat=%zu runs nothing or runs forever\n", g_repeat);
     return 2;
   }
-  if (tags != 0 && !tag_list_valid(tags)) {
-    fprintf(stderr, "bench: unknown tag in %s\n", tags);
+  if (a->tags != 0 && !tag_list_valid(a->tags)) {
+    fprintf(stderr, "bench: unknown tag in %s\n", a->tags);
     return 2;
   }
-  if (not_tags != 0 && !tag_list_valid(not_tags)) {
-    fprintf(stderr, "bench: unknown tag in %s\n", not_tags);
+  if (a->not_tags != 0 && !tag_list_valid(a->not_tags)) {
+    fprintf(stderr, "bench: unknown tag in %s\n", a->not_tags);
     return 2;
   }
-  if (list_tags_flag) {
+  return -1;
+}
+
+static size_t peers_filter(bench_item** selected, size_t count) {
+  static bench_item* paired[BENCH_ITEMS];
+  size_t kept = 0;
+  for (size_t i = 0; i < count; i++) {
+    size_t peers = 0;
+    for (size_t k = 0; k < count; k++) {
+      if (strcmp(selected[k]->name, selected[i]->name) == 0) { peers++; }
+    }
+    if (peers > 1) { paired[kept++] = selected[i]; }
+  }
+  memcpy(selected, paired, kept * sizeof selected[0]);
+  return kept;
+}
+
+static size_t select_items(struct cli_args const* a, bench_item** selected) {
+  size_t count = 0;
+  for (size_t i = 0; i < g_item_count; i++) {
+    bench_item* item = g_items[i];
+    if (a->tags != 0 && !is_star(a->tags) && !tag_list_holds(a->tags, item->tags)) { continue; }
+    if (a->not_tags != 0 && tag_list_holds(a->not_tags, item->tags)) { continue; }
+    if (!name_selected(item->name, a->filter)) { continue; }
+    selected[count++] = item;
+  }
+  return a->peers ? peers_filter(selected, count) : count;
+}
+
+static int list_selected(bench_item* const* selected, size_t count) {
+  for (size_t i = 0; i < count; i++) {
+    printf("%-14s %-12s %s\n", selected[i]->impl, selected[i]->tags, selected[i]->name);
+  }
+  if (count == 0) {
+    fprintf(stderr, "bench: no benchmark matched\n");
+    return 2;
+  }
+  return 0;
+}
+
+static void run_all(bench_result* results, bench_item* const* selected, size_t count) {
+  for (size_t i = 0; i < count; i++) {
+    results[i].item = selected[i];
+    if (selected[i]->kind == BENCH_ITER) { results[i].iters = scale_iters(&results[i]); }
+  }
+  for (size_t rep = 0; rep < g_repeat; rep++) {
+    for (size_t i = 0; i < count; i++) {
+      if (selected[i]->kind == BENCH_ITER) {
+        run_iter(&results[i]);
+      } else {
+        run_rate(&results[i]);
+      }
+    }
+  }
+  for (size_t i = 0; i < count; i++) {
+    if (g_quiet) { continue; }
+    print_result(&results[i]);
+    fflush(stdout);
+  }
+}
+
+int bench_main(int argc, char* argv[]) {
+  struct cli_args a = {};
+  for (int i = 1; i < argc; i++) {
+    int code = 0;
+    if (read_arg(&a, argv[i], &code) == ARG_DONE) { return code; }
+  }
+
+  int const checked = validate_args(&a);
+  if (checked >= 0) { return checked; }
+  if (a.list_tags) {
     list_tags();
     return 0;
   }
@@ -629,39 +741,8 @@ int bench_main(int argc, char* argv[]) {
   qsort(g_items, g_item_count, sizeof g_items[0], compare_items);
 
   static bench_item* selected[BENCH_ITEMS];
-  size_t count = 0;
-  for (size_t i = 0; i < g_item_count; i++) {
-    bench_item* item = g_items[i];
-    if (tags != 0 && !is_star(tags) && !tag_list_holds(tags, item->tags)) { continue; }
-    if (not_tags != 0 && tag_list_holds(not_tags, item->tags)) { continue; }
-    if (!name_selected(item->name, filter)) { continue; }
-    selected[count++] = item;
-  }
-
-  if (peers_only) {
-    static bench_item* paired[BENCH_ITEMS];
-    size_t kept = 0;
-    for (size_t i = 0; i < count; i++) {
-      size_t peers = 0;
-      for (size_t k = 0; k < count; k++) {
-        if (strcmp(selected[k]->name, selected[i]->name) == 0) { peers++; }
-      }
-      if (peers > 1) { paired[kept++] = selected[i]; }
-    }
-    memcpy(selected, paired, kept * sizeof selected[0]);
-    count = kept;
-  }
-
-  if (list) {
-    for (size_t i = 0; i < count; i++) {
-      printf("%-14s %-12s %s\n", selected[i]->impl, selected[i]->tags, selected[i]->name);
-    }
-    if (count == 0) {
-      fprintf(stderr, "bench: no benchmark matched\n");
-      return 2;
-    }
-    return 0;
-  }
+  size_t const count = select_items(&a, selected);
+  if (a.list) { return list_selected(selected, count); }
   if (count == 0) {
     fprintf(stderr, "bench: no benchmark matched\n");
     return 2;
@@ -681,28 +762,10 @@ int bench_main(int argc, char* argv[]) {
     fprintf(stderr, "bench: out of memory\n");
     return 2;
   }
-  for (size_t i = 0; i < count; i++) {
-    results[i].item = selected[i];
-    if (selected[i]->kind == BENCH_ITER) { results[i].iters = scale_iters(&results[i]); }
-  }
-  for (size_t rep = 0; rep < g_repeat; rep++) {
-    for (size_t i = 0; i < count; i++) {
-      if (selected[i]->kind == BENCH_ITER) {
-        run_iter(&results[i]);
-      } else {
-        run_rate(&results[i]);
-      }
-    }
-  }
-  for (size_t i = 0; i < count; i++) {
-    if (!g_quiet) {
-      print_result(&results[i]);
-      fflush(stdout);
-    }
-  }
+  run_all(results, selected, count);
 
   print_compare(results, count);
-  if (json != 0) { write_json(json, results, count); }
+  if (a.json != 0) { write_json(a.json, results, count); }
   for (size_t i = 0; i < count; i++) { free(results[i].samples); }
   free(results);
 

@@ -77,6 +77,95 @@ static bool send_reply(cttp_socket sock, unsigned status, cttp_str body, bool ke
   return send_all(sock, parts, body.len > 0 ? 2 : 1);
 }
 
+enum head_read {
+  HEAD_BAD,
+  HEAD_CLOSED,
+  HEAD_READY
+};
+
+static enum head_read read_head(
+  cttp_socket sock,
+  char* in,
+  size_t cap,
+  size_t* have,
+  cttp_req* req,
+  cttp_header* fields,
+  cttp_result* out
+) {
+  req->fields = fields;
+  req->field_cap = 32;
+  cttp_result r = cttp_req_parse(req, in, *have);
+  while (r == CTTP_NEED_MORE && *have < cap) {
+    if (!read_more(sock, in, have, cap)) return HEAD_CLOSED;
+    r = cttp_req_parse(req, in, *have);
+  }
+  *out = r;
+  return r == CTTP_OK ? HEAD_READY : HEAD_BAD;
+}
+
+enum body_read {
+  BODY_BAD,
+  BODY_CLOSED,
+  BODY_DONE
+};
+
+static enum body_read drain_body(
+  cttp_socket sock,
+  char* in,
+  size_t cap,
+  size_t* have,
+  cttp_req const* req,
+  size_t* pos,
+  uint64_t* body_bytes,
+  cttp_result* out
+) {
+  cttp_body_decoder dec;
+  cttp_body_init(&dec, &req->body);
+  *pos = req->head_len;
+  *body_bytes = 0;
+  cttp_result r = CTTP_OK;
+  while (r != CTTP_EDONE) {
+    cttp_str span;
+    size_t used = 0;
+    r = cttp_body_next(&dec, in + *pos, *have - *pos, &used, &span);
+    *pos += used;
+    if (r == CTTP_OK) {
+      *body_bytes += span.len;
+      continue;
+    }
+    if (r != CTTP_NEED_MORE) break;
+    if (*have == cap) {
+      *out = CTTP_ELIMIT;
+      return BODY_BAD;
+    }
+    if (!read_more(sock, in, have, cap)) return BODY_CLOSED;
+  }
+  *out = r;
+  return r == CTTP_EDONE ? BODY_DONE : BODY_BAD;
+}
+
+static int echo_info(cttp_req const* req, uint64_t body_bytes, char* info, size_t cap) {
+  int n = snprintf(
+    info,
+    cap,
+    "%.*s %.*s (%llu body bytes)\n",
+    (int)req->token.len,
+    req->token.data,
+    (int)req->path.len,
+    req->path.data,
+    (unsigned long long)body_bytes
+  );
+  if (n < 0 || (size_t)n >= cap) return -1;
+  return n;
+}
+
+static bool send_continue(cttp_socket sock, cttp_req const* req) {
+  if ((req->flags & CTTP_F_CONTINUE) == 0) return true;
+  static char const CONTINUE[] = "HTTP/1.1 100 Continue\r\n\r\n";
+  cttp_str go = {CONTINUE, sizeof CONTINUE - 1};
+  return send_all(sock, &go, 1);
+}
+
 static void serve(cttp_socket sock) {
   char in[CTTP_HEAD_BYTES_DEFAULT];
   size_t have = 0;
@@ -84,64 +173,28 @@ static void serve(cttp_socket sock) {
   for (;;) {
     cttp_req req;
     cttp_header fields[32];
-    req.fields = fields;
-    req.field_cap = 32;
-
-    cttp_result r = cttp_req_parse(&req, in, have);
-    while (r == CTTP_NEED_MORE && have < sizeof in) {
-      if (!read_more(sock, in, &have, sizeof in)) return;
-      r = cttp_req_parse(&req, in, have);
-    }
-    if (r != CTTP_OK) {
-      (void)send_reply(sock, r == CTTP_ELIMIT ? 431u : ECHO_STATUS_BAD_REQUEST, CTTP_NIL, false);
+    cttp_result r = CTTP_OK;
+    enum head_read head = read_head(sock, in, sizeof in, &have, &req, fields, &r);
+    if (head == HEAD_CLOSED) return;
+    if (head == HEAD_BAD) {
+      (void)send_reply(sock, r == CTTP_ELIMIT ? 431U : ECHO_STATUS_BAD_REQUEST, CTTP_NIL, false);
       return;
     }
 
-    if (req.flags & CTTP_F_CONTINUE) {
-      static char const CONTINUE[] = "HTTP/1.1 100 Continue\r\n\r\n";
-      cttp_str go = {CONTINUE, sizeof CONTINUE - 1};
-      if (!send_all(sock, &go, 1)) return;
-    }
+    if (!send_continue(sock, &req)) return;
 
-    cttp_body_decoder dec;
-    cttp_body_init(&dec, &req.body);
-
-    size_t pos = req.head_len;
+    size_t pos = 0;
     uint64_t body_bytes = 0;
-    r = CTTP_OK;
-    while (r != CTTP_EDONE) {
-      cttp_str span;
-      size_t used = 0;
-      r = cttp_body_next(&dec, in + pos, have - pos, &used, &span);
-      pos += used;
-      if (r == CTTP_OK) {
-        body_bytes += span.len;
-        continue;
-      }
-      if (r != CTTP_NEED_MORE) break;
-      if (have == sizeof in) {
-        (void)send_reply(sock, 413, CTTP_NIL, false);
-        return;
-      }
-      if (!read_more(sock, in, &have, sizeof in)) return;
-    }
-    if (r != CTTP_EDONE) {
-      (void)send_reply(sock, r == CTTP_ELIMIT ? 413u : ECHO_STATUS_BAD_REQUEST, CTTP_NIL, false);
+    enum body_read body = drain_body(sock, in, sizeof in, &have, &req, &pos, &body_bytes, &r);
+    if (body == BODY_CLOSED) return;
+    if (body == BODY_BAD) {
+      (void)send_reply(sock, r == CTTP_ELIMIT ? 413U : ECHO_STATUS_BAD_REQUEST, CTTP_NIL, false);
       return;
     }
 
     char info[192];
-    int n = snprintf(
-      info,
-      sizeof info,
-      "%.*s %.*s (%llu body bytes)\n",
-      (int)req.token.len,
-      req.token.data,
-      (int)req.path.len,
-      req.path.data,
-      (unsigned long long)body_bytes
-    );
-    if (n < 0 || (size_t)n >= sizeof info) {
+    int const n = echo_info(&req, body_bytes, info, sizeof info);
+    if (n < 0) {
       (void)send_reply(sock, 414, CTTP_NIL, false);
       return;
     }
@@ -157,7 +210,7 @@ static void serve(cttp_socket sock) {
 
 int main(int argc, char** argv) {
   unsigned short port = 8081;
-  if (argc > 1) port = (unsigned short)atoi(argv[1]);
+  if (argc > 1) port = (unsigned short)strtol(argv[1], CTTP_NULL, 10);
 
   if (!cttp_net_init()) {
     fprintf(stderr, "echo_server: cannot start the socket layer\n");

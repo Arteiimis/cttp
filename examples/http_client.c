@@ -168,7 +168,7 @@ static bool parse_url(
     unsigned value = 0;
     for (char const* p = colon + 1; p < at + authority; p++) {
       if (*p < '0' || *p > '9') return false;
-      value = value * 10u + (unsigned)(*p - '0');
+      value = (value * 10U) + (unsigned)(*p - '0');
     }
     *port = (unsigned short)value;
   }
@@ -181,62 +181,51 @@ static bool parse_url(
   return true;
 }
 
-int main(int argc, char** argv) {
-  char const* url = CTTP_NULL;
-  char const* ca_path = CTTP_NULL;
-  char const* proxy_text = CTTP_NULL;
-  bool insecure = false;
+struct options {
+  char const* url;
+  char const* ca_path;
+  char const* proxy_text;
+  bool insecure;
+};
+
+static bool read_options(struct options* o, int argc, char** argv) {
   for (int i = 1; i < argc; i++) {
     if (strcmp(argv[i], "--ca") == 0 && i + 1 < argc) {
-      ca_path = argv[++i];
+      o->ca_path = argv[++i];
     } else if (strcmp(argv[i], "--insecure") == 0) {
-      insecure = true;
+      o->insecure = true;
     } else if (strcmp(argv[i], "--proxy") == 0 && i + 1 < argc) {
-      proxy_text = argv[++i];
+      o->proxy_text = argv[++i];
     } else {
-      url = argv[i];
+      o->url = argv[i];
     }
   }
-  if (!url) {
+  if (!o->url) {
     fprintf(stderr, "usage: http_client <url> [--ca <pem>] [--insecure] [--proxy <host:port>]\n");
-    return 2;
+    return false;
   }
+  return true;
+}
 
-  bool secure = false;
-  char host[256];
-  char path[1024];
-  unsigned short port = 0;
-  if (!parse_url(url, &secure, host, sizeof host, &port, path, sizeof path)) {
-    fprintf(stderr, "cttp: %s is not an http or https URL\n", url);
-    return 2;
+static bool open_tls(bool secure, bool insecure, char const* ca_path, cttp_tls** out) {
+  *out = CTTP_NULL;
+  if (!secure) return true;
+  cttp_tls_attach();
+  cttp_tls_config tcfg = {
+    .role = CTTP_TLS_CLIENT,
+    .insecure = insecure,
+    .ca = ca_path ? read_file(ca_path) : CTTP_NIL,
+    .alpn = (cttp_str[]){CTTP_LIT("http/1.1")},
+    .alpn_count = 1,
+  };
+  if (cttp_tls_open(out, &tcfg) != CTTP_OK) {
+    fprintf(stderr, "cttp: cannot build a TLS context\n");
+    return false;
   }
+  return true;
+}
 
-  cttp_ip proxy = {};
-  if (proxy_text) {
-    cttp_ip parsed;
-    if (cttp_net_ip(cttp_s(proxy_text), 3128, &parsed) != CTTP_OK || parsed.port != 3128) {
-      fprintf(stderr, "cttp: --proxy takes an address, for example 127.0.0.1:3128\n");
-      return 2;
-    }
-    proxy = parsed;
-  }
-
-  cttp_tls* tls = CTTP_NULL;
-  if (secure) {
-    cttp_tls_attach();
-    cttp_tls_config tcfg = {
-      .role = CTTP_TLS_CLIENT,
-      .insecure = insecure,
-      .ca = ca_path ? read_file(ca_path) : CTTP_NIL,
-      .alpn = (cttp_str[]){CTTP_LIT("http/1.1")},
-      .alpn_count = 1,
-    };
-    if (cttp_tls_open(&tls, &tcfg) != CTTP_OK) {
-      fprintf(stderr, "cttp: cannot build a TLS context\n");
-      return 1;
-    }
-  }
-
+static bool open_client(cttp_tls* tls, cttp_ip proxy, cttp_client** out) {
   cttp_client_config cfg = {
     .handler = {.on_response = on_response, .on_body = on_body, .on_finish = on_finish},
     .resolve = {.ctx = CTTP_NULL, .lookup = resolve},
@@ -244,58 +233,76 @@ int main(int argc, char** argv) {
     .proxy = proxy,
     .max_conns = 2,
   };
-  cttp_client* cli = CTTP_NULL;
-  if (cttp_client_open(&cli, &cfg) != CTTP_OK) {
+  if (cttp_client_open(out, &cfg) != CTTP_OK) {
     fprintf(stderr, "cttp: cannot start a client\n");
-    cttp_tls_close(tls);
-    return 1;
+    return false;
   }
+  return true;
+}
 
-  char authority[300];
-  (void)snprintf(authority, sizeof authority, "%s:%u", host, (unsigned)port);
-  struct fetch first = {};
-  cttp_message get = {
+static bool parse_proxy(char const* text, cttp_ip* proxy) {
+  if (!text) return true;
+  cttp_ip parsed;
+  if (cttp_net_ip(cttp_s(text), 3128, &parsed) != CTTP_OK || parsed.port != 3128) {
+    fprintf(stderr, "cttp: --proxy takes an address, for example 127.0.0.1:3128\n");
+    return false;
+  }
+  *proxy = parsed;
+  return true;
+}
+
+static cttp_message get_message(char const* target, size_t target_len, char const* authority) {
+  cttp_message msg = {
     .head = {
       .method = CTTP_M_GET,
-      .target = {.data = path, .len = strlen(path)},
+      .target = {.data = target, .len = target_len},
       .authority = {.data = authority, .len = strlen(authority)}
     },
   };
-  if (!run_call(cli, &get, &first)) {
+  return msg;
+}
+
+static bool fetch_first(
+  cttp_client* cli,
+  char const* url,
+  char const* path,
+  char const* authority,
+  struct fetch* first
+) {
+  cttp_message get = get_message(path, strlen(path), authority);
+  if (!run_call(cli, &get, first)) {
     fprintf(stderr, "cttp: %s did not answer\n", url);
-    cttp_client_close(cli);
-    cttp_tls_close(tls);
-    return 1;
+    return false;
   }
-  cttp_str how = cttp_result_name(first.result);
+  cttp_str how = cttp_result_name(first->result);
   printf(
     "GET %s -> %u, %zu body bytes, %.*s\n",
     url,
-    first.status,
-    first.body_len,
+    first->status,
+    first->body_len,
     (int)how.len,
     how.data
   );
+  return true;
+}
 
-  if (first.status / 100 == 3 && first.location_len > 0 && first.location[0] == '/') {
-    char target[256];
-    size_t len = first.location_len < sizeof target - 1 ? first.location_len : sizeof target - 1;
-    memcpy(target, first.location, len);
-    target[len] = '\0';
-    struct fetch moved = {};
-    cttp_message follow = {
-      .head = {
-        .method = CTTP_M_GET,
-        .target = {.data = target, .len = len},
-        .authority = {.data = authority, .len = strlen(authority)}
-      },
-    };
-    if (run_call(cli, &follow, &moved)) {
-      printf("GET %s -> %u, %zu body bytes\n", target, moved.status, moved.body_len);
-    }
+static void follow_redirect(cttp_client* cli, char const* authority, struct fetch const* first) {
+  bool const moved_on = first->status / 100 == 3 && first->location_len > 0;
+  if (!moved_on || first->location[0] != '/') return;
+  char target[256];
+  size_t const len =
+    first->location_len < sizeof target - 1 ? first->location_len : sizeof target - 1;
+  memcpy(target, first->location, len);
+  target[len] = '\0';
+  struct fetch moved = {};
+  cttp_message follow = get_message(target, len, authority);
+  if (run_call(cli, &follow, &moved)) {
+    printf("GET %s -> %u, %zu body bytes\n", target, moved.status, moved.body_len);
   }
+}
 
-  struct upload up = {.left = 64u * 1024u};
+static void post_upload(cttp_client* cli, char const* authority) {
+  struct upload up = {.left = (size_t)64U * 1024U};
   struct fetch sent = {};
   cttp_message put = {
     .head = {
@@ -306,16 +313,52 @@ int main(int argc, char** argv) {
     },
     .source = {.ctx = &up, .read = upload_read},
   };
-  if (run_call(cli, &put, &sent)) {
-    cttp_str sent_state = cttp_result_name(sent.result);
-    printf(
-      "POST /upload -> %u, %zu body bytes, %.*s\n",
-      sent.status,
-      sent.body_len,
-      (int)sent_state.len,
-      sent_state.data
-    );
+  if (!run_call(cli, &put, &sent)) return;
+  cttp_str state = cttp_result_name(sent.result);
+  printf(
+    "POST /upload -> %u, %zu body bytes, %.*s\n",
+    sent.status,
+    sent.body_len,
+    (int)state.len,
+    state.data
+  );
+}
+
+int main(int argc, char** argv) {
+  struct options o = {};
+  if (!read_options(&o, argc, argv)) return 2;
+
+  bool secure = false;
+  char host[256];
+  char path[1024];
+  unsigned short port = 0;
+  if (!parse_url(o.url, &secure, host, sizeof host, &port, path, sizeof path)) {
+    fprintf(stderr, "cttp: %s is not an http or https URL\n", o.url);
+    return 2;
   }
+
+  cttp_ip proxy = {};
+  if (!parse_proxy(o.proxy_text, &proxy)) return 2;
+
+  cttp_tls* tls = CTTP_NULL;
+  if (!open_tls(secure, o.insecure, o.ca_path, &tls)) return 1;
+
+  cttp_client* cli = CTTP_NULL;
+  if (!open_client(tls, proxy, &cli)) {
+    cttp_tls_close(tls);
+    return 1;
+  }
+
+  char authority[300];
+  (void)snprintf(authority, sizeof authority, "%s:%u", host, (unsigned)port);
+  struct fetch first = {};
+  if (!fetch_first(cli, o.url, path, authority, &first)) {
+    cttp_client_close(cli);
+    cttp_tls_close(tls);
+    return 1;
+  }
+  follow_redirect(cli, authority, &first);
+  post_upload(cli, authority);
 
   printf("connections still open: %zu\n", cttp_client_conns(cli));
   cttp_client_close(cli);

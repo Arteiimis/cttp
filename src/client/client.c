@@ -121,6 +121,43 @@ static bool queue_push(cttp_client* cli, cttp_call* call) {
   return true;
 }
 
+static bool authority_host(cttp_str authority, char* host, size_t* host_len, size_t* at) {
+  size_t n = 0;
+  if (authority.data[0] == '[') {
+    size_t i = 1;
+    while (i < authority.len && authority.data[i] != ']') { host[n++] = authority.data[i++]; }
+    if (i >= authority.len) return false;
+    *host_len = n;
+    *at = i + 1;
+    return true;
+  }
+  size_t colon = authority.len;
+  for (size_t i = 0; i < authority.len; i++) {
+    if (authority.data[i] == ':') colon = i;
+  }
+  if (colon == 0) return false;
+  for (size_t i = 0; i < colon; i++) host[n++] = authority.data[i];
+  *host_len = n;
+  *at = colon;
+  return true;
+}
+
+static bool authority_port(cttp_str authority, size_t at, unsigned short* port) {
+  if (at == authority.len) return true;
+  if (authority.data[at] != ':') return false;
+  at++;
+  if (at == authority.len) return false;
+  unsigned value = 0;
+  for (size_t i = at; i < authority.len; i++) {
+    char ch = authority.data[i];
+    if (ch < '0' || ch > '9') return false;
+    value = (value * 10U) + (unsigned)(ch - '0');
+    if (value > 65535U) return false;
+  }
+  *port = (unsigned short)value;
+  return true;
+}
+
 static bool split_authority(
   cttp_str authority,
   char* host,
@@ -131,36 +168,9 @@ static bool split_authority(
 ) {
   if (authority.len == 0 || authority.len >= cap) return false;
   size_t at = 0;
-  size_t n = 0;
-  if (authority.data[0] == '[') {
-    at = 1;
-    while (at < authority.len && authority.data[at] != ']') { host[n++] = authority.data[at++]; }
-    if (at >= authority.len) return false;
-    at++;
-  } else {
-    size_t colon = authority.len;
-    for (size_t i = 0; i < authority.len; i++) {
-      if (authority.data[i] == ':') colon = i;
-    }
-    if (colon == 0) return false;
-    for (size_t i = 0; i < colon; i++) host[n++] = authority.data[i];
-    at = colon;
-  }
-  *host_len = n;
+  if (!authority_host(authority, host, host_len, &at)) return false;
   *port = fallback;
-  if (at == authority.len) return true;
-  if (authority.data[at] != ':') return false;
-  at++;
-  if (at == authority.len) return false;
-  unsigned value = 0;
-  for (size_t i = at; i < authority.len; i++) {
-    char ch = authority.data[i];
-    if (ch < '0' || ch > '9') return false;
-    value = value * 10u + (unsigned)(ch - '0');
-    if (value > 65535u) return false;
-  }
-  *port = (unsigned short)value;
-  return true;
+  return authority_port(authority, at, port);
 }
 
 static void conn_close(cttp_client* cli, ct_conn* c);
@@ -189,17 +199,21 @@ static void conn_done(cttp_client* cli, ct_conn* c, bool reusable) {
   c->deadline = cttp_net_ms() + cli->cfg.idle_ms;
 }
 
-static void call_finish(cttp_client* cli, cttp_call* call, cttp_result result) {
-  if (!call || call->done) return;
+static void call_report(cttp_client* cli, cttp_call* call, cttp_result result) {
   call->done = true;
   call->result = result;
-  ct_conn* c = call->conn;
-  if (c) c->call = CTTP_NULL;
   if (cli->cfg.handler.on_finish) cli->cfg.handler.on_finish(cli->cfg.handler.user, call);
   call->conn = CTTP_NULL;
-  if (c) conn_done(cli, c, result == CTTP_OK && c->keep);
   free(call->body_copy);
   free(call);
+}
+
+static void call_finish(cttp_client* cli, cttp_call* call, cttp_result result) {
+  if (!call || call->done) return;
+  ct_conn* c = call->conn;
+  if (c) c->call = CTTP_NULL;
+  call_report(cli, call, result);
+  if (c) conn_done(cli, c, result == CTTP_OK && c->keep);
 }
 
 static void conn_close(cttp_client* cli, ct_conn* c) {
@@ -218,7 +232,7 @@ static void conn_close(cttp_client* cli, ct_conn* c) {
   c->head_written = false;
   c->request_done = false;
   cli->nconns--;
-  if (call && !call->done) { call_finish(cli, call, CTTP_ECLOSED); }
+  if (call && !call->done) { call_report(cli, call, CTTP_ECLOSED); }
 }
 
 static void conn_fail(cttp_client* cli, ct_conn* c, cttp_result result) {
@@ -423,45 +437,76 @@ static bool request_body(cttp_client* cli, ct_conn* c) {
   return true;
 }
 
+enum src_pull {
+  SRC_STALE,
+  SRC_BLOCKED,
+  SRC_FAILED,
+  SRC_DATA
+};
+
+static enum src_pull request_pull(
+  cttp_client* cli,
+  ct_conn* c,
+  cttp_call* call,
+  unsigned gen,
+  char* scratch,
+  size_t cap,
+  size_t* n,
+  cttp_result* out
+) {
+  cttp_result r = call->msg.source.read(call->msg.source.ctx, scratch, cap, n);
+  if (c->gen != gen) return SRC_STALE;
+  if (r == CTTP_NEED_MORE || (r == CTTP_OK && *n == 0)) {
+    bool first = !c->waiting;
+    c->waiting = true;
+    if (first) c->deadline = cttp_net_ms() + call->write_ms;
+    return SRC_BLOCKED;
+  }
+  if (r != CTTP_OK && r != CTTP_EDONE) {
+    conn_fail(cli, c, r);
+    return SRC_FAILED;
+  }
+  if (*n > cap || (r == CTTP_EDONE && *n != 0)) {
+    conn_fail(cli, c, CTTP_EPROTO);
+    return SRC_FAILED;
+  }
+  c->waiting = false;
+  c->deadline = cttp_net_ms() + call->write_ms;
+  *out = r;
+  return SRC_DATA;
+}
+
+static bool
+request_put_chunk(cttp_client* cli, ct_conn* c, char const* data, size_t n, cttp_result r) {
+  cttp_writer w;
+  cttp_writer_init(&w, c->out + c->out_len, c->out_cap - c->out_len);
+  bool ok = false;
+  if (r == CTTP_EDONE) {
+    ok = cttp_put_last_chunk(&w);
+  } else {
+    ok = cttp_put_chunk(&w, view(data, n));
+  }
+  if (!ok) {
+    conn_fail(cli, c, CTTP_ELIMIT);
+    return false;
+  }
+  c->out_len += cttp_writer_len(&w);
+  return true;
+}
+
 static bool request_source(cttp_client* cli, ct_conn* c) {
-  unsigned gen = c->gen;
+  unsigned const gen = c->gen;
   cttp_call* call = c->call;
   char scratch[CT_SOURCE_CHUNK];
   while (c->out_cap - c->out_len > 64) {
     size_t cap = c->out_cap - c->out_len - 32;
     if (cap > sizeof scratch) cap = sizeof scratch;
     size_t n = 0;
-    cttp_result r = call->msg.source.read(call->msg.source.ctx, scratch, cap, &n);
-    if (c->gen != gen) return false;
-    if (r == CTTP_NEED_MORE || (r == CTTP_OK && n == 0)) {
-      bool first = !c->waiting;
-      c->waiting = true;
-      if (first) c->deadline = cttp_net_ms() + call->write_ms;
-      return true;
-    }
-    if (r != CTTP_OK && r != CTTP_EDONE) {
-      conn_fail(cli, c, r);
-      return false;
-    }
-    if (n > cap || (r == CTTP_EDONE && n != 0)) {
-      conn_fail(cli, c, CTTP_EPROTO);
-      return false;
-    }
-    c->waiting = false;
-    c->deadline = cttp_net_ms() + call->write_ms;
-    cttp_writer w;
-    cttp_writer_init(&w, c->out + c->out_len, c->out_cap - c->out_len);
-    bool ok;
-    if (r == CTTP_EDONE) {
-      ok = cttp_put_last_chunk(&w);
-    } else {
-      ok = cttp_put_chunk(&w, view(scratch, n));
-    }
-    if (!ok) {
-      conn_fail(cli, c, CTTP_ELIMIT);
-      return false;
-    }
-    c->out_len += cttp_writer_len(&w);
+    cttp_result r = CTTP_OK;
+    enum src_pull pull = request_pull(cli, c, call, gen, scratch, cap, &n, &r);
+    if (pull == SRC_STALE || pull == SRC_FAILED) return false;
+    if (pull == SRC_BLOCKED) return true;
+    if (!request_put_chunk(cli, c, scratch, n, r)) return false;
     if (r == CTTP_EDONE) {
       c->request_done = true;
       return true;
@@ -537,6 +582,47 @@ static bool conn_body(cttp_client* cli, ct_conn* c) {
   return true;
 }
 
+enum head {
+  HEAD_FAILED,
+  HEAD_WAIT,
+  HEAD_PARSED
+};
+
+static enum head head_parse(cttp_client* cli, ct_conn* c) {
+  c->res.fields = c->fields;
+  c->res.field_cap = cli->cfg.max_fields;
+  for (;;) {
+    if (c->have == c->start) return HEAD_WAIT;
+    cttp_result r = cttp_res_parse(&c->res, c->buf + c->start, c->have - c->start);
+    if (r == CTTP_NEED_MORE) return HEAD_WAIT;
+    if (r != CTTP_OK) {
+      conn_fail(cli, c, r == CTTP_ELIMIT ? CTTP_ELIMIT : CTTP_EPROTO);
+      return HEAD_FAILED;
+    }
+    if (c->res.status >= 200) return HEAD_PARSED;
+    c->start += c->res.head_len;
+  }
+}
+
+static bool head_body(cttp_client* cli, ct_conn* c, cttp_call* call, unsigned gen) {
+  bool const bodyless = !cttp_status_body(c->res.status) || call->msg.head.method == CTTP_M_HEAD;
+  if (call->msg.head.method == CTTP_M_HEAD) cttp_res_skip_body(&c->res);
+  c->keep = (c->res.flags & CTTP_F_KEEP_ALIVE) != 0;
+  if (cli->cfg.handler.on_response) {
+    cli->cfg.handler.on_response(cli->cfg.handler.user, call);
+    if (c->gen != gen) return false;
+  }
+  c->state = CT_CONN_BODY;
+  if (bodyless) {
+    c->start += c->res.head_len;
+    c->body_at = c->start;
+    return finish_body(cli, c);
+  }
+  cttp_body_init(&c->dec, &c->res.body);
+  c->body_at = c->start + c->res.head_len;
+  return conn_body(cli, c);
+}
+
 static bool conn_head(cttp_client* cli, ct_conn* c) {
   unsigned gen = c->gen;
   cttp_call* call = c->call;
@@ -553,37 +639,11 @@ static bool conn_head(cttp_client* cli, ct_conn* c) {
     call->flushed = true;
     c->deadline = cttp_net_ms() + call->read_ms;
   }
-  if (c->have == c->start) return true;
 
-  c->res.fields = c->fields;
-  c->res.field_cap = cli->cfg.max_fields;
-  cttp_result r = cttp_res_parse(&c->res, c->buf + c->start, c->have - c->start);
-  if (r == CTTP_NEED_MORE) return true;
-  if (r != CTTP_OK) {
-    conn_fail(cli, c, r == CTTP_ELIMIT ? CTTP_ELIMIT : CTTP_EPROTO);
-    return false;
-  }
-  if (c->res.status < 200) {
-    c->start += c->res.head_len;
-    return conn_head(cli, c);
-  }
-
-  bool bodyless = !cttp_status_body(c->res.status) || call->msg.head.method == CTTP_M_HEAD;
-  if (call->msg.head.method == CTTP_M_HEAD) cttp_res_skip_body(&c->res);
-  c->keep = (c->res.flags & CTTP_F_KEEP_ALIVE) != 0;
-  if (cli->cfg.handler.on_response) {
-    cli->cfg.handler.on_response(cli->cfg.handler.user, call);
-    if (c->gen != gen) return false;
-  }
-  c->state = CT_CONN_BODY;
-  if (bodyless) {
-    c->start += c->res.head_len;
-    c->body_at = c->start;
-    return finish_body(cli, c);
-  }
-  cttp_body_init(&c->dec, &c->res.body);
-  c->body_at = c->start + c->res.head_len;
-  return conn_body(cli, c);
+  enum head parsed = head_parse(cli, c);
+  if (parsed == HEAD_FAILED) return false;
+  if (parsed == HEAD_WAIT) return true;
+  return head_body(cli, c, call, gen);
 }
 
 static bool conn_handshake(cttp_client* cli, ct_conn* c) {
@@ -611,8 +671,8 @@ static size_t put_port(char* out, unsigned short port) {
   char digits[5];
   size_t n = 0;
   do {
-    digits[n++] = (char)('0' + (unsigned)(port % 10u));
-    port = (unsigned short)(port / 10u);
+    digits[n++] = (char)('0' + (port % 10U));
+    port = (unsigned short)(port / 10U);
   } while (port != 0);
   for (size_t i = 0; i < n; i++) out[i] = digits[n - 1 - i];
   return n;
@@ -714,8 +774,56 @@ static bool conn_dialed(cttp_client* cli, ct_conn* c) {
   return conn_head(cli, c);
 }
 
+enum resolve {
+  RESOLVE_FAILED,
+  RESOLVE_WAIT,
+  RESOLVE_READY
+};
+
+static enum resolve resolve_addrs(cttp_client* cli, ct_conn* c, unsigned gen) {
+  size_t count = 0;
+  cttp_result r = cli->cfg.resolve.lookup(
+    cli->cfg.resolve.ctx,
+    view(c->host, c->host_len),
+    c->port,
+    c->addrs,
+    CT_ADDRS,
+    &count
+  );
+  if (c->gen != gen) return RESOLVE_FAILED;
+  if (r == CTTP_NEED_MORE) {
+    c->waiting = true;
+    return RESOLVE_WAIT;
+  }
+  if (r != CTTP_OK || count == 0) {
+    conn_fail(cli, c, r == CTTP_OK ? CTTP_EPROTO : r);
+    return RESOLVE_FAILED;
+  }
+  c->waiting = false;
+  c->addr_count = count < CT_ADDRS ? count : CT_ADDRS;
+  c->addr_at = 0;
+  c->deadline = cttp_net_ms() + cli->cfg.connect_ms;
+  return RESOLVE_READY;
+}
+
+static bool connect_addrs(cttp_client* cli, ct_conn* c) {
+  while (c->addr_at < c->addr_count) {
+    cttp_result r = cttp_net_connect(&c->sock, c->addrs[c->addr_at]);
+    if (r == CTTP_OK) return conn_dialed(cli, c);
+    if (r == CTTP_NEED_MORE) {
+      c->dialing = true;
+      c->want_write = true;
+      c->deadline = cttp_net_ms() + cli->cfg.connect_ms;
+      return true;
+    }
+    c->addr_at++;
+  }
+  conn_fail(cli, c, CTTP_EPROTO);
+  return false;
+}
+
 static bool conn_connect(cttp_client* cli, ct_conn* c) {
-  unsigned gen = c->gen;
+  unsigned const gen = c->gen;
   if (c->dialing) {
     if (!c->polled) return true;
     cttp_result r = cttp_net_connected(c->sock);
@@ -738,44 +846,11 @@ static bool conn_connect(cttp_client* cli, ct_conn* c) {
   }
 
   if (c->addr_count == 0) {
-    size_t count = 0;
-    cttp_result r = cli->cfg.resolve.lookup(
-      cli->cfg.resolve.ctx,
-      view(c->host, c->host_len),
-      c->port,
-      c->addrs,
-      CT_ADDRS,
-      &count
-    );
-    if (c->gen != gen) return false;
-    if (r == CTTP_NEED_MORE) {
-      c->waiting = true;
-      return true;
-    }
-    if (r != CTTP_OK || count == 0) {
-      conn_fail(cli, c, r == CTTP_OK ? CTTP_EPROTO : r);
-      return false;
-    }
-    c->waiting = false;
-    c->addr_count = count < CT_ADDRS ? count : CT_ADDRS;
-    c->addr_at = 0;
-    c->deadline = cttp_net_ms() + cli->cfg.connect_ms;
+    enum resolve res = resolve_addrs(cli, c, gen);
+    if (res == RESOLVE_FAILED) return false;
+    if (res == RESOLVE_WAIT) return true;
   }
-
-  while (c->addr_at < c->addr_count) {
-    cttp_result r = cttp_net_connect(&c->sock, c->addrs[c->addr_at]);
-    if (r == CTTP_OK) return conn_dialed(cli, c);
-    if (r == CTTP_NEED_MORE) {
-      c->dialing = true;
-      c->want_write = true;
-      c->deadline = cttp_net_ms() + cli->cfg.connect_ms;
-      return true;
-    }
-    c->addr_at++;
-  }
-
-  conn_fail(cli, c, CTTP_EPROTO);
-  return false;
+  return connect_addrs(cli, c);
 }
 
 static bool conn_advance(cttp_client* cli, ct_conn* c) {
@@ -818,17 +893,16 @@ static void expire(cttp_client* cli) {
   }
 }
 
-bool cttp_client_poll(cttp_client* cli, int timeout_ms) {
-  if (!cli) return false;
-  service(cli);
-
+static void client_advance_all(cttp_client* cli) {
   for (size_t i = 0; i < cli->max_conns; i++) {
     ct_conn* c = &cli->conns[i];
     if (c->state == CT_CONN_FREE) continue;
     c->polled = false;
-    if (!conn_advance(cli, c)) continue;
+    (void)conn_advance(cli, c);
   }
+}
 
+static size_t client_fill(cttp_client* cli) {
   size_t count = 0;
   for (size_t i = 0; i < cli->max_conns; i++) {
     ct_conn* c = &cli->conns[i];
@@ -839,13 +913,10 @@ bool cttp_client_poll(cttp_client* cli, int timeout_ms) {
     cli->slots[count] = i;
     count++;
   }
-  int wait = wait_ms(cli, timeout_ms);
-  int ready = 0;
-  if (count > 0) {
-    ready = cttp_net_poll(cli->pfds, count, wait);
-    if (ready < 0) return false;
-  }
+  return count;
+}
 
+static void client_dispatch(cttp_client* cli, size_t count, int ready) {
   for (size_t k = 0; k < count && ready > 0; k++) {
     if (cli->pfds[k].ready == 0) continue;
     ready--;
@@ -865,7 +936,22 @@ bool cttp_client_poll(cttp_client* cli, int timeout_ms) {
     if (c->state == CT_CONN_FREE) continue;
     (void)conn_advance(cli, c);
   }
+}
 
+bool cttp_client_poll(cttp_client* cli, int timeout_ms) {
+  if (!cli) return false;
+  service(cli);
+
+  client_advance_all(cli);
+  size_t const count = client_fill(cli);
+  int const wait = wait_ms(cli, timeout_ms);
+  int ready = 0;
+  if (count > 0) {
+    ready = cttp_net_poll(cli->pfds, count, wait);
+    if (ready < 0) return false;
+  }
+
+  client_dispatch(cli, count, ready);
   expire(cli);
   service(cli);
   return true;
@@ -967,6 +1053,19 @@ size_t cttp_client_conns(cttp_client const* cli) {
   return cli ? cli->nconns : 0;
 }
 
+static void client_defaults(cttp_client_config* cfg) {
+  if (cfg->max_conns == 0) cfg->max_conns = 4;
+  if (cfg->max_conns > (size_t)CTTP_POLL_MAX) cfg->max_conns = CTTP_POLL_MAX;
+  if (cfg->max_queue == 0) cfg->max_queue = 16;
+  if (cfg->max_header == 0) cfg->max_header = 8192;
+  if (cfg->max_fields == 0) cfg->max_fields = CTTP_HEADERS_DEFAULT;
+  if (cfg->out_cap == 0) cfg->out_cap = 8192;
+  if (cfg->connect_ms == 0) cfg->connect_ms = 15000;
+  if (cfg->idle_ms == 0) cfg->idle_ms = 60000;
+  if (cfg->read_ms == 0) cfg->read_ms = 60000;
+  if (cfg->write_ms == 0) cfg->write_ms = 10000;
+}
+
 cttp_result cttp_client_open(cttp_client** out, cttp_client_config const* cfg) {
   if (!out || !cfg) return CTTP_EINVAL;
   *out = CTTP_NULL;
@@ -975,16 +1074,7 @@ cttp_result cttp_client_open(cttp_client** out, cttp_client_config const* cfg) {
   cttp_client* cli = calloc(1, sizeof *cli);
   if (!cli) return CTTP_ENOSPC;
   cli->cfg = *cfg;
-  if (cli->cfg.max_conns == 0) cli->cfg.max_conns = 4;
-  if (cli->cfg.max_conns > (size_t)CTTP_POLL_MAX) cli->cfg.max_conns = CTTP_POLL_MAX;
-  if (cli->cfg.max_queue == 0) cli->cfg.max_queue = 16;
-  if (cli->cfg.max_header == 0) cli->cfg.max_header = 8192;
-  if (cli->cfg.max_fields == 0) cli->cfg.max_fields = CTTP_HEADERS_DEFAULT;
-  if (cli->cfg.out_cap == 0) cli->cfg.out_cap = 8192;
-  if (cli->cfg.connect_ms == 0) cli->cfg.connect_ms = 15000;
-  if (cli->cfg.idle_ms == 0) cli->cfg.idle_ms = 60000;
-  if (cli->cfg.read_ms == 0) cli->cfg.read_ms = 60000;
-  if (cli->cfg.write_ms == 0) cli->cfg.write_ms = 10000;
+  client_defaults(&cli->cfg);
   cli->max_conns = cli->cfg.max_conns;
   cli->proxy = cli->cfg.proxy;
 
@@ -1039,6 +1129,7 @@ void cttp_client_close(cttp_client* cli) {
     if (cli->conns[i].state != CT_CONN_FREE) conn_close(cli, &cli->conns[i]);
   }
   while (cli->queue_len > 0) {
+    // NOLINTNEXTLINE(clang-analyzer-core.NullDereference): queue_len is only non-zero once open allocated it
     cttp_call* call = cli->queue[0];
     queue_remove_at(cli, 0);
     call_finish(cli, call, CTTP_ECLOSED);

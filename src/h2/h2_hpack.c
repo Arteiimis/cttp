@@ -235,6 +235,84 @@ static bool lookup(cttp_h2_hpack const* hp, uint64_t index, cttp_str* name, cttp
   return table_get(hp, index - (uint64_t)STATIC_COUNT, name, value);
 }
 
+static cttp_result arena_put(char* arena, size_t cap, size_t* used, cttp_str* s) {
+  if (*used > cap || cap - *used < s->len) return CTTP_ELIMIT;
+  memcpy(arena + *used, s->data, s->len);
+  *s = (cttp_str){.data = arena + *used, .len = s->len};
+  *used += s->len;
+  return CTTP_OK;
+}
+
+struct hpack_field {
+  cttp_str name;
+  cttp_str value;
+  bool copy_name;
+  bool copy_value;
+};
+
+static cttp_result
+hpack_indexed(cttp_h2_hpack* hp, cttp_str block, size_t* at, struct hpack_field* f) {
+  uint64_t index = 0;
+  cttp_result r = read_int(block, at, 7, &index);
+  if (r != CTTP_OK) return r;
+  if (!lookup(hp, index, &f->name, &f->value)) return CTTP_EPROTO;
+  f->copy_name = index > (uint64_t)STATIC_COUNT;
+  f->copy_value = f->copy_name;
+  return CTTP_OK;
+}
+
+static cttp_result hpack_resize(cttp_h2_hpack* hp, cttp_str block, size_t* at) {
+  uint64_t size = 0;
+  cttp_result r = read_int(block, at, 5, &size);
+  if (r != CTTP_OK) return r;
+  if (size > hp->limit) return CTTP_EPROTO;
+  hp->cap = (size_t)size;
+  while (hp->size > hp->cap) table_evict(hp);
+  return CTTP_OK;
+}
+
+static cttp_result hpack_literal(
+  cttp_h2_hpack* hp,
+  cttp_str block,
+  size_t* at,
+  char* arena,
+  size_t arena_cap,
+  size_t* arena_used,
+  struct hpack_field* f
+) {
+  unsigned char const byte = (unsigned char)block.data[*at];
+  bool const incremental = (byte & 0xC0) == 0x40;
+  unsigned const prefix = incremental ? 6U : 4U;
+  uint64_t index = 0;
+  cttp_result r = read_int(block, at, prefix, &index);
+  if (r != CTTP_OK) return r;
+
+  bool name_copied = true;
+  if (index == 0) {
+    r = read_string(block, at, arena, arena_cap, arena_used, &f->name, &name_copied);
+    if (r != CTTP_OK) return r;
+  } else {
+    cttp_str ignored = CTTP_NIL;
+    if (!lookup(hp, index, &f->name, &ignored)) return CTTP_EPROTO;
+    f->copy_name = index > (uint64_t)STATIC_COUNT;
+    name_copied = !f->copy_name;
+  }
+
+  bool value_copied = true;
+  r = read_string(block, at, arena, arena_cap, arena_used, &f->value, &value_copied);
+  if (r != CTTP_OK) return r;
+
+  if (f->copy_name) {
+    r = arena_put(arena, arena_cap, arena_used, &f->name);
+    if (r != CTTP_OK) return r;
+    name_copied = true;
+  }
+  if (incremental) table_add(hp, f->name, f->value);
+  f->copy_name = !name_copied;
+  f->copy_value = !value_copied;
+  return CTTP_OK;
+}
+
 cttp_result cttp_h2_hpack_get(cttp_h2_hpack_ctx* ctx) {
   if (!ctx) return CTTP_EINVAL;
   cttp_h2_hpack* hp = ctx->hp;
@@ -250,73 +328,30 @@ cttp_result cttp_h2_hpack_get(cttp_h2_hpack_ctx* ctx) {
   size_t at = 0;
   size_t count = 0;
   while (at < block.len) {
-    unsigned char byte = (unsigned char)block.data[at];
-    cttp_str name = CTTP_NIL;
-    cttp_str value = CTTP_NIL;
-    bool copy_name = false;
-    bool copy_value = false;
-
+    unsigned char const byte = (unsigned char)block.data[at];
+    struct hpack_field f = {};
+    cttp_result r = CTTP_OK;
     if ((byte & 0x80) != 0) {
-      uint64_t index = 0;
-      cttp_result r = read_int(block, &at, 7, &index);
-      if (r != CTTP_OK) return r;
-      if (!lookup(hp, index, &name, &value)) return CTTP_EPROTO;
-      copy_name = index > (uint64_t)STATIC_COUNT;
-      copy_value = copy_name;
+      r = hpack_indexed(hp, block, &at, &f);
     } else if ((byte & 0xE0) == 0x20) {
-      uint64_t size = 0;
-      cttp_result r = read_int(block, &at, 5, &size);
+      r = hpack_resize(hp, block, &at);
       if (r != CTTP_OK) return r;
-      if (size > hp->limit) return CTTP_EPROTO;
-      hp->cap = (size_t)size;
-      while (hp->size > hp->cap) table_evict(hp);
       continue;
     } else {
-      bool incremental = (byte & 0xC0) == 0x40;
-      unsigned prefix = incremental ? 6u : 4u;
-      uint64_t index = 0;
-      cttp_result r = read_int(block, &at, prefix, &index);
-      if (r != CTTP_OK) return r;
-      bool name_copied = true;
-      bool value_copied = true;
-      if (index == 0) {
-        r = read_string(block, &at, arena, arena_cap, arena_used, &name, &name_copied);
-        if (r != CTTP_OK) return r;
-      } else {
-        cttp_str ignored = CTTP_NIL;
-        if (!lookup(hp, index, &name, &ignored)) return CTTP_EPROTO;
-        copy_name = index > (uint64_t)STATIC_COUNT;
-        name_copied = !copy_name;
-      }
-      r = read_string(block, &at, arena, arena_cap, arena_used, &value, &value_copied);
-      if (r != CTTP_OK) return r;
-      if (copy_name) {
-        if (*arena_used > arena_cap || arena_cap - *arena_used < name.len) return CTTP_ELIMIT;
-        memcpy(arena + *arena_used, name.data, name.len);
-        name = (cttp_str){.data = arena + *arena_used, .len = name.len};
-        *arena_used += name.len;
-        copy_name = false;
-        name_copied = true;
-      }
-      if (incremental) table_add(hp, name, value);
-      copy_name = !name_copied;
-      copy_value = !value_copied;
+      r = hpack_literal(hp, block, &at, arena, arena_cap, arena_used, &f);
     }
+    if (r != CTTP_OK) return r;
 
     if (count == field_cap) return CTTP_ELIMIT;
-    if (copy_name) {
-      if (*arena_used > arena_cap || arena_cap - *arena_used < name.len) return CTTP_ELIMIT;
-      memcpy(arena + *arena_used, name.data, name.len);
-      name = (cttp_str){.data = arena + *arena_used, .len = name.len};
-      *arena_used += name.len;
+    if (f.copy_name) {
+      r = arena_put(arena, arena_cap, arena_used, &f.name);
+      if (r != CTTP_OK) return r;
     }
-    if (copy_value) {
-      if (*arena_used > arena_cap || arena_cap - *arena_used < value.len) return CTTP_ELIMIT;
-      memcpy(arena + *arena_used, value.data, value.len);
-      value = (cttp_str){.data = arena + *arena_used, .len = value.len};
-      *arena_used += value.len;
+    if (f.copy_value) {
+      r = arena_put(arena, arena_cap, arena_used, &f.value);
+      if (r != CTTP_OK) return r;
     }
-    fields[count++] = (cttp_header){.name = name, .value = value};
+    fields[count++] = (cttp_header){.name = f.name, .value = f.value};
   }
   *field_count = count;
   return CTTP_OK;

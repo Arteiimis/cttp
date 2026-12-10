@@ -177,71 +177,104 @@ static bool conn_body_complete(struct cttp_conn const* c) {
   return c->req.body.kind == CTTP_BODY_LENGTH && c->req.body.len == 0;
 }
 
+enum pull {
+  PULL_BLOCKED,
+  PULL_FAILED,
+  PULL_DATA
+};
+
+static enum pull
+source_pull(struct cttp_conn* c, char* scratch, size_t cap, size_t* n, bool* last) {
+  cttp_result r = c->src.read(c->src.ctx, scratch, cap, n);
+  if (r == CTTP_NEED_MORE || (r == CTTP_OK && *n == 0)) {
+    c->src_waiting = true;
+    return PULL_BLOCKED;
+  }
+  if (r != CTTP_OK && r != CTTP_EDONE) return PULL_FAILED;
+  if (*n > cap || (r == CTTP_EDONE && *n != 0)) return PULL_FAILED;
+  c->src_waiting = false;
+  *last = r == CTTP_EDONE;
+  return PULL_DATA;
+}
+
+static bool
+conn_emit_chunk(struct cttp_conn* c, char const* data, size_t n, bool last, size_t space) {
+  conn_reply* reply = &c->replies[c->reply_count - 1];
+  cttp_writer w;
+  cttp_writer_init(&w, c->out + c->out_len, space);
+  bool ok = false;
+  if (last) {
+    ok = cttp_put_last_chunk(&w);
+  } else {
+    ok = cttp_put_chunk(&w, (cttp_str){.data = data, .len = n});
+  }
+  if (!ok) return false;
+  size_t added = cttp_writer_len(&w);
+  reply->head_len += added;
+  c->out_len += added;
+  c->reply_bytes += added;
+  return true;
+}
+
 static bool conn_pump_source(struct cttp_conn* c) {
   char scratch[2048];
   while (c->src_active) {
-    size_t space = c->out_cap - c->out_len;
+    size_t const space = c->out_cap - c->out_len;
     if (space < 64) return true;
     size_t cap = space - 32;
     if (cap > sizeof scratch) cap = sizeof scratch;
 
     size_t n = 0;
-    cttp_result r = c->src.read(c->src.ctx, scratch, cap, &n);
-    if (r == CTTP_NEED_MORE || (r == CTTP_OK && n == 0)) {
-      c->src_waiting = true;
-      return true;
-    }
-    if (r != CTTP_OK && r != CTTP_EDONE) return false;
-    if (n > cap || (r == CTTP_EDONE && n != 0)) return false;
-    c->src_waiting = false;
+    bool last = false;
+    enum pull pull = source_pull(c, scratch, cap, &n, &last);
+    if (pull == PULL_BLOCKED) return true;
+    if (pull == PULL_FAILED) return false;
 
-    bool last = r == CTTP_EDONE;
     if (c->reply_count == 0 && !conn_reserve_entry(c)) return false;
-
-    conn_reply* reply = &c->replies[c->reply_count - 1];
-    cttp_writer w;
-    cttp_writer_init(&w, c->out + c->out_len, space);
-    bool ok;
-    if (last) {
-      ok = cttp_put_last_chunk(&w);
-    } else {
-      ok = cttp_put_chunk(&w, (cttp_str){.data = scratch, .len = n});
-    }
-    if (!ok) return true;
-    size_t added = cttp_writer_len(&w);
-    reply->head_len += added;
-    c->out_len += added;
-    c->reply_bytes += added;
+    if (!conn_emit_chunk(c, scratch, n, last, space)) return true;
     if (last) c->src_active = false;
   }
   return true;
 }
 
-static bool conn_reply_put(struct cttp_conn* c, cttp_message const* r) {
-  if (!c || c->state == CTTP_CONN_IDLE || !c->have_request || c->stream.responded) return false;
+struct reply_shape {
+  uint64_t declared;
+  bool keep;
+  bool bodyless;
+  bool streaming;
+};
+
+static bool reply_shape(struct cttp_conn const* c, cttp_message const* r, struct reply_shape* sh) {
   if (r->head.status < 100 || r->head.status > 599) return false;
   if (r->head.field_count > 0 && !r->head.fields) return false;
 
-  bool keep = c->req.flags & CTTP_F_KEEP_ALIVE ? conn_body_complete(c) : false;
-  bool bodyless = !cttp_status_body(r->head.status) || c->req.method == CTTP_M_HEAD;
-  bool streaming = r->source.read != CTTP_NULL && !bodyless;
+  sh->keep = (c->req.flags & CTTP_F_KEEP_ALIVE) != 0 && conn_body_complete(c);
+  sh->bodyless = !cttp_status_body(r->head.status) || c->req.method == CTTP_M_HEAD;
+  sh->streaming = r->source.read != CTTP_NULL && !sh->bodyless;
 
-  uint64_t declared = r->head.len;
-  if (streaming) {
-    if (declared != 0 && declared != CTTP_LEN_NONE) return false;
-    declared = CTTP_LEN_NONE;
-  } else if (declared == 0 || declared == CTTP_LEN_NONE) {
-    declared = r->body.len;
+  sh->declared = r->head.len;
+  if (sh->streaming) {
+    if (sh->declared != 0 && sh->declared != CTTP_LEN_NONE) return false;
+    sh->declared = CTTP_LEN_NONE;
+  } else if (sh->declared == 0 || sh->declared == CTTP_LEN_NONE) {
+    sh->declared = r->body.len;
   }
-  bool stated_length = declared != 0 && declared != CTTP_LEN_NONE;
-  bool length_mismatch = stated_length && !streaming && !bodyless && declared != r->body.len;
-  if (length_mismatch) return false;
 
-  unsigned flags = c->req.method == CTTP_M_HEAD ? CTTP_H_HEAD : 0;
-  if (!conn_queue_head(c, &r->head, declared, keep, flags)) return false;
-  c->keep_alive = keep;
+  bool stated = sh->declared != 0 && sh->declared != CTTP_LEN_NONE;
+  return !(stated && !sh->streaming && !sh->bodyless && sh->declared != r->body.len);
+}
 
-  if (streaming) {
+static bool conn_reply_put(struct cttp_conn* c, cttp_message const* r) {
+  if (!c || c->state == CTTP_CONN_IDLE || !c->have_request || c->stream.responded) return false;
+
+  struct reply_shape sh = {};
+  if (!reply_shape(c, r, &sh)) return false;
+
+  unsigned const flags = c->req.method == CTTP_M_HEAD ? CTTP_H_HEAD : 0;
+  if (!conn_queue_head(c, &r->head, sh.declared, sh.keep, flags)) return false;
+  c->keep_alive = sh.keep;
+
+  if (sh.streaming) {
     c->src = r->source;
     c->src_active = true;
     c->src_waiting = false;
@@ -250,7 +283,7 @@ static bool conn_reply_put(struct cttp_conn* c, cttp_message const* r) {
   }
 
   conn_reply* entry = &c->replies[c->reply_count - 1];
-  if (!bodyless && r->body.len > 0) {
+  if (!sh.bodyless && r->body.len > 0) {
     if (r->flags & CTTP_M_COPY) {
       cttp_writer w;
       cttp_writer_init(&w, c->out + c->out_len, c->out_cap - c->out_len);
@@ -352,7 +385,7 @@ static enum flush_result conn_flush(struct cttp_conn* c) {
     cttp_str parts[CTTP_REPLY_BATCH * 2];
     size_t count = 0;
     size_t skip = c->sent_total;
-    for (size_t i = 0; i < c->reply_count && count + 2 <= CTTP_REPLY_BATCH * 2; i++) {
+    for (size_t i = 0; i < c->reply_count && count + 2 <= (size_t)CTTP_REPLY_BATCH * 2; i++) {
       conn_reply const* r = &c->replies[i];
       if (skip < r->head_len) {
         parts[count++] = (cttp_str){.data = c->out + r->head_off + skip, .len = r->head_len - skip};
@@ -416,6 +449,26 @@ static bool host_ok(struct cttp_conn const* c) {
   return !cttp_field_next(c->req.fields, c->req.field_count, CTTP_LIT("host"), &cursor, &host);
 }
 
+static enum conn_step head_status(struct cttp_conn* c, cttp_result r) {
+  unsigned status = 400U;
+  if (r == CTTP_ELIMIT) status = 431U;
+  if (r == CTTP_EUNSUPPORTED) status = 505U;
+  return conn_error(c, status) ? CONN_CONTINUE : CONN_CLOSE;
+}
+
+static void conn_queue_continue(struct cttp_conn* c) {
+  size_t const len = sizeof CONTINUE_HEAD - 1;
+  if (c->reply_count >= CTTP_REPLY_BATCH) return;
+  if (c->out_cap - c->out_len < len) return;
+  memcpy(c->out + c->out_len, CONTINUE_HEAD, len);
+  conn_reply* reply = &c->replies[c->reply_count++];
+  reply->head_off = c->out_len;
+  reply->head_len = len;
+  reply->body = CTTP_NIL;
+  c->out_len += len;
+  c->reply_bytes += len;
+}
+
 static enum conn_step conn_parse_head(cttp_server* srv, struct cttp_conn* c) {
   char const* head = c->buf + c->start;
   size_t avail = c->have - c->start;
@@ -427,12 +480,7 @@ static enum conn_step conn_parse_head(cttp_server* srv, struct cttp_conn* c) {
     if (avail < c->cap - c->start) return CONN_WAIT;
     return conn_error(c, 431) ? CONN_CONTINUE : CONN_CLOSE;
   }
-  if (r != CTTP_OK || !host_ok(c)) {
-    unsigned status = 400u;
-    if (r == CTTP_ELIMIT) status = 431u;
-    if (r == CTTP_EUNSUPPORTED) status = 505u;
-    return conn_error(c, status) ? CONN_CONTINUE : CONN_CLOSE;
-  }
+  if (r != CTTP_OK || !host_ok(c)) return head_status(c, r);
 
   if (c->req.flags & CTTP_F_OTHER_CODING) return conn_error(c, 501) ? CONN_CONTINUE : CONN_CLOSE;
   if (c->req.body.kind == CTTP_BODY_LENGTH && c->req.body.len > srv->cfg.max_body) {
@@ -453,50 +501,51 @@ static enum conn_step conn_parse_head(cttp_server* srv, struct cttp_conn* c) {
   c->deadline_ms = cttp_net_ms() + srv->cfg.read_ms;
 
   if (srv->cfg.handler.on_request) srv->cfg.handler.on_request(srv->cfg.handler.user, &c->stream);
-
   if (!c->stream.responded && (c->req.flags & CTTP_F_CONTINUE) && !conn_body_complete(c)) {
-    size_t len = sizeof CONTINUE_HEAD - 1;
-    if (c->reply_count < CTTP_REPLY_BATCH && c->out_cap - c->out_len >= len) {
-      memcpy(c->out + c->out_len, CONTINUE_HEAD, len);
-      conn_reply* reply = &c->replies[c->reply_count++];
-      reply->head_off = c->out_len;
-      reply->head_len = len;
-      reply->body = CTTP_NIL;
-      c->out_len += len;
-      c->reply_bytes += len;
-    }
+    conn_queue_continue(c);
   }
   return CONN_CONTINUE;
+}
+
+static bool body_span(cttp_server* srv, struct cttp_conn* c, cttp_str span, enum conn_step* out) {
+  c->body_total += span.len;
+  if (c->body_total > srv->cfg.max_body) {
+    *out = conn_error(c, 413) ? CONN_CONTINUE : CONN_CLOSE;
+    return false;
+  }
+  if (!c->stream.responded && span.len > 0 && srv->cfg.handler.on_body) {
+    srv->cfg.handler.on_body(srv->cfg.handler.user, &c->stream, span, false);
+  }
+  return true;
+}
+
+static enum conn_step body_status(struct cttp_conn* c, cttp_result r) {
+  unsigned status = 400U;
+  if (r == CTTP_ELIMIT) status = 431U;
+  if (r == CTTP_EOVERFLOW) status = 413U;
+  return conn_error(c, status) ? CONN_CONTINUE : CONN_CLOSE;
 }
 
 static enum conn_step conn_read_body(cttp_server* srv, struct cttp_conn* c) {
   for (;;) {
     size_t used = 0;
     cttp_str span;
-    size_t body_at = c->start + c->head_len + c->body_used;
+    size_t const body_at = c->start + c->head_len + c->body_used;
     char const* data = c->buf + body_at;
-    size_t avail = c->have - body_at;
+    size_t const avail = c->have - body_at;
     cttp_result r = cttp_body_next(&c->dec, data, avail, &used, &span);
     c->body_used += used;
 
     if (r == CTTP_OK) {
-      c->body_total += span.len;
-      if (c->body_total > srv->cfg.max_body) {
-        return conn_error(c, 413) ? CONN_CONTINUE : CONN_CLOSE;
-      }
-      if (!c->stream.responded && span.len > 0 && srv->cfg.handler.on_body) {
-        srv->cfg.handler.on_body(srv->cfg.handler.user, &c->stream, span, false);
-      }
-      continue;
+      enum conn_step step = CONN_CLOSE;
+      if (body_span(srv, c, span, &step)) continue;
+      return step;
     }
     if (r == CTTP_NEED_MORE) {
       if (c->have < c->cap) return CONN_WAIT;
       return conn_error(c, 413) ? CONN_CONTINUE : CONN_CLOSE;
     }
-    if (r != CTTP_EDONE) {
-      unsigned status = r == CTTP_ELIMIT ? 431u : (r == CTTP_EOVERFLOW ? 413u : 400u);
-      return conn_error(c, status) ? CONN_CONTINUE : CONN_CLOSE;
-    }
+    if (r != CTTP_EDONE) return body_status(c, r);
 
     if (!c->stream.responded && srv->cfg.handler.on_body) {
       srv->cfg.handler.on_body(srv->cfg.handler.user, &c->stream, CTTP_NIL, true);
@@ -568,7 +617,7 @@ static bool h2_setup(struct cttp_conn* c) {
       .on_request = h2_on_request,
       .on_body = h2_on_body,
       .on_finish = h2_on_finish,
-      .on_close = h2_on_close,
+      .on_close = h2_on_close
     },
     .stream_cap = srv->max_streams,
     .field_cap = CTTP_H2_HEADERS_DEFAULT,
@@ -577,7 +626,7 @@ static bool h2_setup(struct cttp_conn* c) {
     .out_cap = srv->h2_out_cap,
     .block_cap = srv->cfg.max_header,
     .max_body = srv->cfg.max_body,
-    .initial_window = 65536,
+    .initial_window = 65536
   };
   size_t need = cttp_h2_mem_size(&cfg);
   c->h2_mem = malloc(need);
@@ -625,82 +674,126 @@ static bool h2_advance(cttp_server* srv, struct cttp_conn* c) {
   return true;
 }
 
-static bool conn_advance(cttp_server* srv, struct cttp_conn* c);
+enum tls_step {
+  TLS_FAILED,
+  TLS_PENDING,
+  TLS_DONE
+};
 
-static bool conn_tls_advance(cttp_server* srv, struct cttp_conn* c) {
+static enum tls_step conn_tls_step(struct cttp_conn* c) {
   bool want_write = false;
   cttp_result r = cttp_net_handshake(c->sock, &want_write);
   if (r == CTTP_NEED_MORE) {
     c->want_write = want_write;
-    return true;
+    return TLS_PENDING;
   }
-  if (r != CTTP_OK) return false;
+  if (r != CTTP_OK) return TLS_FAILED;
 
   c->want_write = false;
   c->state = CTTP_CONN_HEAD;
   if (cttp_eq_ci(cttp_net_proto(c->sock), CTTP_LIT("h2"))) {
-    if (!h2_setup(c)) return false;
+    if (!h2_setup(c)) return TLS_FAILED;
     c->sniff = SNIFF_H2;
   } else {
     c->sniff = SNIFF_H1;
   }
-  return conn_advance(srv, c);
+  return TLS_DONE;
+}
+
+enum sniff {
+  SNIFF_ERROR,
+  SNIFF_WAIT,
+  SNIFF_GO
+};
+
+static enum sniff sniff_advance(struct cttp_conn* c) {
+  if (c->sniff != SNIFF_UNKNOWN) return SNIFF_GO;
+  size_t const avail = c->have - c->start;
+  size_t const matched = cttp_h2_preface(c->buf + c->start, avail);
+  if (matched == 24) {
+    if (!h2_setup(c)) return SNIFF_ERROR;
+    c->sniff = SNIFF_H2;
+    return SNIFF_GO;
+  }
+  if (matched < avail) {
+    c->sniff = SNIFF_H1;
+    return SNIFF_GO;
+  }
+  return SNIFF_WAIT;
+}
+
+enum step_out {
+  OUT_WAIT,
+  OUT_FAIL,
+  OUT_DONE
+};
+
+static enum step_out flush_step(cttp_server* srv, struct cttp_conn* c) {
+  enum flush_result fr = conn_flush(c);
+  if (fr == FLUSH_MORE) return OUT_WAIT;
+  if (fr == FLUSH_ERROR) return OUT_FAIL;
+  return conn_after_flush(srv, c) ? OUT_DONE : OUT_FAIL;
+}
+
+static enum conn_step read_step(cttp_server* srv, struct cttp_conn* c) {
+  if (c->state == CTTP_CONN_HEAD) return conn_parse_head(srv, c);
+  if (c->state == CTTP_CONN_BODY) return conn_read_body(srv, c);
+  return CONN_CLOSE;
+}
+
+enum flow {
+  FLOW_FAIL,
+  FLOW_WAIT,
+  FLOW_AGAIN
+};
+
+static enum flow flush_flow(cttp_server* srv, struct cttp_conn* c) {
+  enum step_out out = flush_step(srv, c);
+  if (out == OUT_WAIT) {
+    c->want_write = true;
+    return FLOW_WAIT;
+  }
+  if (out == OUT_FAIL) return FLOW_FAIL;
+  return FLOW_AGAIN;
+}
+
+static bool conn_run_h1(cttp_server* srv, struct cttp_conn* c) {
+  for (;;) {
+    if (c->src_active) {
+      if (!conn_pump_source(c)) return false;
+      if (!conn_should_flush(c)) {
+        c->want_write = !c->src_waiting;
+        return true;
+      }
+    }
+
+    if (conn_should_flush(c)) {
+      enum flow flow = flush_flow(srv, c);
+      if (flow == FLOW_FAIL) return false;
+      if (flow == FLOW_WAIT) return true;
+      c->want_write = false;
+      continue;
+    }
+
+    enum conn_step step = read_step(srv, c);
+    if (step == CONN_CLOSE) return false;
+    if (step == CONN_CONTINUE) continue;
+    return flush_flow(srv, c) != FLOW_FAIL;
+  }
 }
 
 static bool conn_advance(cttp_server* srv, struct cttp_conn* c) {
-  if (c->state == CTTP_CONN_TLS) return conn_tls_advance(srv, c);
-  if (c->sniff == SNIFF_UNKNOWN) {
-    size_t avail = c->have - c->start;
-    size_t matched = cttp_h2_preface(c->buf + c->start, avail);
-    if (matched == 24) {
-      if (!h2_setup(c)) return false;
-      c->sniff = SNIFF_H2;
-    } else if (matched < avail) {
-      c->sniff = SNIFF_H1;
-    } else {
-      return true;
-    }
+  while (c->state == CTTP_CONN_TLS) {
+    enum tls_step step = conn_tls_step(c);
+    if (step == TLS_FAILED) return false;
+    if (step == TLS_PENDING) return true;
   }
+
+  enum sniff sniff = sniff_advance(c);
+  if (sniff == SNIFF_ERROR) return false;
+  if (sniff == SNIFF_WAIT) return true;
   if (c->h2_mode) return h2_advance(srv, c);
-
-  for (;;) {
-    if (c->src_active && !conn_pump_source(c)) return false;
-
-    if (conn_should_flush(c)) {
-      enum flush_result fr = conn_flush(c);
-      if (fr == FLUSH_MORE) {
-        c->want_write = true;
-        return true;
-      }
-      if (fr == FLUSH_ERROR) return false;
-      c->want_write = false;
-      if (!conn_after_flush(srv, c)) return false;
-      continue;
-    }
-    if (c->src_active) {
-      c->want_write = !c->src_waiting;
-      return true;
-    }
-
-    enum conn_step step = CONN_CLOSE;
-    if (c->state == CTTP_CONN_HEAD) {
-      step = conn_parse_head(srv, c);
-    } else if (c->state == CTTP_CONN_BODY) {
-      step = conn_read_body(srv, c);
-    } else {
-      return false;
-    }
-    if (step == CONN_CLOSE) return false;
-    if (step == CONN_CONTINUE) continue;
-
-    enum flush_result fr = conn_flush(c);
-    if (fr == FLUSH_MORE) {
-      c->want_write = true;
-      return true;
-    }
-    if (fr == FLUSH_ERROR) return false;
-    return conn_after_flush(srv, c);
-  }
+  return conn_run_h1(srv, c);
 }
 
 static bool conn_readable(cttp_server* srv, struct cttp_conn* c) {
@@ -863,10 +956,10 @@ void cttp_server_close(cttp_server* srv) {
   for (size_t i = 0; srv->conns && i < srv->max_conns; i++) {
     if (srv->conns[i].state == CTTP_CONN_IDLE) continue;
     if (srv->conns[i].h2_mode) cttp_h2_close(srv->conns[i].h2);
-    if (!srv->conns[i].h2_mode && srv->conns[i].have_request && !srv->conns[i].stream.finished) {
-      if (srv->cfg.handler.on_finish) {
-        srv->cfg.handler.on_finish(srv->cfg.handler.user, &srv->conns[i].stream);
-      }
+    bool const unfinished =
+      !srv->conns[i].h2_mode && srv->conns[i].have_request && !srv->conns[i].stream.finished;
+    if (unfinished && srv->cfg.handler.on_finish) {
+      srv->cfg.handler.on_finish(srv->cfg.handler.user, &srv->conns[i].stream);
     }
     if (srv->cfg.handler.on_close) {
       srv->cfg.handler.on_close(srv->cfg.handler.user, &srv->conns[i]);
@@ -898,19 +991,22 @@ cttp_stats cttp_server_stats(cttp_server const* srv) {
   return srv ? srv->stats : (cttp_stats){};
 }
 
-bool cttp_server_poll(cttp_server* srv, int timeout_ms) {
-  if (!srv) return false;
-  srv->stats.polls++;
+static bool source_waiting(struct cttp_conn const* c) {
+  return c->src_waiting || (c->h2_mode && cttp_h2_source_waiting(c->h2));
+}
 
+static int poll_wait_ms(cttp_server const* srv, int timeout_ms) {
   int wait = timeout_ms;
   for (size_t i = 0; i < srv->max_conns; i++) {
-    struct cttp_conn* c = &srv->conns[i];
+    struct cttp_conn const* c = &srv->conns[i];
     if (c->state == CTTP_CONN_IDLE) continue;
-    bool waiting = c->src_waiting || (c->h2_mode && cttp_h2_source_waiting(c->h2));
-    if (!waiting) continue;
+    if (!source_waiting(c)) continue;
     wait = wait < 0 || wait > CTTP_POLL_TICK_MS ? CTTP_POLL_TICK_MS : wait;
   }
+  return wait;
+}
 
+static size_t poll_fill(cttp_server* srv) {
   size_t count = 0;
   srv->pfds[count] = (cttp_poll_fd){.sock = srv->listener, .events = CTTP_POLL_READ};
   srv->slots[count] = SIZE_MAX;
@@ -925,10 +1021,10 @@ bool cttp_server_poll(cttp_server* srv, int timeout_ms) {
     srv->slots[count] = i;
     count++;
   }
+  return count;
+}
 
-  int ready = cttp_net_poll(srv->pfds, count, wait);
-  if (ready < 0) return false;
-
+static void poll_dispatch(cttp_server* srv, size_t count, int ready) {
   for (size_t k = 0; k < count && ready > 0; k++) {
     if (srv->pfds[k].ready == 0) continue;
     ready--;
@@ -944,16 +1040,18 @@ bool cttp_server_poll(cttp_server* srv, int timeout_ms) {
     }
     if ((srv->pfds[k].ready & CTTP_POLL_READ) && !conn_readable(srv, c)) conn_close(srv, c);
   }
+}
 
+static void poll_sources(cttp_server* srv) {
   for (size_t i = 0; i < srv->max_conns; i++) {
     struct cttp_conn* c = &srv->conns[i];
     if (c->state == CTTP_CONN_IDLE) continue;
-    bool waiting = c->src_waiting || (c->h2_mode && cttp_h2_source_waiting(c->h2));
-    if (!waiting) continue;
+    if (!source_waiting(c)) continue;
     if (!conn_advance(srv, c)) conn_close(srv, c);
   }
+}
 
-  int64_t now = cttp_net_ms();
+static void poll_deadlines(cttp_server* srv, int64_t now) {
   for (size_t i = 0; i < srv->max_conns; i++) {
     struct cttp_conn* c = &srv->conns[i];
     if (c->state == CTTP_CONN_IDLE || now < c->deadline_ms) continue;
@@ -967,5 +1065,19 @@ bool cttp_server_poll(cttp_server* srv, int timeout_ms) {
     }
     if (!conn_advance(srv, c)) conn_close(srv, c);
   }
+}
+
+bool cttp_server_poll(cttp_server* srv, int timeout_ms) {
+  if (!srv) return false;
+  srv->stats.polls++;
+
+  int const wait = poll_wait_ms(srv, timeout_ms);
+  size_t const count = poll_fill(srv);
+  int const ready = cttp_net_poll(srv->pfds, count, wait);
+  if (ready < 0) return false;
+
+  poll_dispatch(srv, count, ready);
+  poll_sources(srv);
+  poll_deadlines(srv, cttp_net_ms());
   return true;
 }

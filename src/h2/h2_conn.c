@@ -80,7 +80,7 @@ struct cttp_h2_conn {
 };
 
 static size_t align8(size_t n) {
-  return (n + 7u) & ~(size_t)7u;
+  return (n + 7U) & ~(size_t)7U;
 }
 
 static void normalize(cttp_h2_config* cfg) {
@@ -205,11 +205,11 @@ static cttp_h2_stream* stream_find(cttp_h2_conn* c, uint32_t id) {
 }
 
 static cttp_header* stream_fields(cttp_h2_conn* c, cttp_h2_stream* s) {
-  return c->fields + s->slot * c->field_cap;
+  return c->fields + (s->slot * c->field_cap);
 }
 
 static char* stream_arena(cttp_h2_conn* c, cttp_h2_stream* s) {
-  return c->arena + s->slot * c->arena_cap;
+  return c->arena + (s->slot * c->arena_cap);
 }
 
 static cttp_h2_stream* stream_open(cttp_h2_conn* c, uint32_t id) {
@@ -301,52 +301,76 @@ static void flow_release(cttp_h2_conn* c, cttp_h2_stream* s) {
   }
 }
 
+enum read {
+  READ_WAIT,
+  READ_RST,
+  READ_FAIL,
+  READ_OK
+};
+
+static enum read source_read(cttp_h2_conn* c, cttp_h2_stream* s, size_t cap, size_t* n, bool* end) {
+  char* dst = c->out + c->out_len + CTTP_H2_FRAME_HEAD;
+  cttp_result r = s->src.read(s->src.ctx, dst, cap, n);
+  if (r == CTTP_NEED_MORE || (r == CTTP_OK && *n == 0)) {
+    s->src_waiting = true;
+    return READ_WAIT;
+  }
+  if (r != CTTP_OK && r != CTTP_EDONE) {
+    s->src_done = true;
+    s->src_waiting = false;
+    (void)queue_rst(c, s->id, CTTP_H2_INTERNAL_ERROR);
+    return READ_RST;
+  }
+  if (*n > cap || (r == CTTP_EDONE && *n != 0)) return READ_FAIL;
+  s->src_waiting = false;
+  s->src_sent += *n;
+  *end = r == CTTP_EDONE;
+  return READ_OK;
+}
+
+static size_t source_cap(cttp_h2_conn const* c, cttp_h2_stream const* s) {
+  int64_t window = s->send_window < c->send_window ? s->send_window : c->send_window;
+  if (window <= 0) return 0;
+  size_t room = c->out_cap - c->out_len;
+  if (room <= CTTP_H2_FRAME_HEAD) return 0;
+  size_t cap = room - CTTP_H2_FRAME_HEAD;
+  if (cap > (size_t)window) cap = (size_t)window;
+  if (cap > c->peer_max_frame) cap = c->peer_max_frame;
+  return cap;
+}
+
+static bool source_frame(cttp_h2_conn* c, cttp_h2_stream* s, size_t n, size_t start, bool end) {
+  cttp_writer w = out_writer(c);
+  if (!cttp_h2_put_data(&w, s->id, n, end)) return false;
+  if (!out_commit(c, start, CTTP_H2_FRAME_HEAD + n, s, CTTP_NIL, end)) return false;
+  s->send_window -= (int64_t)n;
+  c->send_window -= (int64_t)n;
+  return true;
+}
+
 static bool pump_source(cttp_h2_conn* c, cttp_h2_stream* s) {
   for (;;) {
     if (!s->src.read || s->src_done) return true;
-    int64_t window = s->send_window < c->send_window ? s->send_window : c->send_window;
-    if (window <= 0) return true;
     if (c->out_count == OUT_SLOTS) return true;
-    size_t room = c->out_cap - c->out_len;
-    if (room <= CTTP_H2_FRAME_HEAD) return true;
-
-    size_t cap = room - CTTP_H2_FRAME_HEAD;
-    if (cap > (size_t)window) cap = (size_t)window;
-    if (cap > c->peer_max_frame) cap = c->peer_max_frame;
+    size_t const cap = source_cap(c, s);
     if (cap == 0) return true;
 
-    size_t start = c->out_len;
-    char* dst = c->out + start + CTTP_H2_FRAME_HEAD;
+    size_t const start = c->out_len;
     size_t n = 0;
-    cttp_result r = s->src.read(s->src.ctx, dst, cap, &n);
-    if (r == CTTP_NEED_MORE || (r == CTTP_OK && n == 0)) {
-      s->src_waiting = true;
-      return true;
-    }
-    if (r != CTTP_OK && r != CTTP_EDONE) {
-      s->src_done = true;
-      s->src_waiting = false;
-      (void)queue_rst(c, s->id, CTTP_H2_INTERNAL_ERROR);
-      return true;
-    }
-    if (n > cap || (r == CTTP_EDONE && n != 0)) return false;
-    s->src_waiting = false;
-    s->src_sent += n;
+    bool end = false;
+    enum read read = source_read(c, s, cap, &n, &end);
+    if (read == READ_FAIL) return false;
+    if (read != READ_OK) return true;
 
-    cttp_writer w = out_writer(c);
-    bool end = r == CTTP_EDONE;
-    if (!cttp_h2_put_data(&w, s->id, n, end)) return false;
-    if (!out_commit(c, start, CTTP_H2_FRAME_HEAD + n, s, CTTP_NIL, end)) return false;
-    s->send_window -= (int64_t)n;
-    c->send_window -= (int64_t)n;
-    if (end) {
-      s->src_done = true;
-      s->state = CTTP_H2_ST_HALF_LOCAL;
-      if (s->src_declared != CTTP_LEN_NONE && s->src_sent != s->src_declared) {
-        (void)queue_rst(c, s->id, CTTP_H2_INTERNAL_ERROR);
-      }
-      return true;
+    if (!source_frame(c, s, n, start, end)) return false;
+    if (!end) continue;
+
+    s->src_done = true;
+    s->state = CTTP_H2_ST_HALF_LOCAL;
+    if (s->src_declared != CTTP_LEN_NONE && s->src_sent != s->src_declared) {
+      (void)queue_rst(c, s->id, CTTP_H2_INTERNAL_ERROR);
     }
+    return true;
   }
 }
 
@@ -365,14 +389,14 @@ static void pump_stream(cttp_h2_conn* c, cttp_h2_stream* s) {
     cttp_writer w = out_writer(c);
     if (cttp_writer_space(&w) < CTTP_H2_FRAME_HEAD) return;
     size_t start = c->out_len;
-    bool end = s->send_pos + take == s->send_body.len;
-    if (!cttp_h2_put_data(&w, s->id, take, end)) return;
+    bool last = s->send_pos + take == s->send_body.len;
+    if (!cttp_h2_put_data(&w, s->id, take, last)) return;
     cttp_str body = {.data = s->send_body.data + s->send_pos, .len = take};
-    if (!out_commit(c, start, cttp_writer_len(&w), s, body, end)) return;
+    if (!out_commit(c, start, cttp_writer_len(&w), s, body, last)) return;
     s->send_pos += take;
     s->send_window -= (int64_t)take;
     c->send_window -= (int64_t)take;
-    if (end) {
+    if (last) {
       s->state = CTTP_H2_ST_HALF_LOCAL;
       return;
     }
@@ -427,9 +451,9 @@ static bool put_reply_head(
     {.type = CTTP_H2_HEADERS, .flags = CTTP_H2_FLAG_END_HEADERS, .stream_id = s->id};
   if (!cttp_h2_frame_reserve(w, &f)) return false;
   if (!h2_encode_status(w, h->status)) return false;
-  if (h->content_type.len > 0) {
-    if (!h2_encode_field(w, CTTP_LIT("content-type"), h->content_type)) return false;
-  }
+  if ((h->content_type.len > 0) && (!h2_encode_field(w, CTTP_LIT("content-type"), h->content_type)))
+    return false;
+
   if (!bodyless && declared != CTTP_LEN_NONE) {
     char number[24];
     cttp_str len = u64_str(number, sizeof number, declared);
@@ -439,66 +463,98 @@ static bool put_reply_head(
   for (size_t i = 0; i < h->field_count; i++) {
     if (!put_field_lowered(w, h->fields[i].name, h->fields[i].value)) return false;
   }
-  if (end_stream) w->data[f.at + 4] |= (char)CTTP_H2_FLAG_END_STREAM;
+  if (end_stream) {
+    unsigned char const flags =
+      (unsigned char)((unsigned char)w->data[f.at + 4] | (unsigned char)CTTP_H2_FLAG_END_STREAM);
+    w->data[f.at + 4] = (char)flags;
+  }
   return cttp_h2_frame_commit(w, &f);
+}
+
+struct h2_shape {
+  uint64_t declared;
+  bool bodyless;
+  bool streaming;
+  bool copy;
+  bool end;
+};
+
+static bool
+h2_reply_shape(cttp_h2_conn* c, cttp_h2_stream* s, cttp_message const* r, struct h2_shape* sh) {
+  if (r->head.field_count > 0 && !r->head.fields) return false;
+  if (r->head.status < 100 || r->head.status > 599) return false;
+  if (c->out_count == OUT_SLOTS) return false;
+
+  sh->bodyless = !cttp_status_body(r->head.status) || s->req.method == CTTP_M_HEAD;
+  sh->streaming = r->source.read != CTTP_NULL && !sh->bodyless;
+
+  sh->declared = r->head.len;
+  if (sh->streaming) {
+    if (sh->declared == 0) sh->declared = CTTP_LEN_NONE;
+  } else if (sh->declared == 0 || sh->declared == CTTP_LEN_NONE) {
+    sh->declared = r->body.len;
+  }
+  bool stated = sh->declared != 0 && sh->declared != CTTP_LEN_NONE;
+  if (stated && !sh->streaming && !sh->bodyless && sh->declared != r->body.len) return false;
+
+  sh->copy = !sh->streaming && (r->flags & CTTP_M_COPY) != 0 && !sh->bodyless;
+  if (sh->copy && r->body.len > 0 && !r->body.data) return false;
+  sh->end = !sh->streaming && (r->body.len == 0 || sh->bodyless);
+
+  if (!sh->copy) return true;
+  int64_t window = s->send_window < c->send_window ? s->send_window : c->send_window;
+  if (window <= 0 || (uint64_t)r->body.len > (uint64_t)window) return false;
+  return r->body.len <= (size_t)c->peer_max_frame;
+}
+
+static bool reply_commit(
+  cttp_h2_conn* c,
+  cttp_h2_stream* s,
+  cttp_message const* r,
+  struct h2_shape const* sh,
+  cttp_writer* w,
+  size_t start
+) {
+  size_t const len = cttp_writer_len(w);
+  if (sh->copy && r->body.len > 0) {
+    if (!cttp_h2_put_data(w, s->id, r->body.len, true)) return false;
+    if (!cttp_put(w, r->body.data, r->body.len)) return false;
+    if (!out_commit(c, start, cttp_writer_len(w), s, CTTP_NIL, true)) return false;
+    s->send_window -= (int64_t)r->body.len;
+    c->send_window -= (int64_t)r->body.len;
+    s->state = CTTP_H2_ST_HALF_LOCAL;
+    return true;
+  }
+  if (sh->end) {
+    if (!out_commit(c, start, len, s, CTTP_NIL, true)) return false;
+    s->state = CTTP_H2_ST_HALF_LOCAL;
+    return true;
+  }
+  if (!out_commit(c, start, len, s, CTTP_NIL, false)) return false;
+  if (sh->streaming) {
+    s->src = r->source;
+    s->src_done = false;
+    s->src_waiting = false;
+    s->src_sent = 0;
+    s->src_declared = sh->declared;
+    return true;
+  }
+  s->send_body = r->body;
+  s->send_pos = 0;
+  return true;
 }
 
 bool cttp_h2_reply(cttp_h2_conn* c, cttp_h2_stream* s, cttp_message const* r) {
   if (!c || !s || !r || s->responded || s->reset || s->closing) return false;
   if (s->state != CTTP_H2_ST_OPEN && s->state != CTTP_H2_ST_HALF_REMOTE) return false;
-  if (r->head.field_count > 0 && !r->head.fields) return false;
-  if (r->head.status < 100 || r->head.status > 599) return false;
-  if (c->out_count == OUT_SLOTS) return false;
 
-  bool bodyless = !cttp_status_body(r->head.status) || s->req.method == CTTP_M_HEAD;
-  bool streaming = r->source.read != CTTP_NULL && !bodyless;
+  struct h2_shape sh = {};
+  if (!h2_reply_shape(c, s, r, &sh)) return false;
 
-  uint64_t declared = r->head.len;
-  if (streaming) {
-    if (declared == 0) declared = CTTP_LEN_NONE;
-  } else if (declared == 0 || declared == CTTP_LEN_NONE) {
-    declared = r->body.len;
-  }
-  bool stated_length = declared != 0 && declared != CTTP_LEN_NONE;
-  bool length_mismatch = stated_length && !streaming && !bodyless && declared != r->body.len;
-  if (length_mismatch) return false;
-
-  bool copy = !streaming && (r->flags & CTTP_M_COPY) != 0 && !bodyless;
-  if (copy && r->body.len > 0 && !r->body.data) return false;
-
-  if (copy) {
-    int64_t window = s->send_window < c->send_window ? s->send_window : c->send_window;
-    if (window <= 0 || (uint64_t)r->body.len > (uint64_t)window) return false;
-    if (r->body.len > (size_t)c->peer_max_frame) return false;
-  }
-
-  bool end = !streaming && (r->body.len == 0 || bodyless);
   cttp_writer w = out_writer(c);
-  size_t start = c->out_len;
-  if (!put_reply_head(&w, s, &r->head, declared, bodyless, end)) return false;
-
-  if (copy && r->body.len > 0) {
-    if (!cttp_h2_put_data(&w, s->id, r->body.len, true)) return false;
-    if (!cttp_put(&w, r->body.data, r->body.len)) return false;
-    if (!out_commit(c, start, cttp_writer_len(&w), s, CTTP_NIL, true)) return false;
-    s->send_window -= (int64_t)r->body.len;
-    c->send_window -= (int64_t)r->body.len;
-    s->state = CTTP_H2_ST_HALF_LOCAL;
-  } else if (end) {
-    if (!out_commit(c, start, cttp_writer_len(&w), s, CTTP_NIL, true)) return false;
-    s->state = CTTP_H2_ST_HALF_LOCAL;
-  } else if (streaming) {
-    if (!out_commit(c, start, cttp_writer_len(&w), s, CTTP_NIL, false)) return false;
-    s->src = r->source;
-    s->src_done = false;
-    s->src_waiting = false;
-    s->src_sent = 0;
-    s->src_declared = declared;
-  } else {
-    if (!out_commit(c, start, cttp_writer_len(&w), s, CTTP_NIL, false)) return false;
-    s->send_body = r->body;
-    s->send_pos = 0;
-  }
+  size_t const start = c->out_len;
+  if (!put_reply_head(&w, s, &r->head, sh.declared, sh.bodyless, sh.end)) return false;
+  if (!reply_commit(c, s, r, &sh, &w, start)) return false;
 
   s->responded = true;
   pump_stream(c, s);
@@ -512,6 +568,32 @@ size_t cttp_h2_space(cttp_h2_conn const* c) {
 
 static cttp_result finish_head(cttp_h2_conn* c, cttp_h2_stream* s, cttp_str block, bool end_stream);
 
+static cttp_result settings_window(cttp_h2_conn* c, uint32_t value) {
+  if (value > (uint32_t)WINDOW_MAX) return CTTP_EPROTO;
+  int64_t delta = (int64_t)value - c->peer_initial_window;
+  for (size_t k = 0; k < c->stream_cap; k++) {
+    cttp_h2_stream* s = &c->streams[k];
+    if (s->state == CTTP_H2_ST_IDLE || s->state == CTTP_H2_ST_CLOSED) continue;
+    s->send_window += delta;
+  }
+  c->peer_initial_window = (int64_t)value;
+  return CTTP_OK;
+}
+
+static cttp_result settings_apply(cttp_h2_conn* c, unsigned short id, uint32_t value) {
+  switch (id) {
+    case CTTP_H2_SET_INITIAL_WINDOW_SIZE: return settings_window(c, value);
+    case CTTP_H2_SET_MAX_FRAME_SIZE:
+      if (value < (uint32_t)FRAME_SIZE_MIN || value > (uint32_t)FRAME_SIZE_MAX) {
+        return CTTP_EPROTO;
+      }
+      c->peer_max_frame = value;
+      return CTTP_OK;
+    case CTTP_H2_SET_ENABLE_PUSH: return value > 1 ? CTTP_EPROTO : CTTP_OK;
+    default                     : return CTTP_OK;
+  }
+}
+
 static cttp_result handle_settings(cttp_h2_conn* c, cttp_h2_frame const* f) {
   if (f->stream_id != 0) return CTTP_EPROTO;
   if ((f->flags & CTTP_H2_FLAG_ACK) != 0) {
@@ -521,31 +603,9 @@ static cttp_result handle_settings(cttp_h2_conn* c, cttp_h2_frame const* f) {
   if (f->length % 6 != 0) return CTTP_EPROTO;
   for (uint32_t i = 0; i + 6 <= f->length; i += 6) {
     unsigned short id =
-      (unsigned short)(((unsigned char)f->payload[i] << 8) | (unsigned char)f->payload[i + 1]);
-    uint32_t value = read_u32(f->payload + i + 2);
-    switch (id) {
-      case CTTP_H2_SET_INITIAL_WINDOW_SIZE: {
-        if (value > (uint32_t)WINDOW_MAX) return CTTP_EPROTO;
-        int64_t delta = (int64_t)value - c->peer_initial_window;
-        for (size_t k = 0; k < c->stream_cap; k++) {
-          cttp_h2_stream* s = &c->streams[k];
-          if (s->state == CTTP_H2_ST_IDLE || s->state == CTTP_H2_ST_CLOSED) continue;
-          s->send_window += delta;
-        }
-        c->peer_initial_window = (int64_t)value;
-        break;
-      }
-      case CTTP_H2_SET_MAX_FRAME_SIZE:
-        if (value < (uint32_t)FRAME_SIZE_MIN || value > (uint32_t)FRAME_SIZE_MAX) {
-          return CTTP_EPROTO;
-        }
-        c->peer_max_frame = value;
-        break;
-      case CTTP_H2_SET_ENABLE_PUSH:
-        if (value > 1) return CTTP_EPROTO;
-        break;
-      default: break;
-    }
+      (unsigned short)(((unsigned)f->payload[i] << 8) | (unsigned char)f->payload[i + 1]);
+    cttp_result r = settings_apply(c, id, read_u32(f->payload + i + 2));
+    if (r != CTTP_OK) return r;
   }
   if (!queue_settings_ack(c)) return CTTP_EOVERFLOW;
   return CTTP_OK;
@@ -560,7 +620,7 @@ static cttp_result handle_ping(cttp_h2_conn* c, cttp_h2_frame const* f) {
 
 static cttp_result handle_window_update(cttp_h2_conn* c, cttp_h2_frame const* f) {
   if (f->length != 4) return CTTP_EPROTO;
-  uint32_t increment = read_u32(f->payload) & 0x7FFFFFFFu;
+  uint32_t increment = read_u32(f->payload) & 0x7FFFFFFFU;
   if (increment == 0) return CTTP_EPROTO;
   if (f->stream_id == 0) {
     c->send_window += (int64_t)increment;
@@ -591,8 +651,29 @@ static cttp_result handle_goaway(cttp_h2_conn* c, cttp_h2_frame const* f) {
   return CTTP_OK;
 }
 
+static cttp_result trim_padded(cttp_h2_frame const* f, char const** data, size_t* len) {
+  *data = f->payload;
+  *len = f->length;
+  if ((f->flags & CTTP_H2_FLAG_PADDED) == 0) return CTTP_OK;
+  if (*len < 1) return CTTP_EPROTO;
+  size_t const pad = (unsigned char)(*data)[0];
+  (*data)++;
+  (*len)--;
+  if (pad > *len) return CTTP_EPROTO;
+  *len -= pad;
+  return CTTP_OK;
+}
+
+static cttp_result trim_priority(cttp_h2_frame const* f, char const** data, size_t* len) {
+  if ((f->flags & CTTP_H2_FLAG_PRIORITY) == 0) return CTTP_OK;
+  if (*len < 5) return CTTP_EPROTO;
+  *data += 5;
+  *len -= 5;
+  return CTTP_OK;
+}
+
 static cttp_result handle_headers(cttp_h2_conn* c, cttp_h2_frame const* f) {
-  if (f->stream_id == 0 || (f->stream_id & 1u) == 0) return CTTP_EPROTO;
+  if (f->stream_id == 0 || (f->stream_id & 1U) == 0) return CTTP_EPROTO;
   cttp_h2_stream* s = stream_find(c, f->stream_id);
   if (!s) {
     if (f->stream_id <= c->last_stream_id) return CTTP_EPROTO;
@@ -610,21 +691,12 @@ static cttp_result handle_headers(cttp_h2_conn* c, cttp_h2_frame const* f) {
     return CTTP_OK;
   }
 
-  char const* payload = f->payload;
-  size_t len = f->length;
-  if ((f->flags & CTTP_H2_FLAG_PADDED) != 0) {
-    if (len < 1) return CTTP_EPROTO;
-    size_t pad = (unsigned char)payload[0];
-    payload++;
-    len--;
-    if (pad > len) return CTTP_EPROTO;
-    len -= pad;
-  }
-  if ((f->flags & CTTP_H2_FLAG_PRIORITY) != 0) {
-    if (len < 5) return CTTP_EPROTO;
-    payload += 5;
-    len -= 5;
-  }
+  char const* payload = CTTP_NULL;
+  size_t len = 0;
+  cttp_result r = trim_padded(f, &payload, &len);
+  if (r != CTTP_OK) return r;
+  r = trim_priority(f, &payload, &len);
+  if (r != CTTP_OK) return r;
   bool end_stream = (f->flags & CTTP_H2_FLAG_END_STREAM) != 0;
   if ((f->flags & CTTP_H2_FLAG_END_HEADERS) == 0) {
     if (len > c->block_cap) return CTTP_EOVERFLOW;
@@ -662,22 +734,38 @@ static void reply_500(cttp_h2_conn* c, cttp_h2_stream* s) {
   (void)cttp_h2_reply(c, s, &r);
 }
 
+static cttp_result data_unclaimed(cttp_h2_conn* c, cttp_h2_frame const* f) {
+  int64_t amount = (int64_t)f->length;
+  if (amount > c->recv_window) return CTTP_EPROTO;
+  c->recv_window -= amount;
+  c->conn_unacked += amount;
+  if (c->conn_unacked < 32768) return CTTP_OK;
+  uint32_t give = (uint32_t)c->conn_unacked;
+  if (!queue_window_update(c, 0, give)) return CTTP_EOVERFLOW;
+  c->recv_window += (int64_t)give;
+  c->conn_unacked = 0;
+  return CTTP_OK;
+}
+
+static cttp_result data_end(cttp_h2_conn* c, cttp_h2_stream* s) {
+  if (s->req.body.kind == CTTP_BODY_LENGTH && s->body_left != 0) return CTTP_EPROTO;
+  if (!s->responded) {
+    if (c->cfg.handler.on_body) { c->cfg.handler.on_body(c->cfg.handler.user, s, CTTP_NIL, true); }
+    if (!s->responded) reply_500(c, s);
+  }
+  s->peer_done = true;
+  if (s->finished) {
+    s->state = CTTP_H2_ST_CLOSED;
+  } else if (s->state == CTTP_H2_ST_OPEN) {
+    s->state = CTTP_H2_ST_HALF_REMOTE;
+  }
+  return CTTP_OK;
+}
+
 static cttp_result handle_data(cttp_h2_conn* c, cttp_h2_frame const* f) {
   if (f->stream_id == 0) return CTTP_EPROTO;
   cttp_h2_stream* s = stream_find(c, f->stream_id);
-  if (!s || s->closing) {
-    int64_t amount = (int64_t)f->length;
-    if (amount > c->recv_window) return CTTP_EPROTO;
-    c->recv_window -= amount;
-    c->conn_unacked += amount;
-    if (c->conn_unacked >= 32768) {
-      uint32_t give = (uint32_t)c->conn_unacked;
-      if (!queue_window_update(c, 0, give)) return CTTP_EOVERFLOW;
-      c->recv_window += (int64_t)give;
-      c->conn_unacked = 0;
-    }
-    return CTTP_OK;
-  }
+  if (!s || s->closing) return data_unclaimed(c, f);
   if (s->state == CTTP_H2_ST_HALF_REMOTE || s->state == CTTP_H2_ST_CLOSED) {
     if (!queue_rst(c, f->stream_id, CTTP_H2_STREAM_CLOSED)) return CTTP_EOVERFLOW;
     stream_close(c, s);
@@ -685,16 +773,10 @@ static cttp_result handle_data(cttp_h2_conn* c, cttp_h2_frame const* f) {
   }
   if (!flow_in(c, s, f->length)) return CTTP_EPROTO;
 
-  char const* payload = f->payload;
-  size_t len = f->length;
-  if ((f->flags & CTTP_H2_FLAG_PADDED) != 0) {
-    if (len < 1) return CTTP_EPROTO;
-    size_t pad = (unsigned char)payload[0];
-    payload++;
-    len--;
-    if (pad > len) return CTTP_EPROTO;
-    len -= pad;
-  }
+  char const* payload = CTTP_NULL;
+  size_t len = 0;
+  cttp_result r = trim_padded(f, &payload, &len);
+  if (r != CTTP_OK) return r;
 
   if (s->req.body.kind == CTTP_BODY_LENGTH) {
     if (len > s->body_left) return CTTP_EPROTO;
@@ -711,18 +793,7 @@ static cttp_result handle_data(cttp_h2_conn* c, cttp_h2_frame const* f) {
   }
   flow_release(c, s);
 
-  if ((f->flags & CTTP_H2_FLAG_END_STREAM) != 0) {
-    if (s->req.body.kind == CTTP_BODY_LENGTH && s->body_left != 0) return CTTP_EPROTO;
-    if (!s->responded) {
-      if (c->cfg.handler.on_body) {
-        c->cfg.handler.on_body(c->cfg.handler.user, s, CTTP_NIL, true);
-      }
-      if (!s->responded) reply_500(c, s);
-    }
-    s->peer_done = true;
-    if (s->finished) s->state = CTTP_H2_ST_CLOSED;
-    else if (s->state == CTTP_H2_ST_OPEN) s->state = CTTP_H2_ST_HALF_REMOTE;
-  }
+  if ((f->flags & CTTP_H2_FLAG_END_STREAM) != 0) return data_end(c, s);
   return CTTP_OK;
 }
 

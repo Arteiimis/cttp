@@ -59,7 +59,7 @@ int bench_serve(unsigned short port, int seconds) {
   printf("port=%u\n", (unsigned)cttp_server_port(srv));
   fflush(stdout);
   if (seconds > 0) {
-    int64_t const deadline = cttp_net_ms() + (int64_t)seconds * 1000;
+    int64_t const deadline = cttp_net_ms() + ((int64_t)seconds * 1000);
     while (cttp_net_ms() < deadline) { (void)cttp_server_poll(srv, 50); }
   } else {
     for (;;) { (void)cttp_server_poll(srv, 50); }
@@ -69,74 +69,99 @@ int bench_serve(unsigned short port, int seconds) {
   return 0;
 }
 
-static void run_shape(size_t conns, size_t depth, bool big) {
-  double const seconds = bench_seconds();
-  cttp_server* srv = open_server(0, conns + 2, big);
-  if (srv == 0) {
+struct shape {
+  cttp_server* srv;
+  bench_link* links;
+  size_t conns;
+  size_t live;
+};
+
+static void shape_close(struct shape* sh) {
+  bench_link_close(sh->links, sh->conns);
+  free(sh->links);
+  cttp_server_close(sh->srv);
+}
+
+static bool shape_open(struct shape* sh, size_t conns, bool big) {
+  sh->conns = conns;
+  sh->srv = open_server(0, conns + 2, big);
+  if (sh->srv == 0) {
     bench_fail("cannot start the server");
-    return;
+    return false;
   }
-  bench_link* links = calloc(conns, sizeof *links);
-  if (links == 0) {
+  sh->links = calloc(conns, sizeof *sh->links);
+  if (sh->links == 0) {
     bench_fail("out of memory");
-    cttp_server_close(srv);
-    return;
+    cttp_server_close(sh->srv);
+    return false;
   }
-  for (size_t i = 0; i < conns; i++) { links[i].sock.handle = -1; }
-  unsigned short const port = cttp_server_port(srv);
+  for (size_t i = 0; i < conns; i++) { sh->links[i].sock.handle = -1; }
+  unsigned short const port = cttp_server_port(sh->srv);
   cttp_ip ip;
   if (cttp_net_ip(CTTP_LIT("127.0.0.1"), port, &ip) != CTTP_OK) {
     bench_fail("the server port is not an address");
-    free(links);
-    cttp_server_close(srv);
-    return;
+    shape_close(sh);
+    return false;
   }
   size_t const cap = big ? 80 * 1024 : 32768;
-  size_t const live = bench_link_open(ip, links, conns, cap);
-  if (live == 0) {
+  sh->live = bench_link_open(ip, sh->links, conns, cap);
+  if (sh->live == 0) {
     bench_fail("no connection to the server");
-    bench_link_close(links, conns);
-    free(links);
-    cttp_server_close(srv);
-    return;
+    shape_close(sh);
+    return false;
   }
+  return true;
+}
 
-  for (size_t i = 0; i < live; i++) { bench_link_fill(&links[i], depth); }
+static void shape_turn(struct shape const* sh, size_t depth) {
+  for (size_t i = 0; i < sh->live; i++) {
+    bench_link_read(&sh->links[i]);
+    bench_link_fill(&sh->links[i], depth);
+  }
+}
+
+static void shape_totals(struct shape const* sh, size_t* requests, size_t* bytes) {
+  *requests = 0;
+  *bytes = 0;
+  for (size_t i = 0; i < sh->live; i++) {
+    *requests += sh->links[i].done;
+    *bytes += sh->links[i].bytes;
+  }
+}
+
+static double shape_measure(struct shape const* sh, size_t depth, double seconds) {
+  double const start = bench_now_ns();
+  double const deadline = start + (seconds * 1e9);
+  for (;;) {
+    if (bench_now_ns() >= deadline) { break; }
+    (void)cttp_server_poll(sh->srv, 0);
+    shape_turn(sh, depth);
+  }
+  return bench_now_ns() - start;
+}
+
+static void run_shape(size_t conns, size_t depth, bool big) {
+  double const seconds = bench_seconds();
+  struct shape sh = {};
+  if (!shape_open(&sh, conns, big)) { return; }
+
+  for (size_t i = 0; i < sh.live; i++) { bench_link_fill(&sh.links[i], depth); }
   for (int warm = 0; warm < 200; warm++) {
-    (void)cttp_server_poll(srv, 0);
-    for (size_t i = 0; i < live; i++) {
-      bench_link_read(&links[i]);
-      bench_link_fill(&links[i], depth);
-    }
+    (void)cttp_server_poll(sh.srv, 0);
+    shape_turn(&sh, depth);
   }
 
   size_t base_requests = 0;
   size_t base_bytes = 0;
-  for (size_t i = 0; i < live; i++) {
-    base_requests += links[i].done;
-    base_bytes += links[i].bytes;
-  }
-  cttp_stats const before = cttp_server_stats(srv);
+  shape_totals(&sh, &base_requests, &base_bytes);
+  cttp_stats const before = cttp_server_stats(sh.srv);
 
-  double const start = bench_now_ns();
-  double const deadline = start + seconds * 1e9;
-  for (;;) {
-    if (bench_now_ns() >= deadline) { break; }
-    (void)cttp_server_poll(srv, 0);
-    for (size_t i = 0; i < live; i++) {
-      bench_link_read(&links[i]);
-      bench_link_fill(&links[i], depth);
-    }
-  }
-  double const elapsed = bench_now_ns() - start;
-  cttp_stats const after = cttp_server_stats(srv);
+  double const elapsed = shape_measure(&sh, depth, seconds);
+  cttp_stats const after = cttp_server_stats(sh.srv);
 
   size_t requests = 0;
   size_t bytes = 0;
-  for (size_t i = 0; i < live; i++) {
-    requests += links[i].done;
-    bytes += links[i].bytes;
-  }
+  shape_totals(&sh, &requests, &bytes);
   requests = requests > base_requests ? requests - base_requests : 0;
   bytes = bytes > base_bytes ? bytes - base_bytes : 0;
 
@@ -147,11 +172,11 @@ static void run_shape(size_t conns, size_t depth, bool big) {
   unsigned long long const copied = after.copied - before.copied;
 
   double const per_request = requests > 0 ? (double)requests : 1.0;
-  double const batches = (double)((depth + 15) / 16);
+  size_t const batch_rounds = (depth + 15) / 16;
+  double const batches = (double)batch_rounds;
   double const model =
-    (1.0 + (double)live + (double)live * batches) / ((double)live * (double)depth);
+    (1.0 + (double)sh.live + ((double)sh.live * batches)) / ((double)sh.live * (double)depth);
   double const per_sec = (double)requests * 1e9 / elapsed;
-
   double const calls = (double)(polls + recvs + sends) / per_request;
 
   bench_unit("ops/s");
@@ -166,9 +191,7 @@ static void run_shape(size_t conns, size_t depth, bool big) {
   bench_expect("copied/req", (double)copied / per_request, 0.0, 0.0);
   bench_extra("MiB/s", per_sec * (double)bytes / per_request / (1024.0 * 1024.0));
 
-  bench_link_close(links, conns);
-  free(links);
-  cttp_server_close(srv);
+  shape_close(&sh);
 }
 
 BENCH_RATE("server 1 conn depth 1", "server,net") {

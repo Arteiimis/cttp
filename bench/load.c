@@ -80,12 +80,12 @@ void bench_link_fill(bench_link* l, size_t depth) {
   size_t request_len = 0;
   (void)bench_request(&request_len);
   for (;;) {
-    size_t const outstanding = l->sent_bytes / request_len - l->done;
+    size_t const outstanding = (l->sent_bytes / request_len) - l->done;
     if (outstanding >= depth) { return; }
     size_t want = depth - outstanding;
     if (want * request_len > PIPE_LEN) { want = PIPE_LEN / request_len; }
     size_t const offset = l->sent_bytes % request_len;
-    cttp_str const part = {.data = PIPE + offset, .len = want * request_len - offset};
+    cttp_str const part = {.data = PIPE + offset, .len = (want * request_len) - offset};
     size_t sent = 0;
     if (cttp_net_send(l->sock, &part, 1, &sent) != CTTP_OK || sent == 0) { return; }
     l->sent_bytes += sent;
@@ -136,6 +136,99 @@ static bool split_address(char const* text, char host[64], unsigned short* port)
   return true;
 }
 
+struct load {
+  bench_link* links;
+  size_t conns;
+  size_t live;
+};
+
+static void load_close(struct load* ld) {
+  bench_link_close(ld->links, ld->conns);
+  free(ld->links);
+  cttp_net_fini();
+}
+
+static bool load_open(struct load* ld, char const* addr, cttp_ip ip, size_t conns) {
+  ld->conns = conns;
+  ld->links = calloc(conns, sizeof *ld->links);
+  if (ld->links == 0) {
+    fprintf(stderr, "bench: out of memory\n");
+    cttp_net_fini();
+    return false;
+  }
+  for (size_t i = 0; i < conns; i++) { ld->links[i].sock.handle = -1; }
+  ld->live = bench_link_open(ip, ld->links, conns, 65536);
+  if (ld->live == 0) {
+    fprintf(stderr, "bench: no connection to %s\n", addr);
+    load_close(ld);
+    return false;
+  }
+  return true;
+}
+
+static void load_turn(struct load const* ld, size_t depth) {
+  for (size_t i = 0; i < ld->live; i++) {
+    bench_link_read(&ld->links[i]);
+    bench_link_fill(&ld->links[i], depth);
+  }
+}
+
+static void load_totals(struct load const* ld, size_t* requests, size_t* bytes) {
+  *requests = 0;
+  *bytes = 0;
+  for (size_t i = 0; i < ld->live; i++) {
+    *requests += ld->links[i].done;
+    *bytes += ld->links[i].bytes;
+  }
+}
+
+static void load_idle(struct load const* ld) {
+  cttp_poll_fd fds[CTTP_POLL_MAX];
+  size_t const n = ld->live < CTTP_POLL_MAX ? ld->live : CTTP_POLL_MAX;
+  for (size_t i = 0; i < n; i++) {
+    fds[i] = (cttp_poll_fd){.sock = ld->links[i].sock, .events = CTTP_POLL_READ};
+  }
+  (void)cttp_net_poll(fds, n, 1);
+}
+
+static bool load_progress(struct load const* ld, size_t depth) {
+  bool progress = false;
+  for (size_t i = 0; i < ld->live; i++) {
+    size_t const before = ld->links[i].done;
+    bench_link_read(&ld->links[i]);
+    bench_link_fill(&ld->links[i], depth);
+    if (ld->links[i].done != before) { progress = true; }
+  }
+  return progress;
+}
+
+static double load_measure(struct load const* ld, size_t depth, double seconds) {
+  double const start = bench_now_ns();
+  double const deadline = start + (seconds * 1e9);
+  for (;;) {
+    if (bench_now_ns() >= deadline) { break; }
+    if (!load_progress(ld, depth)) { load_idle(ld); }
+  }
+  return bench_now_ns() - start;
+}
+
+static void
+load_report(struct load const* ld, double elapsed, size_t requests, size_t bytes, size_t depth) {
+  double const per_sec = (double)requests * 1e9 / elapsed;
+  double const per_request = requests > 0 ? (double)bytes / (double)requests : 0.0;
+  printf(
+    "%-14s %-36s %10.0f ops/s  %.2f us/req  %.0f MiB/s  (%zu conns x %zu)\n",
+    "client",
+    "connect",
+    per_sec,
+    per_sec > 0.0 ? 1e6 / per_sec : 0.0,
+    per_sec * per_request / (1024.0 * 1024.0),
+    ld->live,
+    depth
+  );
+  printf("  %zu requests, %zu bytes\n", requests, bytes);
+}
+
 int bench_connect(char const* addr, size_t conns, size_t depth, double seconds) {
   if (!cttp_net_init()) {
     fprintf(stderr, "bench: the platform layer did not start\n");
@@ -155,84 +248,26 @@ int bench_connect(char const* addr, size_t conns, size_t depth, double seconds) 
     cttp_net_fini();
     return 2;
   }
-  bench_link* links = calloc(conns, sizeof *links);
-  if (links == 0) {
-    fprintf(stderr, "bench: out of memory\n");
-    cttp_net_fini();
-    return 2;
-  }
-  for (size_t i = 0; i < conns; i++) { links[i].sock.handle = -1; }
-  size_t const live = bench_link_open(ip, links, conns, 65536);
-  if (live == 0) {
-    fprintf(stderr, "bench: no connection to %s\n", addr);
-    bench_link_close(links, conns);
-    free(links);
-    cttp_net_fini();
-    return 2;
-  }
 
-  for (size_t i = 0; i < live; i++) { bench_link_fill(&links[i], depth); }
-  for (int warm = 0; warm < 200; warm++) {
-    for (size_t i = 0; i < live; i++) {
-      bench_link_read(&links[i]);
-      bench_link_fill(&links[i], depth);
-    }
-  }
+  struct load ld = {};
+  if (!load_open(&ld, addr, ip, conns)) { return 2; }
+
+  for (size_t i = 0; i < ld.live; i++) { bench_link_fill(&ld.links[i], depth); }
+  for (int warm = 0; warm < 200; warm++) { load_turn(&ld, depth); }
 
   size_t base_requests = 0;
   size_t base_bytes = 0;
-  for (size_t i = 0; i < live; i++) {
-    base_requests += links[i].done;
-    base_bytes += links[i].bytes;
-  }
+  load_totals(&ld, &base_requests, &base_bytes);
 
-  double const start = bench_now_ns();
-  double const deadline = start + seconds * 1e9;
-  for (;;) {
-    if (bench_now_ns() >= deadline) { break; }
-    bool progress = false;
-    for (size_t i = 0; i < live; i++) {
-      size_t const before = links[i].done;
-      bench_link_read(&links[i]);
-      bench_link_fill(&links[i], depth);
-      if (links[i].done != before) { progress = true; }
-    }
-    if (!progress) {
-      cttp_poll_fd fds[CTTP_POLL_MAX];
-      size_t n = live < CTTP_POLL_MAX ? live : CTTP_POLL_MAX;
-      for (size_t i = 0; i < n; i++) {
-        fds[i] = (cttp_poll_fd){.sock = links[i].sock, .events = CTTP_POLL_READ};
-      }
-      (void)cttp_net_poll(fds, n, 1);
-    }
-  }
-  double const elapsed = bench_now_ns() - start;
+  double const elapsed = load_measure(&ld, depth, seconds);
 
   size_t requests = 0;
   size_t bytes = 0;
-  for (size_t i = 0; i < live; i++) {
-    requests += links[i].done;
-    bytes += links[i].bytes;
-  }
+  load_totals(&ld, &requests, &bytes);
   requests = requests > base_requests ? requests - base_requests : 0;
   bytes = bytes > base_bytes ? bytes - base_bytes : 0;
 
-  double const per_sec = (double)requests * 1e9 / elapsed;
-  double const per_request = requests > 0 ? (double)bytes / (double)requests : 0.0;
-  printf(
-    "%-14s %-36s %10.0f ops/s  %.2f us/req  %.0f MiB/s  (%zu conns x %zu)\n",
-    "client",
-    "connect",
-    per_sec,
-    per_sec > 0.0 ? 1e6 / per_sec : 0.0,
-    per_sec * per_request / (1024.0 * 1024.0),
-    live,
-    depth
-  );
-  printf("  %zu requests, %zu bytes\n", requests, bytes);
-
-  bench_link_close(links, conns);
-  free(links);
-  cttp_net_fini();
+  load_report(&ld, elapsed, requests, bytes, depth);
+  load_close(&ld);
   return 0;
 }
