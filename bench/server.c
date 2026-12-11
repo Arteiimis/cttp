@@ -181,6 +181,9 @@ static void run_shape(size_t conns, size_t depth, bool big) {
 
   bench_unit("ops/s");
   bench_count(requests, bytes);
+  bench_extra("polls/req", (double)polls / per_request);
+  bench_extra("recvs/req", (double)recvs / per_request);
+  bench_extra("sends/req", (double)sends / per_request);
   if (big) {
     bench_extra("calls/req", calls);
     bench_extra("calls/req one send per batch", model);
