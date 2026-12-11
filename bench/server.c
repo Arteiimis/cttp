@@ -183,12 +183,13 @@ static void run_shape(size_t conns, size_t depth, bool big) {
   bench_count(requests, bytes);
   bench_extra("polls/req", (double)polls / per_request);
   bench_extra("recvs/req", (double)recvs / per_request);
-  bench_extra("sends/req", (double)sends / per_request);
+  bench_extra("calls/req", calls);
+  double const per_batch = batches / (double)depth;
   if (big) {
-    bench_extra("calls/req", calls);
+    bench_extra("sends/req", (double)sends / per_request);
     bench_extra("calls/req one send per batch", model);
   } else {
-    bench_expect("calls/req", calls, model, model * 0.15);
+    bench_expect("sends/req", (double)sends / per_request, per_batch, per_batch * 0.15);
   }
   bench_extra("replies/req", (double)replies / per_request);
   bench_expect("copied/req", (double)copied / per_request, 0.0, 0.0);
