@@ -369,10 +369,10 @@ static enum flush_result h2_flush(struct cttp_conn* c) {
     size_t count = cttp_h2_pending(c->h2, parts, CTTP_NET_SLICES);
     if (count == 0) return FLUSH_DONE;
     size_t sent = 0;
-    c->srv->stats.sends++;
     cttp_result r = cttp_net_send(c->sock, parts, count, &sent);
     if (r == CTTP_NEED_MORE) return FLUSH_MORE;
     if (r != CTTP_OK) return FLUSH_ERROR;
+    c->srv->stats.sends++;
     cttp_h2_sent(c->h2, sent);
   }
 }
@@ -403,10 +403,10 @@ static enum flush_result conn_flush(struct cttp_conn* c) {
     if (count == 0) return FLUSH_DONE;
 
     size_t sent = 0;
-    c->srv->stats.sends++;
     cttp_result r = cttp_net_send(c->sock, parts, count, &sent);
     if (r == CTTP_NEED_MORE) return FLUSH_MORE;
     if (r != CTTP_OK) return FLUSH_ERROR;
+    c->srv->stats.sends++;
     c->sent_total += sent;
   }
 }
@@ -802,9 +802,9 @@ static bool conn_readable(cttp_server* srv, struct cttp_conn* c) {
   size_t space = c->cap - c->have;
   if (space > 0) {
     size_t got = 0;
-    srv->stats.recvs++;
     cttp_result r = cttp_net_recv(c->sock, c->buf + c->have, space, &got);
     if (r == CTTP_OK) {
+      srv->stats.recvs++;
       c->have += got;
       c->deadline_ms = cttp_net_ms() + srv->cfg.read_ms;
     } else if (r != CTTP_NEED_MORE) {
@@ -1069,12 +1069,12 @@ static void poll_deadlines(cttp_server* srv, int64_t now) {
 
 bool cttp_server_poll(cttp_server* srv, int timeout_ms) {
   if (!srv) return false;
-  srv->stats.polls++;
 
   int const wait = poll_wait_ms(srv, timeout_ms);
   size_t const count = poll_fill(srv);
   int const ready = cttp_net_poll(srv->pfds, count, wait);
   if (ready < 0) return false;
+  if (ready > 0) srv->stats.polls++;
 
   poll_dispatch(srv, count, ready);
   poll_sources(srv);
