@@ -89,7 +89,6 @@ void bench_link_fill(bench_link* l, size_t depth) {
     size_t sent = 0;
     if (cttp_net_send(l->sock, &part, 1, &sent) != CTTP_OK || sent == 0) { return; }
     l->sent_bytes += sent;
-    if (sent < part.len) { return; }
   }
 }
 
