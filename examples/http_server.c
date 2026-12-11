@@ -13,16 +13,17 @@ static void on_signal(int sig) {
   g_stop = 1;
 }
 
-static char const INDEX[] = "<!doctype html>\n"
-                            "<meta charset=\"utf-8\">\n"
-                            "<title>cttp</title>\n"
-                            "<h1>cttp</h1>\n"
-                            "<p>An HTTP/1.1 and HTTP/2 server on a zero-copy parser.</p>\n"
-                            "<ul>\n"
-                            "<li><a href=\"/big\">/big</a>: 8 KiB sent without a copy</li>\n"
-                            "<li><a href=\"/stream\">/stream</a>: 1 MiB generated, streamed</li>\n"
-                            "<li>POST /upload: counted as it arrives</li>\n"
-                            "</ul>\n";
+static char const INDEX[] =
+  "<!doctype html>\n"
+  "<meta charset=\"utf-8\">\n"
+  "<title>cttp</title>\n"
+  "<h1>cttp</h1>\n"
+  "<p>An HTTP/1.1 and HTTP/2 server on a zero-copy parser.</p>\n"
+  "<ul>\n"
+  "<li><a href=\"/big\">/big</a>: 8 KiB sent without a copy</li>\n"
+  "<li><a href=\"/stream\">/stream</a>: 1 MiB generated, streamed</li>\n"
+  "<li>POST /upload: counted as it arrives</li>\n"
+  "</ul>\n";
 
 static char g_big[8192];
 

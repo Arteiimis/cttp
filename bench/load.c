@@ -7,11 +7,12 @@
 #include "bench.h"
 #include "harness.h"
 
-static char REQUEST[] = "GET /items?page=1 HTTP/1.1\r\n"
-                        "Host: bench.local\r\n"
-                        "Accept: application/json\r\n"
-                        "Connection: keep-alive\r\n"
-                        "\r\n";
+static char REQUEST[] =
+  "GET /items?page=1 HTTP/1.1\r\n"
+  "Host: bench.local\r\n"
+  "Accept: application/json\r\n"
+  "Connection: keep-alive\r\n"
+  "\r\n";
 
 static size_t REQUEST_LEN;
 static char PIPE[8192];

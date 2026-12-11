@@ -104,10 +104,11 @@ struct cttp_server {
 
 static char const CONTINUE_HEAD[] = "HTTP/1.1 100 Continue\r\n\r\n";
 
-static char const BUSY_RESPONSE[] = "HTTP/1.1 503 Service Unavailable\r\n"
-                                    "Connection: close\r\n"
-                                    "Content-Length: 0\r\n"
-                                    "\r\n";
+static char const BUSY_RESPONSE[] =
+  "HTTP/1.1 503 Service Unavailable\r\n"
+  "Connection: close\r\n"
+  "Content-Length: 0\r\n"
+  "\r\n";
 
 static bool conn_queue_head(
   struct cttp_conn* c,

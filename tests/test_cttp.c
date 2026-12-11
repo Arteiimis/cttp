@@ -268,8 +268,9 @@ TEST(body_length, "core") {
 }
 
 TEST(chunked, "core") {
-  char const* raw = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
-                    "4;ext=1\r\nWiki\r\n5\r\npedia\r\n0\r\n\r\n";
+  char const* raw =
+    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+    "4;ext=1\r\nWiki\r\n5\r\npedia\r\n0\r\n\r\n";
   cttp_header fields[8];
   cttp_res res;
   CHECK_RESULT(parse_response(raw, strlen(raw), &res, fields, 8), CTTP_OK);
@@ -302,8 +303,9 @@ TEST(chunked, "core") {
 }
 
 TEST(chunked_trailer, "core") {
-  char const* raw = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
-                    "2\r\nhi\r\n0\r\nX-Sum: 1\r\n\r\n";
+  char const* raw =
+    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+    "2\r\nhi\r\n0\r\nX-Sum: 1\r\n\r\n";
   cttp_header fields[8];
   cttp_res res;
   CHECK_RESULT(parse_response(raw, strlen(raw), &res, fields, 8), CTTP_OK);
@@ -319,8 +321,9 @@ TEST(chunked_trailer, "core") {
 }
 
 TEST(chunked_pipelined, "core") {
-  char const* raw = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
-                    "1\r\na\r\n0\r\n\r\nNEXT";
+  char const* raw =
+    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+    "1\r\na\r\n0\r\n\r\nNEXT";
   cttp_header fields[8];
   cttp_res res;
   CHECK_RESULT(parse_response(raw, strlen(raw), &res, fields, 8), CTTP_OK);
@@ -639,8 +642,9 @@ TEST(truncation, "core") {
 }
 
 TEST(fuzz, "core,fuzz") {
-  char const* seed = "POST /p?q=1 HTTP/1.1\r\nHost: h\r\nContent-Length: 3\r\nTransfer-Encoding: "
-                     "identity\r\n\r\nabc";
+  char const* seed =
+    "POST /p?q=1 HTTP/1.1\r\nHost: h\r\nContent-Length: 3\r\nTransfer-Encoding: "
+    "identity\r\n\r\nabc";
   size_t seed_len = strlen(seed);
   char buf[256];
   sup_rng_seed(0x9E3779B9U);

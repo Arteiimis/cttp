@@ -50,6 +50,12 @@ AllowShortLambdasOnASingleLine: All
 AllowAllArgumentsOnNextLine: false # do not move every argument onto the next line
 AllowAllParametersOfDeclarationOnNextLine: false # do not move every parameter onto the next line
 AllowBreakBeforeNoexceptSpecifier: OnlyWithParen
+# A run of adjacent literals starts on the line after '=' and holds the
+# continuation indent, so the block reads top down instead of hanging off the
+# assignment aligned under its first word. It needs the break to land on
+# FirstIndent + ContinuationIndentWidth: AlignOperands other than DontAlign
+# turns this line into a no-op.
+AlwaysBreakBeforeMultilineStrings: true
 BreakBeforeBraces: Custom # Custom, Attach
 BreakBeforeBinaryOperators: NonAssignment # [None,NonAssignment,All]
 BreakBeforeInlineASMColon: Always

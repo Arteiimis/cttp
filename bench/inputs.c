@@ -5,37 +5,40 @@
 
 static char const REQ_LINE[] = "GET /api/v1/items?page=2&limit=50 HTTP/1.1\r\n\r\n";
 
-static char const REQ_MIN[] = "GET / HTTP/1.1\r\n"
-                              "Host: a\r\n"
-                              "Accept: a\r\n"
-                              "Accept-Encoding: a\r\n"
-                              "Connection: a\r\n"
-                              "Cookie: a\r\n"
-                              "Referer: a\r\n"
-                              "User-Agent: a\r\n"
-                              "X-Trace: a\r\n"
-                              "\r\n";
+static char const REQ_MIN[] =
+  "GET / HTTP/1.1\r\n"
+  "Host: a\r\n"
+  "Accept: a\r\n"
+  "Accept-Encoding: a\r\n"
+  "Connection: a\r\n"
+  "Cookie: a\r\n"
+  "Referer: a\r\n"
+  "User-Agent: a\r\n"
+  "X-Trace: a\r\n"
+  "\r\n";
 
-static char const REQ_8[] = "GET /api/v1/items?page=2&limit=50 HTTP/1.1\r\n"
-                            "Host: example.com\r\n"
-                            "User-Agent: cttp-bench/1.0\r\n"
-                            "Accept: application/json\r\n"
-                            "Accept-Encoding: gzip, deflate\r\n"
-                            "Connection: keep-alive\r\n"
-                            "Cache-Control: no-cache\r\n"
-                            "X-Request-Id: 8f14e45fceea167a5a36dedd4bea2543\r\n"
-                            "Cookie: session=abc123; theme=dark\r\n"
-                            "\r\n";
+static char const REQ_8[] =
+  "GET /api/v1/items?page=2&limit=50 HTTP/1.1\r\n"
+  "Host: example.com\r\n"
+  "User-Agent: cttp-bench/1.0\r\n"
+  "Accept: application/json\r\n"
+  "Accept-Encoding: gzip, deflate\r\n"
+  "Connection: keep-alive\r\n"
+  "Cache-Control: no-cache\r\n"
+  "X-Request-Id: 8f14e45fceea167a5a36dedd4bea2543\r\n"
+  "Cookie: session=abc123; theme=dark\r\n"
+  "\r\n";
 
-static char const RES_8[] = "HTTP/1.1 200 OK\r\n"
-                            "Content-Type: application/json\r\n"
-                            "Content-Length: 22\r\n"
-                            "Date: Tue, 01 Jan 2026 00:00:00 GMT\r\n"
-                            "Server: cttp\r\n"
-                            "Cache-Control: no-store\r\n"
-                            "Vary: Accept\r\n"
-                            "Set-Cookie: session=abc123; HttpOnly\r\n"
-                            "\r\n";
+static char const RES_8[] =
+  "HTTP/1.1 200 OK\r\n"
+  "Content-Type: application/json\r\n"
+  "Content-Length: 22\r\n"
+  "Date: Tue, 01 Jan 2026 00:00:00 GMT\r\n"
+  "Server: cttp\r\n"
+  "Cache-Control: no-store\r\n"
+  "Vary: Accept\r\n"
+  "Set-Cookie: session=abc123; HttpOnly\r\n"
+  "\r\n";
 
 static char REQ_WIDE[4096];
 static size_t REQ_WIDE_LEN;
