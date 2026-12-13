@@ -634,7 +634,7 @@ jobs:
           export CTTP_OPENSSL="$PWD/build/openssl-android/x86_64"
           xmake f -y -p android -a x86_64 --ndk="$ANDROID_NDK_HOME" --cttp_shared=n -o build/android-x86_64
           xmake -y tests
-          bin=$(find build/android-x86_64 -name tests -o -name 'tests.exe' | head -1)
+          bin=$(find build/android-x86_64 -type f \( -name tests -o -name 'tests.exe' \) | head -1)
           echo "the suite landed at: $bin"
           find build/android-x86_64 -maxdepth 5 | head -40
           test -n "$bin"
@@ -655,12 +655,16 @@ jobs:
           disable-animations: true
           script: |
             set -e
-            adb push "$CTTP_TEST_BIN" /data/local/tmp/tests
-            for name in cert key other other-key expired expired-key; do
-              adb push "tests/$name.pem" "/data/local/tmp/$name.pem"
+            adb -s emulator-5554 wait-for-device
+            for attempt in 1 2 3 4 5 6 7 8 9 10; do
+              adb -s emulator-5554 push "$CTTP_TEST_BIN" /data/local/tmp/tests && break
+              sleep 5
             done
-            adb shell chmod 755 /data/local/tmp/tests
-            adb shell "cd /data/local/tmp && CTTP_TEST_CERT=/data/local/tmp/cert.pem CTTP_TEST_KEY=/data/local/tmp/key.pem CTTP_TEST_OTHER_CERT=/data/local/tmp/other.pem CTTP_TEST_OTHER_KEY=/data/local/tmp/other-key.pem CTTP_TEST_EXPIRED_CERT=/data/local/tmp/expired.pem CTTP_TEST_EXPIRED_KEY=/data/local/tmp/expired-key.pem ./tests --quiet ${{ steps.reach.outputs.tags }} --expect=${{ steps.reach.outputs.expect }}"
+            for name in cert key other other-key expired expired-key; do
+              adb -s emulator-5554 push "tests/$name.pem" "/data/local/tmp/$name.pem"
+            done
+            adb -s emulator-5554 shell chmod 755 /data/local/tmp/tests
+            adb -s emulator-5554 shell "cd /data/local/tmp && CTTP_TEST_CERT=/data/local/tmp/cert.pem CTTP_TEST_KEY=/data/local/tmp/key.pem CTTP_TEST_OTHER_CERT=/data/local/tmp/other.pem CTTP_TEST_OTHER_KEY=/data/local/tmp/other-key.pem CTTP_TEST_EXPIRED_CERT=/data/local/tmp/expired.pem CTTP_TEST_EXPIRED_KEY=/data/local/tmp/expired-key.pem ./tests --quiet ${{ steps.reach.outputs.tags }} --expect=${{ steps.reach.outputs.expect }}"
 
   bench:
     name: linux clang-23 benchmarks
