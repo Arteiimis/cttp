@@ -905,7 +905,7 @@ static void accept_ready(cttp_server* srv) {
 cttp_result cttp_server_open(cttp_server** out, cttp_server_config const* cfg) {
   if (!out) return CTTP_EINVAL;
   *out = CTTP_NULL;
-  if (!cfg) return CTTP_EINVAL;
+  if (!cfg || cfg->abi_version != CTTP_ABI_VERSION) return CTTP_EINVAL;
 
   cttp_server* srv = calloc(1, sizeof *srv);
   if (!srv) return CTTP_ENOSPC;

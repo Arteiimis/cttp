@@ -39,6 +39,7 @@ static void on_request(void* user, cttp_stream* s) {
 
 int main(void) {
   cttp_server_config cfg = {
+    .abi_version = CTTP_ABI_VERSION,
     .handler = {.on_request = on_request},
     .addr = {.host = "127.0.0.1", .port = 8080},
     .http2 = true,
@@ -59,6 +60,7 @@ Create a `cttp_tls` context from caller-owned PEM bytes (no disk files opened) a
 ```c
 cttp_tls_attach();  /* once per process */
 cttp_tls_config tls_cfg = {
+  .abi_version = CTTP_ABI_VERSION,
   .cert = pem_cert, .key = pem_key,
   .alpn = (cttp_str[]){CTTP_LIT("h2"), CTTP_LIT("http/1.1")},
   .alpn_count = 2,

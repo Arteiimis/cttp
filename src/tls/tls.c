@@ -14,6 +14,7 @@
 struct cttp_tls {
   SSL_CTX* ctx;
   cttp_tls_role role;
+  bool omit_sni;
   unsigned char alpn[128];
   size_t alpn_len;
 };
@@ -193,6 +194,7 @@ static cttp_result validate(cttp_tls_config const* cfg) {
 cttp_result cttp_tls_open(cttp_tls** out, cttp_tls_config const* cfg) {
   if (!out || !cfg) return CTTP_EINVAL;
   *out = CTTP_NULL;
+  if (cfg->abi_version != CTTP_ABI_VERSION) return CTTP_EINVAL;
   cttp_result check = validate(cfg);
   if (check != CTTP_OK) return check;
   if (!init_once()) return CTTP_EPROTO;
@@ -200,6 +202,7 @@ cttp_result cttp_tls_open(cttp_tls** out, cttp_tls_config const* cfg) {
   struct cttp_tls* tls = calloc(1, sizeof *tls);
   if (!tls) return CTTP_ENOSPC;
   tls->role = cfg->role;
+  tls->omit_sni = cfg->omit_sni;
 
   bool built = cfg->role == CTTP_TLS_CLIENT ? open_client(tls, cfg) : open_server(tls, cfg);
   if (!built) {
@@ -235,7 +238,15 @@ void cttp_tls_close(cttp_tls* tls) {
   free(tls);
 }
 
-static bool set_peer_name(SSL* ssl, cttp_str peer) {
+static bool announce_name(SSL* ssl, char* name, bool omit) {
+  return omit || SSL_set_tlsext_host_name(ssl, name) == 1;
+}
+
+static bool verify_name(SSL* ssl, char* name) {
+  return X509_VERIFY_PARAM_set1_host(SSL_get0_param(ssl), name, 0) == 1;
+}
+
+static bool set_peer_name(SSL* ssl, cttp_str peer, bool omit_sni) {
   if (peer.len == 0) return true;
   if (peer.len >= 256) return false;
 
@@ -247,8 +258,7 @@ static bool set_peer_name(SSL* ssl, cttp_str peer) {
   if (cttp_net_ip(peer, 0, &ip) == CTTP_OK) {
     return X509_VERIFY_PARAM_set1_ip_asc(SSL_get0_param(ssl), buf) == 1;
   }
-  if (SSL_set_tlsext_host_name(ssl, buf) != 1) return false;
-  return X509_VERIFY_PARAM_set1_host(SSL_get0_param(ssl), buf, 0) == 1;
+  return announce_name(ssl, buf, omit_sni) && verify_name(ssl, buf);
 }
 
 static cttp_result conn_open(void* ctx, cttp_socket sock, cttp_str peer, void** out) {
@@ -271,7 +281,7 @@ static cttp_result conn_open(void* ctx, cttp_socket sock, cttp_str peer, void** 
 
   if (tls->role == CTTP_TLS_CLIENT) {
     SSL_set_connect_state(c->ssl);
-    if (!set_peer_name(c->ssl, peer)) {
+    if (!set_peer_name(c->ssl, peer, tls->omit_sni)) {
       SSL_free(c->ssl);
       free(c);
       return CTTP_EINVAL;

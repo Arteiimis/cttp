@@ -150,6 +150,7 @@ int main(int argc, char** argv) {
     char* cert = read_pem(argv[2]);
     char* key = read_pem(argv[3]);
     cttp_tls_config tcfg = {
+      .abi_version = CTTP_ABI_VERSION,
       .cert = {.data = cert, .len = cert ? strlen(cert) : 0},
       .key = {.data = key, .len = key ? strlen(key) : 0},
       .alpn = (cttp_str[]){CTTP_LIT("h2"), CTTP_LIT("http/1.1")},
@@ -168,6 +169,7 @@ int main(int argc, char** argv) {
   (void)signal(SIGTERM, on_signal);
 
   cttp_server_config cfg = {
+    .abi_version = CTTP_ABI_VERSION,
     .handler = {.on_request = on_request, .on_body = on_body, .on_finish = on_finish},
     .addr = {.host = "127.0.0.1", .port = port},
     .http2 = true,

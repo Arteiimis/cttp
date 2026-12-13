@@ -17,6 +17,7 @@ enum conn_state {
   CT_CONN_TUNNEL,
   CT_CONN_HANDSHAKE,
   CT_CONN_HEAD,
+  CT_CONN_WAIT,
   CT_CONN_BODY,
   CT_CONN_IDLE
 };
@@ -27,6 +28,7 @@ struct cttp_call {
   cttp_client* cli;
   cttp_message msg;
   char* body_copy;
+  cttp_header* head_fields;
   ct_conn* conn;
   void* user;
   char host[256];
@@ -52,6 +54,8 @@ struct ct_conn {
   bool keep;
   bool head_written;
   bool request_done;
+  bool awaiting_continue;
+  bool saw_continue;
   bool eof;
   bool polled;
   unsigned gen;
@@ -96,9 +100,29 @@ struct cttp_client {
 
 static void conn_fail(cttp_client* cli, ct_conn* c, cttp_result result);
 static bool conn_advance(cttp_client* cli, ct_conn* c);
+static bool conn_wait(cttp_client* cli, ct_conn* c);
+static bool conn_head(cttp_client* cli, ct_conn* c);
 
 static cttp_str view(char const* data, size_t len) {
   return (cttp_str){.data = data, .len = len};
+}
+
+static bool waits_for_verdict(cttp_client_config const* cfg, cttp_message const* msg) {
+  if (!cfg->expect_continue) return false;
+  return msg->source.read != CTTP_NULL || msg->body.len > 0;
+}
+
+static bool expect_attach(cttp_client* cli, cttp_call* call) {
+  if (!waits_for_verdict(&cli->cfg, &call->msg)) return true;
+  size_t const n = call->msg.head.field_count;
+  cttp_header* slots = malloc((n + 1) * sizeof *slots);
+  if (!slots) return false;
+  if (n > 0 && call->msg.head.fields) { memcpy(slots, call->msg.head.fields, n * sizeof *slots); }
+  slots[n] = (cttp_header){.name = CTTP_LIT("Expect"), .value = CTTP_LIT("100-continue")};
+  call->head_fields = slots;
+  call->msg.head.fields = slots;
+  call->msg.head.field_count = n + 1;
+  return true;
 }
 
 static void queue_remove_at(cttp_client* cli, size_t at) {
@@ -189,6 +213,8 @@ static void conn_done(cttp_client* cli, ct_conn* c, bool reusable) {
   c->keep = false;
   c->head_written = false;
   c->request_done = false;
+  c->awaiting_continue = false;
+  c->saw_continue = false;
   c->body_pos = 0;
   c->eof = false;
   c->out_len = 0;
@@ -205,6 +231,7 @@ static void call_report(cttp_client* cli, cttp_call* call, cttp_result result) {
   if (cli->cfg.handler.on_finish) cli->cfg.handler.on_finish(cli->cfg.handler.user, call);
   call->conn = CTTP_NULL;
   free(call->body_copy);
+  free(call->head_fields);
   free(call);
 }
 
@@ -231,6 +258,8 @@ static void conn_close(cttp_client* cli, ct_conn* c) {
   c->keep = false;
   c->head_written = false;
   c->request_done = false;
+  c->awaiting_continue = false;
+  c->saw_continue = false;
   cli->nconns--;
   if (call && !call->done) { call_report(cli, call, CTTP_ECLOSED); }
 }
@@ -295,6 +324,8 @@ static void bind_call(cttp_client* cli, ct_conn* c, cttp_call* call, bool reused
   c->keep = false;
   c->head_written = false;
   c->request_done = false;
+  c->awaiting_continue = false;
+  c->saw_continue = false;
   c->body_pos = 0;
   c->eof = false;
   c->out_len = 0;
@@ -529,7 +560,9 @@ static bool conn_fill_request(cttp_client* cli, ct_conn* c) {
     }
     c->out_len = cttp_writer_len(&w);
     c->head_written = true;
+    c->awaiting_continue = waits_for_verdict(&cli->cfg, &call->msg);
   }
+  if (c->awaiting_continue) return true;
   if (c->request_done) return true;
   if (call->msg.source.read != CTTP_NULL) return request_source(cli, c);
   return request_body(cli, c);
@@ -585,6 +618,7 @@ static bool conn_body(cttp_client* cli, ct_conn* c) {
 enum head {
   HEAD_FAILED,
   HEAD_WAIT,
+  HEAD_CONTINUE,
   HEAD_PARSED
 };
 
@@ -600,7 +634,9 @@ static enum head head_parse(cttp_client* cli, ct_conn* c) {
       return HEAD_FAILED;
     }
     if (c->res.status >= 200) return HEAD_PARSED;
+    c->saw_continue = true;
     c->start += c->res.head_len;
+    if (!c->request_done) return HEAD_CONTINUE;
   }
 }
 
@@ -623,15 +659,34 @@ static bool head_body(cttp_client* cli, ct_conn* c, cttp_call* call, unsigned ge
   return conn_body(cli, c);
 }
 
+static bool conn_wait(cttp_client* cli, ct_conn* c) {
+  unsigned gen = c->gen;
+  cttp_call* call = c->call;
+  c->saw_continue = false;
+  enum head parsed = head_parse(cli, c);
+  if (parsed == HEAD_FAILED) return false;
+  if (parsed == HEAD_PARSED) return head_body(cli, c, call, gen);
+  if (parsed == HEAD_WAIT && !c->saw_continue) return true;
+  c->awaiting_continue = false;
+  c->state = CT_CONN_HEAD;
+  call->flushed = false;
+  return conn_head(cli, c);
+}
+
 static bool conn_head(cttp_client* cli, ct_conn* c) {
   unsigned gen = c->gen;
   cttp_call* call = c->call;
   if (!c->request_done || c->out_sent < c->out_len) {
     if (!conn_fill_request(cli, c)) return false;
     if (!conn_flush(cli, c)) return false;
-    if (!call->flushed && c->request_done && c->out_sent == c->out_len) {
+    bool const sent = c->out_sent == c->out_len && (c->request_done || c->awaiting_continue);
+    if (!call->flushed && sent) {
       call->flushed = true;
       c->deadline = cttp_net_ms() + call->read_ms;
+    }
+    if (c->awaiting_continue && c->out_sent == c->out_len) {
+      c->state = CT_CONN_WAIT;
+      return conn_wait(cli, c);
     }
     return true;
   }
@@ -859,6 +914,7 @@ static bool conn_advance(cttp_client* cli, ct_conn* c) {
     case CT_CONN_TUNNEL   : return conn_tunnel(cli, c);
     case CT_CONN_HANDSHAKE: return conn_handshake(cli, c);
     case CT_CONN_HEAD     : return conn_head(cli, c);
+    case CT_CONN_WAIT     : return conn_wait(cli, c);
     case CT_CONN_BODY     : return conn_body(cli, c);
     default               : return true;
   }
@@ -885,6 +941,14 @@ static void expire(cttp_client* cli) {
   for (size_t i = 0; i < cli->max_conns; i++) {
     ct_conn* c = &cli->conns[i];
     if (c->state == CT_CONN_FREE || c->deadline <= 0 || now < c->deadline) continue;
+    if (c->state == CT_CONN_WAIT) {
+      c->awaiting_continue = false;
+      c->state = CT_CONN_HEAD;
+      c->call->flushed = false;
+      c->deadline = 0;
+      (void)conn_head(cli, c);
+      continue;
+    }
     if (c->call) {
       conn_fail(cli, c, CTTP_ETIMEDOUT);
     } else {
@@ -928,7 +992,8 @@ static void client_dispatch(cttp_client* cli, size_t count, int ready) {
     if (readable && owns_bytes) {
       if (!conn_read(cli, c)) continue;
       if (c->state == CT_CONN_FREE) continue;
-      if (c->state == CT_CONN_HEAD || c->state == CT_CONN_BODY || c->state == CT_CONN_TUNNEL) {
+      bool const reads_head = c->state == CT_CONN_HEAD || c->state == CT_CONN_WAIT;
+      if (reads_head || c->state == CT_CONN_BODY || c->state == CT_CONN_TUNNEL) {
         (void)conn_advance(cli, c);
         continue;
       }
@@ -990,6 +1055,11 @@ cttp_result cttp_client_send(cttp_client* cli, cttp_message const* msg, cttp_cal
       return CTTP_ENOSPC;
     }
     memcpy(call->body_copy, msg->body.data, msg->body.len);
+  }
+  if (!expect_attach(cli, call)) {
+    free(call->body_copy);
+    free(call);
+    return CTTP_ENOSPC;
   }
 
   ct_conn* reuse = idle_match(cli, call);
@@ -1069,6 +1139,7 @@ static void client_defaults(cttp_client_config* cfg) {
 cttp_result cttp_client_open(cttp_client** out, cttp_client_config const* cfg) {
   if (!out || !cfg) return CTTP_EINVAL;
   *out = CTTP_NULL;
+  if (cfg->abi_version != CTTP_ABI_VERSION) return CTTP_EINVAL;
   if (!cfg->handler.on_finish || !cfg->resolve.lookup) return CTTP_EINVAL;
 
   cttp_client* cli = calloc(1, sizeof *cli);

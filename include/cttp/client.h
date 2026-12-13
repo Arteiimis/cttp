@@ -70,6 +70,7 @@ typedef struct cttp_resolver {
  * already follows.
  */
 typedef struct cttp_client_config {
+  uint32_t abi_version;        /**< CTTP_ABI_VERSION: the layout this caller was compiled against. */
   cttp_client_handler handler; /**< Required, by value: a client has exactly one. */
   cttp_resolver resolve;       /**< Required in practice: without it nothing can be dialled. */
   cttp_tls* tls;               /**< A client context, or null for plain TCP. One client, one scheme. */
@@ -84,12 +85,14 @@ typedef struct cttp_client_config {
   int idle_ms;                 /**< 0 -> 60000, a pooled connection with no work. */
   int read_ms;                 /**< 0 -> 60000, between response bytes of a call. */
   int write_ms;                /**< 0 -> 10000, while a request source has nothing. */
+  bool expect_continue;        /**< Send Expect: 100-continue and hold the body until the 1xx. */
+  void* reserved[4];           /**< Zero: where a later version puts a field without moving one. */
 } cttp_client_config;
 
 /**
  * @brief Starts a client.
- * @return CTTP_EINVAL for a null handler or resolver, or what the platform
- * reported while setting up.
+ * @return CTTP_EINVAL for an unknown @c abi_version, a null handler or a null
+ * resolver, or what the platform reported while setting up.
  */
 [[nodiscard]] cttp_result cttp_client_open(cttp_client** out, cttp_client_config const* cfg);
 

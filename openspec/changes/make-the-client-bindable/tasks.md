@@ -2,20 +2,20 @@
 
 ## 1. A version word in the three configuration structs
 
-- [ ] 1.1 Add `CTTP_ABI_VERSION` to `include/cttp/core.h` and `uint32_t abi_version` plus `void* reserved[4]` to `cttp_client_config`, `cttp_server_config` and `cttp_tls_config`, and set the word at every construction site in `tests/`, `examples/` and `bench/` — verify `xmake` builds and `xmake run tests` is green.
-- [ ] 1.2 Refuse a zero word and a word newer than the library in `cttp_client_open`, `cttp_server_open` and `cttp_tls_open`, before any other field is read — verify three name-tagged cases (zero, current, newer) pass under `xmake run tests --tag=client,server,tls`.
-- [ ] 1.3 Add a case that an older word is read as its own prefix, by constructing the older layout and checking that a field added since takes its documented default — verify `xmake run tests --name=abi` is green.
-- [ ] 1.4 State the rule where a caller reads it: the version paragraph and the new first field in each configuration table of `docs/api.md`, and the doc comment on the macro — verify `xmake audit` passes with the page and the headers agreeing.
+- [x] 1.1 Add `CTTP_ABI_VERSION` to `include/cttp/core.h` and `uint32_t abi_version` plus `void* reserved[4]` to `cttp_client_config`, `cttp_server_config` and `cttp_tls_config`, and set the word at every construction site in `tests/`, `examples/` and `bench/` — verify `xmake` builds and `xmake run tests` is green.
+- [x] 1.2 Refuse a zero word and a word newer than the library in `cttp_client_open`, `cttp_server_open` and `cttp_tls_open`, before any other field is read — verify three name-tagged cases (zero, current, newer) pass under `xmake run tests --tag=client,server,tls`.
+- [x] 1.3 Add a case that a word this library does not know is refused without a byte past the word being read, with a four-byte buffer standing in for the caller's struct, and record that the older-caller prefix is proven by the cross-version test once a tag carries the word — verify `xmake run tests --name=abi` is green.
+- [x] 1.4 State the rule where a caller reads it: the version paragraph and the new first field in each configuration table of `docs/api.md`, and the doc comment on the macro — verify `xmake audit` passes with the page and the headers agreeing.
 
 ## 2. The two fields the freeze waits for
 
-- [ ] 2.1 Add `bool omit_sni` to `cttp_tls_config`, split `set_peer_name` into announcing and verifying, and keep the address branch as it is — verify `xmake run tests --tag=tls` passes a case where a server reports a null server name and the certificate still verifies.
-- [ ] 2.2 Cover the three outcomes of 2.1: the default announces, omitting against a default certificate that carries the peer name succeeds, and omitting against one that carries another name fails as a verification failure — verify the three cases pass under `--tag=tls,net`.
-- [ ] 2.3 Add `bool expect_continue` to `cttp_client_config`, write the head alone when it is set, and let the existing sub-200 skip carry the interim head before the body goes out — verify a case against `cttp_server` (which already answers the expectation) passes under `--tag=client,net`.
-- [ ] 2.4 Make the wait bounded by `read_ms` and make its expiry write the body instead of failing the call, and tag that case `slow` — verify `xmake run tests --name=expect --tag=slow` passes and `--tag=client,net` stays green.
-- [ ] 2.5 Add a case where the server answers the head with a final status: no body is written and the call reports that status — verify it passes under `--tag=client,net`.
-- [ ] 2.6 Document both fields in the client and TLS tables of `docs/api.md`, including that omitting the name on shared hosting is an unreachable handshake rather than a workaround — verify `xmake audit` passes.
-- [ ] 2.7 Move roadmap rows R2 and R8 to `done` in the commits that close them, once their done-when sentences hold in this tree — verify `docs/roadmap.md` shows both as `done` and names what closed them.
+- [x] 2.1 Add `bool omit_sni` to `cttp_tls_config`, split `set_peer_name` into announcing and verifying, and keep the address branch as it is — verify `xmake run tests --tag=tls` passes a case where a server reports a null server name and the certificate still verifies.
+- [x] 2.2 Cover the three outcomes of 2.1: the default announces, omitting against a default certificate that carries the peer name succeeds, and omitting against one that carries another name fails as a verification failure — verify the three cases pass under `--tag=tls,net`.
+- [x] 2.3 Add `bool expect_continue` to `cttp_client_config`, write the head alone when it is set, and let the existing sub-200 skip carry the interim head before the body goes out — verify a case against `cttp_server` (which already answers the expectation) passes under `--tag=client,net`.
+- [x] 2.4 Make the wait bounded by `read_ms` and make its expiry write the body instead of failing the call, and tag that case `slow` — verify `xmake run tests --name=expect --tag=slow` passes and `--tag=client,net` stays green.
+- [x] 2.5 Add a case where the server answers the head with a final status: no body is written and the call reports that status — verify it passes under `--tag=client,net`.
+- [x] 2.6 Document both fields in the client and TLS tables of `docs/api.md`, including that omitting the name on shared hosting is an unreachable handshake rather than a workaround — verify `xmake audit` passes.
+- [x] 2.7 Move roadmap rows R2 and R8 to `done` in the commits that close them, once their done-when sentences hold in this tree — verify `docs/roadmap.md` shows both as `done` and names what closed them.
 
 ## 3. What a caller can see
 

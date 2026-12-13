@@ -73,6 +73,7 @@ typedef struct cttp_stats {
  * means the default stated here.
  */
 typedef struct cttp_server_config {
+  uint32_t abi_version; /**< CTTP_ABI_VERSION: the layout this caller was compiled against. */
   cttp_handler handler; /**< Required, by value: a server has exactly one. */
   cttp_addr addr;       /**< Bound address; port 0 picks a free one, see cttp_server_port. */
   size_t max_conns;     /**< 0 -> 64, capped at CTTP_POLL_MAX - 1. */
@@ -85,13 +86,15 @@ typedef struct cttp_server_config {
   int read_ms;          /**< 0 -> 10000, while a request or a response is in flight. */
   cttp_tls* tls;        /**< A cttp_tls context, or null for plain TCP; ALPN picks the protocol. */
   bool http2;           /**< Accept h2c by sniffing the client preface; with TLS, ALPN decides. */
+  void* reserved[4];    /**< Zero: where a later version puts a field without moving one. */
 } cttp_server_config;
 
 /**
  * @brief Starts a server.
  * @param out  Receives the server, to be released with cttp_server_close.
- * @return The first reason the server could not start: CTTP_EINVAL for a null
- * handler, or whatever the platform layer reported for the address.
+ * @return The first reason the server could not start: CTTP_EINVAL for an
+ * unknown @c abi_version or a null handler, or whatever the platform layer
+ * reported for the address.
  */
 [[nodiscard]] cttp_result cttp_server_open(cttp_server** out, cttp_server_config const* cfg);
 

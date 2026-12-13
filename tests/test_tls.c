@@ -192,6 +192,7 @@ static void client_close(struct client* cl) {
 
 static cttp_server* start(cttp_tls* tls, struct app* app) {
   cttp_server_config cfg = {
+    .abi_version = CTTP_ABI_VERSION,
     .handler = {.user = app, .on_request = app_request, .on_body = app_body, .on_close = app_close},
     .addr = {.host = "127.0.0.1", .port = 0},
     .max_conns = 4,
@@ -209,6 +210,7 @@ static cttp_server* start(cttp_tls* tls, struct app* app) {
 TEST(tls_h1, "tls,net") {
   cttp_tls_attach();
   cttp_tls_config tcfg = {
+    .abi_version = CTTP_ABI_VERSION,
     .cert = pem_cert(),
     .key = pem_key(),
     .alpn = (cttp_str[]){CTTP_LIT("h2"), CTTP_LIT("http/1.1")},
@@ -270,6 +272,7 @@ TEST(tls_h1, "tls,net") {
 TEST(tls_h2, "tls,net") {
   cttp_tls_attach();
   cttp_tls_config tcfg = {
+    .abi_version = CTTP_ABI_VERSION,
     .cert = pem_cert(),
     .key = pem_key(),
     .alpn = (cttp_str[]){CTTP_LIT("h2"), CTTP_LIT("http/1.1")},
@@ -401,7 +404,7 @@ TEST(alpn, "tls,net") {
   struct app app;
   struct client cl;
 
-  cttp_tls_config none = {.cert = pem_cert(), .key = pem_key()};
+  cttp_tls_config none = {.abi_version = CTTP_ABI_VERSION, .cert = pem_cert(), .key = pem_key()};
   cttp_tls* tls = tls_context(&none);
   CHECK(tls != CTTP_NULL);
   if (!tls) return;
@@ -423,6 +426,7 @@ TEST(alpn, "tls,net") {
   cttp_tls_close(tls);
 
   cttp_tls_config cfg = {
+    .abi_version = CTTP_ABI_VERSION,
     .cert = pem_cert(),
     .key = pem_key(),
     .alpn = (cttp_str[]){CTTP_LIT("h2"), CTTP_LIT("http/1.1")},
@@ -451,6 +455,7 @@ TEST(alpn, "tls,net") {
 
 TEST(client_cert, "tls,net") {
   cttp_tls_config cfg = {
+    .abi_version = CTTP_ABI_VERSION,
     .cert = pem_cert(),
     .key = pem_key(),
     .ca = pem_cert(),
@@ -502,6 +507,7 @@ TEST(client_cert, "tls,net") {
 
 TEST(close_notify, "tls,net") {
   cttp_tls_config cfg = {
+    .abi_version = CTTP_ABI_VERSION,
     .cert = pem_cert(),
     .key = pem_key(),
     .alpn = (cttp_str[]){CTTP_LIT("http/1.1")},
@@ -561,6 +567,7 @@ client_tls(cttp_server* srv, cttp_socket* sock, cttp_tls* ctx, cttp_str peer, ct
 TEST(client_verify, "tls,net") {
   cttp_tls_attach();
   cttp_tls_config server_cfg = {
+    .abi_version = CTTP_ABI_VERSION,
     .cert = pem_cert(),
     .key = pem_key(),
     .alpn = (cttp_str[]){CTTP_LIT("http/1.1")},
@@ -569,6 +576,7 @@ TEST(client_verify, "tls,net") {
   cttp_tls* server_tls = CTTP_NULL;
   CHECK_RESULT(cttp_tls_open(&server_tls, &server_cfg), CTTP_OK);
   cttp_tls_config client_cfg = {
+    .abi_version = CTTP_ABI_VERSION,
     .ca = pem_cert(),
     .role = CTTP_TLS_CLIENT,
     .alpn = (cttp_str[]){CTTP_LIT("http/1.1")},
@@ -613,10 +621,11 @@ TEST(client_verify, "tls,net") {
 
 TEST(client_verify_fails, "tls,net") {
   cttp_tls_attach();
-  cttp_tls_config server_cfg = {.cert = pem_cert(), .key = pem_key()};
+  cttp_tls_config server_cfg =
+    {.abi_version = CTTP_ABI_VERSION, .cert = pem_cert(), .key = pem_key()};
   cttp_tls* server_tls = CTTP_NULL;
   CHECK_RESULT(cttp_tls_open(&server_tls, &server_cfg), CTTP_OK);
-  cttp_tls_config client_cfg = {.role = CTTP_TLS_CLIENT};
+  cttp_tls_config client_cfg = {.abi_version = CTTP_ABI_VERSION, .role = CTTP_TLS_CLIENT};
   cttp_tls* client_ctx = CTTP_NULL;
   CHECK_RESULT(cttp_tls_open(&client_ctx, &client_cfg), CTTP_OK);
   struct app app;
@@ -640,10 +649,12 @@ TEST(client_verify_fails, "tls,net") {
 
 TEST(client_insecure, "tls,net") {
   cttp_tls_attach();
-  cttp_tls_config server_cfg = {.cert = pem_cert(), .key = pem_key()};
+  cttp_tls_config server_cfg =
+    {.abi_version = CTTP_ABI_VERSION, .cert = pem_cert(), .key = pem_key()};
   cttp_tls* server_tls = CTTP_NULL;
   CHECK_RESULT(cttp_tls_open(&server_tls, &server_cfg), CTTP_OK);
-  cttp_tls_config client_cfg = {.role = CTTP_TLS_CLIENT, .insecure = true};
+  cttp_tls_config client_cfg =
+    {.abi_version = CTTP_ABI_VERSION, .role = CTTP_TLS_CLIENT, .insecure = true};
   cttp_tls* client_ctx = CTTP_NULL;
   CHECK_RESULT(cttp_tls_open(&client_ctx, &client_cfg), CTTP_OK);
   struct app app;
@@ -668,6 +679,7 @@ TEST(client_insecure, "tls,net") {
 TEST(client_cert_required, "tls,net") {
   cttp_tls_attach();
   cttp_tls_config server_cfg = {
+    .abi_version = CTTP_ABI_VERSION,
     .cert = pem_cert(),
     .key = pem_key(),
     .ca = pem_cert(),
@@ -675,11 +687,17 @@ TEST(client_cert_required, "tls,net") {
   };
   cttp_tls* server_tls = CTTP_NULL;
   CHECK_RESULT(cttp_tls_open(&server_tls, &server_cfg), CTTP_OK);
-  cttp_tls_config with_cert =
-    {.role = CTTP_TLS_CLIENT, .ca = pem_cert(), .cert = pem_cert(), .key = pem_key()};
+  cttp_tls_config with_cert = {
+    .abi_version = CTTP_ABI_VERSION,
+    .role = CTTP_TLS_CLIENT,
+    .ca = pem_cert(),
+    .cert = pem_cert(),
+    .key = pem_key()
+  };
   cttp_tls* client_ctx = CTTP_NULL;
   CHECK_RESULT(cttp_tls_open(&client_ctx, &with_cert), CTTP_OK);
-  cttp_tls_config without = {.role = CTTP_TLS_CLIENT, .ca = pem_cert()};
+  cttp_tls_config without =
+    {.abi_version = CTTP_ABI_VERSION, .role = CTTP_TLS_CLIENT, .ca = pem_cert()};
   cttp_tls* bare_ctx = CTTP_NULL;
   CHECK_RESULT(cttp_tls_open(&bare_ctx, &without), CTTP_OK);
   struct app app;
@@ -723,15 +741,18 @@ TEST(bad_cert, "tls,net") {
   cttp_tls_attach();
   cttp_tls* tls = CTTP_NULL;
 
-  cttp_tls_config missing = {.cert = CTTP_LIT("not a pem"), .key = pem_key()};
+  cttp_tls_config missing =
+    {.abi_version = CTTP_ABI_VERSION, .cert = CTTP_LIT("not a pem"), .key = pem_key()};
   CHECK_RESULT(cttp_tls_open(&tls, &missing), CTTP_EPROTO);
   CHECK(tls == CTTP_NULL);
 
-  cttp_tls_config bad_key = {.cert = pem_cert(), .key = CTTP_LIT("not a pem")};
+  cttp_tls_config bad_key =
+    {.abi_version = CTTP_ABI_VERSION, .cert = pem_cert(), .key = CTTP_LIT("not a pem")};
   CHECK_RESULT(cttp_tls_open(&tls, &bad_key), CTTP_EPROTO);
   CHECK(tls == CTTP_NULL);
 
   cttp_tls_config bad_ca = {
+    .abi_version = CTTP_ABI_VERSION,
     .cert = pem_cert(),
     .key = pem_key(),
     .ca = CTTP_LIT("not a pem"),
@@ -742,9 +763,10 @@ TEST(bad_cert, "tls,net") {
 
   CHECK_RESULT(cttp_tls_open(&tls, CTTP_NULL), CTTP_EINVAL);
   CHECK_RESULT(cttp_tls_open(CTTP_NULL, &bad_ca), CTTP_EINVAL);
-  cttp_tls_config no_cert = {.key = pem_key(), .cert = CTTP_NIL};
+  cttp_tls_config no_cert = {.abi_version = CTTP_ABI_VERSION, .key = pem_key(), .cert = CTTP_NIL};
   CHECK_RESULT(cttp_tls_open(&tls, &no_cert), CTTP_EINVAL);
-  cttp_tls_config client_half = {.role = CTTP_TLS_CLIENT, .cert = pem_cert()};
+  cttp_tls_config client_half =
+    {.abi_version = CTTP_ABI_VERSION, .role = CTTP_TLS_CLIENT, .cert = pem_cert()};
   CHECK_RESULT(cttp_tls_open(&tls, &client_half), CTTP_EINVAL);
 }
 
@@ -753,6 +775,135 @@ static void suite_setup(void) {
   g_client_ctx = SSL_CTX_new(TLS_client_method());
   CHECK(g_client_ctx != CTTP_NULL);
   if (g_client_ctx) SSL_CTX_set_verify(g_client_ctx, SSL_VERIFY_NONE, CTTP_NULL);
+}
+
+TEST(abi_version, "tls,net") {
+  cttp_tls_config cfg = {
+    .abi_version = CTTP_ABI_VERSION,
+    .cert = pem_cert(),
+    .key = pem_key(),
+  };
+  cttp_tls* tls = tls_context(&cfg);
+  CHECK(tls != CTTP_NULL);
+  cttp_tls_close(tls);
+
+  tls = CTTP_NULL;
+  cfg.abi_version = 0;
+  CHECK_RESULT(cttp_tls_open(&tls, &cfg), CTTP_EINVAL);
+  CHECK(tls == CTTP_NULL);
+
+  cfg.abi_version = CTTP_ABI_VERSION + 1;
+  CHECK_RESULT(cttp_tls_open(&tls, &cfg), CTTP_EINVAL);
+  CHECK(tls == CTTP_NULL);
+}
+
+static void read_flight(cttp_socket from, char* out, size_t cap, size_t* len) {
+  for (int i = 0; i < 100 && *len < cap; i++) {
+    cttp_poll_fd fd = {.sock = from, .events = CTTP_POLL_READ};
+    if (cttp_net_poll(&fd, 1, 50) <= 0) return;
+    size_t got = 0;
+    cttp_result r = cttp_net_recv(from, out + *len, cap - *len, &got);
+    if (r == CTTP_NEED_MORE) continue;
+    if (r != CTTP_OK || got == 0) return;
+    *len += got;
+  }
+}
+
+static bool accept_one(cttp_socket listener, cttp_socket* out) {
+  for (int i = 0; i < 200; i++) {
+    if (cttp_net_accept(listener, out) == CTTP_OK) return true;
+    cttp_poll_fd fd = {.sock = listener, .events = CTTP_POLL_READ};
+    (void)cttp_net_poll(&fd, 1, 10);
+  }
+  return false;
+}
+
+static bool first_flight(cttp_tls* ctx, cttp_str peer, char* out, size_t cap, size_t* len) {
+  *len = 0;
+  if (!cttp_net_init()) return false;
+  cttp_socket listener = {.handle = -1};
+  cttp_addr const addr = {.host = "127.0.0.1", .port = 0};
+  if (cttp_net_listen(&listener, addr, 1) != CTTP_OK) return false;
+
+  cttp_socket client = {.handle = -1};
+  bool const dialed = sup_dial(&client, "127.0.0.1", cttp_net_port(listener));
+  cttp_socket server = {.handle = -1};
+  bool const accepted = dialed && accept_one(listener, &server);
+  bool const wrapped = accepted && cttp_net_wrap(&client, ctx, peer) == CTTP_OK;
+  if (wrapped) {
+    bool want_write = false;
+    (void)cttp_net_handshake(client, &want_write);
+    read_flight(server, out, cap, len);
+  }
+  cttp_net_close(client);
+  if (server.handle >= 0) cttp_net_close(server);
+  cttp_net_close(listener);
+  return *len > 0;
+}
+
+TEST(sni_off, "tls,net") {
+  cttp_tls_attach();
+  cttp_tls_config client_cfg = {
+    .abi_version = CTTP_ABI_VERSION,
+    .ca = pem_cert(),
+    .role = CTTP_TLS_CLIENT,
+  };
+  cttp_tls* announced = CTTP_NULL;
+  CHECK_RESULT(cttp_tls_open(&announced, &client_cfg), CTTP_OK);
+  client_cfg.omit_sni = true;
+  cttp_tls* omitted = CTTP_NULL;
+  CHECK_RESULT(cttp_tls_open(&omitted, &client_cfg), CTTP_OK);
+  if (announced && omitted) {
+    char flight[4096];
+    size_t len = 0;
+    CHECK(first_flight(announced, CTTP_LIT("localhost"), flight, sizeof flight, &len));
+    CHECK(sup_holds(flight, len, "localhost"));
+    len = 0;
+    CHECK(first_flight(omitted, CTTP_LIT("localhost"), flight, sizeof flight, &len));
+    CHECK(!sup_holds(flight, len, "localhost"));
+  }
+  cttp_tls_close(announced);
+  cttp_tls_close(omitted);
+
+  cttp_tls_config server_cfg = {
+    .abi_version = CTTP_ABI_VERSION,
+    .cert = pem_cert(),
+    .key = pem_key(),
+    .alpn = (cttp_str[]){CTTP_LIT("http/1.1")},
+    .alpn_count = 1,
+    .omit_sni = true,
+  };
+  cttp_tls* server_tls = CTTP_NULL;
+  CHECK_RESULT(cttp_tls_open(&server_tls, &server_cfg), CTTP_OK);
+  cttp_tls_config verified = {
+    .abi_version = CTTP_ABI_VERSION,
+    .ca = pem_cert(),
+    .role = CTTP_TLS_CLIENT,
+    .alpn = (cttp_str[]){CTTP_LIT("http/1.1")},
+    .alpn_count = 1,
+    .omit_sni = true,
+  };
+  cttp_tls* verified_ctx = CTTP_NULL;
+  CHECK_RESULT(cttp_tls_open(&verified_ctx, &verified), CTTP_OK);
+
+  struct app app;
+  memset(&app, 0, sizeof app);
+  cttp_server* srv = server_tls ? start(server_tls, &app) : CTTP_NULL;
+  CHECK(srv != CTTP_NULL);
+  if (srv && verified_ctx) {
+    cttp_socket good = {.handle = -1};
+    cttp_str proto = CTTP_NIL;
+    CHECK(client_tls(srv, &good, verified_ctx, CTTP_LIT("localhost"), &proto));
+    CHECK_STR(proto, "http/1.1");
+    cttp_net_close(good);
+
+    cttp_socket wrong = {.handle = -1};
+    CHECK(!client_tls(srv, &wrong, verified_ctx, CTTP_LIT("nope.example"), CTTP_NULL));
+    cttp_net_close(wrong);
+  }
+  if (srv) cttp_server_close(srv);
+  cttp_tls_close(verified_ctx);
+  cttp_tls_close(server_tls);
 }
 
 static void suite_teardown(void) {

@@ -15,6 +15,8 @@ Every signature on this page is compared against the headers, and every number a
 
 One archive, `cttp`, holds every layer but TLS; `cttp_tls` is separate because OpenSSL is the only dependency outside the C library.
 
+A configuration struct begins with `abi_version`, which a caller sets to `CTTP_ABI_VERSION`. A call reads only the fields that word covers: a zero, or a word a newer header declared, is refused before anything else is read, so an older library refuses a newer caller instead of reading a tail that caller never allocated. Adding a field to a struct that has shipped is a new value of that word, never a silent change under the old one. The structs a caller allocates whole - a head, a message, a request, a response - carry no word and never grow, because by the time a word there could be read the space is already reserved: a field on one of those is a new major version, and the cross-version test that links the previous release's headers against this archive is what catches it.
+
 Each layer header includes `cttp/core.h` and nothing else from the library, so including two of them never pulls in a third and none of them reaches back to an entry point. `cttp/cttp.h` is that entry: one include for the whole API, while those headers stay available to a translation unit that should see less than everything.
 
 ## core
@@ -93,6 +95,8 @@ void        cttp_tls_attach(void);
 
 `cttp_tls_attach` installs the transport table once per process; `cttp_tls_open` reads the PEM bytes the config borrows: a certificate and key for a server, roots and an optional client certificate for a client. A context is policy - verification mode, ALPN list, certificate reload and ticket policy arrive as new fields - and the peer name is per connection, because that is what TLS certifies.
 
+`omit_sni` splits the two jobs that name does: the client stops announcing it in the handshake and keeps verifying the certificate against it. What it serves is a host that answers for one name on every address it has. On shared hosting the server cannot tell which name was asked for, so it presents its default certificate, and a name that certificate does not carry ends in a verification failure - the honest answer, not a workaround.
+
 ## client
 
 ```c
@@ -117,6 +121,8 @@ void            cttp_client_close(cttp_client*);
 | the `cttp_call*` itself | `on_finish` returns |
 
 A call is a request in flight: `cttp_client_send` queues it, `cttp_client_poll` moves it, and `on_finish` fires exactly once, whether it completed, failed or was cancelled. The message and every view in it are borrowed until that moment, because the head reaches the socket one or more polls after the send; `CTTP_M_COPY` copies the body only.
+
+A request that carries a body goes out whole, head and body in one exchange, unless the client was opened with `expect_continue`: then the head goes alone, the library adds `Expect: 100-continue`, and the body follows a `1xx`. A final status instead of the interim ends the call with the body unwritten, which is what a server that refused the head is waiting for. The wait is bounded by `read_ms`, and its expiry writes the body rather than failing the call, so a server that ignores the expectation still receives the whole request.
 
 One client is one scheme and any number of authorities. `head.authority` is the `Host` field, the pool key and the name TLS verifies, so a single client serves several hosts and a caller never maps origins to clients of its own. A client with a `cttp_tls*` speaks https to every authority; a client without one speaks http, so a caller mixing them owns two clients.
 
@@ -179,6 +185,7 @@ Every field is optional; zero means the default.
 
 | field | default | meaning |
 | --- | --- | --- |
+| `abi_version` | `CTTP_ABI_VERSION` | the layout this caller was compiled against; zero, or a newer word, is refused unread |
 | `handler` | required | the five callbacks and their `user` pointer |
 | `addr` | all interfaces, free port | bind address; `cttp_server_port` reports the one in use |
 | `max_conns` | 64 | capped at 511, the size of one poll batch |

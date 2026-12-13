@@ -212,6 +212,7 @@ static bool open_tls(bool secure, bool insecure, char const* ca_path, cttp_tls**
   if (!secure) return true;
   cttp_tls_attach();
   cttp_tls_config tcfg = {
+    .abi_version = CTTP_ABI_VERSION,
     .role = CTTP_TLS_CLIENT,
     .insecure = insecure,
     .ca = ca_path ? read_file(ca_path) : CTTP_NIL,
@@ -227,6 +228,7 @@ static bool open_tls(bool secure, bool insecure, char const* ca_path, cttp_tls**
 
 static bool open_client(cttp_tls* tls, cttp_ip proxy, cttp_client** out) {
   cttp_client_config cfg = {
+    .abi_version = CTTP_ABI_VERSION,
     .handler = {.on_response = on_response, .on_body = on_body, .on_finish = on_finish},
     .resolve = {.ctx = CTTP_NULL, .lookup = resolve},
     .tls = tls,

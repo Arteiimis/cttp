@@ -29,6 +29,7 @@ typedef enum cttp_tls_role CTTP_ENUM_UCHAR {
 } cttp_tls_role;
 
 typedef struct cttp_tls_config {
+  uint32_t abi_version; /**< CTTP_ABI_VERSION: the layout this caller was compiled against. */
   cttp_str cert;        /**< PEM chain: required for a server, mTLS for a client. */
   cttp_str key;         /**< PEM private key, alongside @c cert. */
   cttp_str ca;          /**< PEM trust bundle: client certificates on a server, roots on a client. */
@@ -37,6 +38,8 @@ typedef struct cttp_tls_config {
   bool verify_client;   /**< Require and verify a client certificate. */
   cttp_tls_role role;
   bool insecure;        /**< Client: accept a chain that does not verify. Never a server. */
+  bool omit_sni;        /**< Client: verify the peer name without announcing it. Never a server. */
+  void* reserved[4];    /**< Zero: where a later version puts a field without moving one. */
 } cttp_tls_config;
 
 /**
@@ -46,8 +49,9 @@ typedef struct cttp_tls_config {
  * a client offers that list itself, verifies the peer unless @c insecure, and
  * uses @c ca when given or the platform's default paths otherwise.
  * @param out  Receives the context, to be released with cttp_tls_close.
- * @return CTTP_OK, CTTP_EINVAL for a server context without a certificate or a
- * client with a key and no certificate, or CTTP_EPROTO for PEM it could not read.
+ * @return CTTP_OK, CTTP_EINVAL for an unknown @c abi_version, a server context
+ * without a certificate or a client with a key and no certificate, or
+ * CTTP_EPROTO for PEM it could not read.
  */
 [[nodiscard]] cttp_result cttp_tls_open(cttp_tls** out, cttp_tls_config const* cfg);
 

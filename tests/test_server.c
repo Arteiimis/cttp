@@ -260,6 +260,7 @@ static void app_body(void* user, cttp_stream* s, cttp_str span, bool last) {
 }
 static cttp_server_config test_cfg(void) {
   return (cttp_server_config){
+    .abi_version = CTTP_ABI_VERSION,
     .addr = {.host = "127.0.0.1", .port = 0},
     .max_conns = 4,
     .max_body = 2048,
@@ -1377,6 +1378,22 @@ TEST(h2c_h1, "server,net") {
 
   sup_close(&h2);
   cttp_server_close(srv);
+}
+
+TEST(abi_version, "server,net") {
+  cttp_server_config cfg = test_cfg();
+  cttp_server* srv = start_server(cfg);
+  CHECK(srv != CTTP_NULL);
+  if (srv) cttp_server_close(srv);
+
+  cttp_server* refused = CTTP_NULL;
+  cfg.abi_version = 0;
+  CHECK_RESULT(cttp_server_open(&refused, &cfg), CTTP_EINVAL);
+  CHECK(refused == CTTP_NULL);
+
+  cfg.abi_version = CTTP_ABI_VERSION + 1;
+  CHECK_RESULT(cttp_server_open(&refused, &cfg), CTTP_EINVAL);
+  CHECK(refused == CTTP_NULL);
 }
 
 static void suite_setup(void) {

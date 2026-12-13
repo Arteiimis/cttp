@@ -33,6 +33,7 @@ static void on_request_big(void* user, cttp_stream* s) {
 
 static cttp_server* open_server(unsigned short port, size_t max_conns, bool big) {
   cttp_server_config cfg = {
+    .abi_version = CTTP_ABI_VERSION,
     .addr = {.host = "127.0.0.1", .port = port},
     .max_conns = max_conns,
     .idle_ms = 30000,

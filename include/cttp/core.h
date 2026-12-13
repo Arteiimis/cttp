@@ -16,6 +16,20 @@
 #define CTTP_VERSION_PATCH 2
 #define CTTP_VERSION_STRING "0.5.2"
 
+/**
+ * @brief The layout of a configuration struct, as the header that compiled the
+ * caller knew it.
+ *
+ * Every configuration struct begins with this word and a call reads only the
+ * fields that word covers: a zero, or a value newer than this library knows, is
+ * refused before any other field is read, so a caller written for a later
+ * header learns that this library is older instead of having its tail read as
+ * fields. Adding a field to a struct that already shipped is a new value here,
+ * never a silent change under the old one; the structs a caller allocates whole
+ * carry no word, because by then the space is already reserved.
+ */
+#define CTTP_ABI_VERSION 1
+
 #if CTTP_MSVC_C23
   #define CTTP_HEADERS_DEFAULT ((size_t)32)
   #define CTTP_HEAD_BYTES_DEFAULT ((size_t)16384)

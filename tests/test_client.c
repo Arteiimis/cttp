@@ -345,6 +345,7 @@ static void srv_request(void* user, cttp_stream* s) {
 
 static cttp_server* tls_server(cttp_tls* tls) {
   cttp_server_config cfg = {
+    .abi_version = CTTP_ABI_VERSION,
     .handler = {.on_request = srv_request},
     .addr = {.host = "127.0.0.1", .port = 0},
     .max_conns = 4,
@@ -386,7 +387,7 @@ TEST(keep_alive, "client,net") {
   resolv res = {.port = cttp_net_port(r.listener)};
   tcx t;
   memset(&t, 0, sizeof t);
-  cttp_client_config cfg = {.max_conns = 2};
+  cttp_client_config cfg = {.abi_version = CTTP_ABI_VERSION, .max_conns = 2};
   cttp_client* cli = open_client(&t, &res, &cfg);
   if (!cli) {
     raw_close(&r);
@@ -426,7 +427,7 @@ TEST(concurrent, "client,net") {
   resolv res = {.port = cttp_net_port(r.listener)};
   tcx t;
   memset(&t, 0, sizeof t);
-  cttp_client_config cfg = {.max_conns = 8, .max_queue = 8};
+  cttp_client_config cfg = {.abi_version = CTTP_ABI_VERSION, .max_conns = 8, .max_queue = 8};
   cttp_client* cli = open_client(&t, &res, &cfg);
   if (!cli) {
     raw_close(&r);
@@ -455,7 +456,7 @@ TEST(chunked_body, "client,net") {
   resolv res = {.port = cttp_net_port(r.listener)};
   tcx t;
   memset(&t, 0, sizeof t);
-  cttp_client_config cfg = {.max_conns = 2};
+  cttp_client_config cfg = {.abi_version = CTTP_ABI_VERSION, .max_conns = 2};
   cttp_client* cli = open_client(&t, &res, &cfg);
   if (!cli) {
     raw_close(&r);
@@ -480,7 +481,7 @@ TEST(eof_body, "client,net") {
   resolv res = {.port = cttp_net_port(r.listener)};
   tcx t;
   memset(&t, 0, sizeof t);
-  cttp_client_config cfg = {.max_conns = 2};
+  cttp_client_config cfg = {.abi_version = CTTP_ABI_VERSION, .max_conns = 2};
   cttp_client* cli = open_client(&t, &res, &cfg);
   if (!cli) {
     raw_close(&r);
@@ -506,7 +507,7 @@ TEST(informational, "client,net") {
   resolv res = {.port = cttp_net_port(r.listener)};
   tcx t;
   memset(&t, 0, sizeof t);
-  cttp_client_config cfg = {.max_conns = 2};
+  cttp_client_config cfg = {.abi_version = CTTP_ABI_VERSION, .max_conns = 2};
   cttp_client* cli = open_client(&t, &res, &cfg);
   if (!cli) {
     raw_close(&r);
@@ -525,6 +526,114 @@ TEST(informational, "client,net") {
   raw_close(&r);
 }
 
+TEST(expect_continue, "client,net") {
+  CHECK(cttp_net_init());
+  raw r;
+  char const* reply = "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+  CHECK(raw_open(&r, reply, strlen(reply), false));
+  resolv res = {.port = cttp_net_port(r.listener)};
+  tcx t;
+  memset(&t, 0, sizeof t);
+  cttp_client_config cfg = {
+    .abi_version = CTTP_ABI_VERSION,
+    .max_conns = 1,
+    .expect_continue = true,
+  };
+  cttp_client* cli = open_client(&t, &res, &cfg);
+  if (!cli) {
+    raw_close(&r);
+    return;
+  }
+
+  cttp_message msg = {
+    .head = {.method = CTTP_M_POST, .target = CTTP_LIT("/"), .authority = CTTP_LIT("example.com")},
+    .body = CTTP_LIT("hello"),
+  };
+  cttp_call* call = CTTP_NULL;
+  CHECK_RESULT(cttp_client_send(cli, &msg, &call), CTTP_OK);
+  CHECK(drive(cli, &r, &t, 1, 5000));
+  CHECK(t.result == CTTP_OK);
+  CHECK(t.status == 200);
+  CHECK(sup_holds(r.request, r.request_len, "Expect: 100-continue"));
+  CHECK(sup_holds(r.request, r.request_len, "hello"));
+
+  cttp_client_close(cli);
+  raw_close(&r);
+}
+
+TEST(expect_refused, "client,net") {
+  CHECK(cttp_net_init());
+  raw r;
+  char const* reply = "HTTP/1.1 417 Expectation Failed\r\nContent-Length: 0\r\n\r\n";
+  CHECK(raw_open(&r, reply, strlen(reply), false));
+  resolv res = {.port = cttp_net_port(r.listener)};
+  tcx t;
+  memset(&t, 0, sizeof t);
+  cttp_client_config cfg = {
+    .abi_version = CTTP_ABI_VERSION,
+    .max_conns = 1,
+    .expect_continue = true,
+  };
+  cttp_client* cli = open_client(&t, &res, &cfg);
+  if (!cli) {
+    raw_close(&r);
+    return;
+  }
+
+  cttp_message msg = {
+    .head = {.method = CTTP_M_POST, .target = CTTP_LIT("/"), .authority = CTTP_LIT("example.com")},
+    .body = CTTP_LIT("hello"),
+  };
+  cttp_call* call = CTTP_NULL;
+  CHECK_RESULT(cttp_client_send(cli, &msg, &call), CTTP_OK);
+  CHECK(drive(cli, &r, &t, 1, 5000));
+  CHECK(t.result == CTTP_OK);
+  CHECK(t.status == 417);
+  CHECK(!sup_holds(r.request, r.request_len, "hello"));
+
+  cttp_client_close(cli);
+  raw_close(&r);
+}
+
+TEST(expect_ignored, "client,net,slow") {
+  CHECK(cttp_net_init());
+  raw r;
+  char const* reply = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+  CHECK(raw_open(&r, reply, strlen(reply), false));
+  resolv res = {.port = cttp_net_port(r.listener)};
+  tcx t;
+  memset(&t, 0, sizeof t);
+  cttp_client_config cfg = {
+    .abi_version = CTTP_ABI_VERSION,
+    .max_conns = 1,
+    .expect_continue = true,
+    .read_ms = 400,
+  };
+  cttp_client* cli = open_client(&t, &res, &cfg);
+  if (!cli) {
+    raw_close(&r);
+    return;
+  }
+
+  r.mute = true;
+  cttp_message msg = {
+    .head = {.method = CTTP_M_POST, .target = CTTP_LIT("/"), .authority = CTTP_LIT("example.com")},
+    .body = CTTP_LIT("hello"),
+  };
+  cttp_call* call = CTTP_NULL;
+  CHECK_RESULT(cttp_client_send(cli, &msg, &call), CTTP_OK);
+  int64_t quiet = cttp_net_ms() + 600;
+  while (cttp_net_ms() < quiet) { CHECK(cttp_client_poll(cli, 5)); }
+  r.mute = false;
+  CHECK(drive(cli, &r, &t, 1, 5000));
+  CHECK(t.result == CTTP_OK);
+  CHECK(t.status == 200);
+  CHECK(sup_holds(r.request, r.request_len, "hello"));
+
+  cttp_client_close(cli);
+  raw_close(&r);
+}
+
 TEST(head_response, "client,net") {
   CHECK(cttp_net_init());
   raw r;
@@ -533,7 +642,7 @@ TEST(head_response, "client,net") {
   resolv res = {.port = cttp_net_port(r.listener)};
   tcx t;
   memset(&t, 0, sizeof t);
-  cttp_client_config cfg = {.max_conns = 2};
+  cttp_client_config cfg = {.abi_version = CTTP_ABI_VERSION, .max_conns = 2};
   cttp_client* cli = open_client(&t, &res, &cfg);
   if (!cli) {
     raw_close(&r);
@@ -562,7 +671,7 @@ TEST(queue_limit, "client,net") {
   resolv res = {.port = cttp_net_port(r.listener)};
   tcx t;
   memset(&t, 0, sizeof t);
-  cttp_client_config cfg = {.max_conns = 1, .max_queue = 1};
+  cttp_client_config cfg = {.abi_version = CTTP_ABI_VERSION, .max_conns = 1, .max_queue = 1};
   cttp_client* cli = open_client(&t, &res, &cfg);
   if (!cli) {
     raw_close(&r);
@@ -597,7 +706,7 @@ TEST(retry_reused, "client,net") {
   resolv res = {.port = cttp_net_port(r.listener)};
   tcx t;
   memset(&t, 0, sizeof t);
-  cttp_client_config cfg = {.max_conns = 2};
+  cttp_client_config cfg = {.abi_version = CTTP_ABI_VERSION, .max_conns = 2};
   cttp_client* cli = open_client(&t, &res, &cfg);
   if (!cli) {
     raw_close(&r);
@@ -632,7 +741,7 @@ TEST(read_timeout, "client,net") {
   resolv res = {.port = cttp_net_port(r.listener)};
   tcx t;
   memset(&t, 0, sizeof t);
-  cttp_client_config cfg = {.max_conns = 2, .read_ms = 60};
+  cttp_client_config cfg = {.abi_version = CTTP_ABI_VERSION, .max_conns = 2, .read_ms = 60};
   cttp_client* cli = open_client(&t, &res, &cfg);
   if (!cli) {
     raw_close(&r);
@@ -654,7 +763,7 @@ TEST(connect_timeout, "client,net") {
   tcx t;
   memset(&t, 0, sizeof t);
   resolv res = {.wait = true};
-  cttp_client_config cfg = {.max_conns = 1, .connect_ms = 60};
+  cttp_client_config cfg = {.abi_version = CTTP_ABI_VERSION, .max_conns = 1, .connect_ms = 60};
   cttp_client* cli = open_client(&t, &res, &cfg);
   if (!cli) return;
 
@@ -676,7 +785,7 @@ TEST(source_upload, "client,net") {
   resolv res = {.port = cttp_net_port(r.listener)};
   tcx t;
   memset(&t, 0, sizeof t);
-  cttp_client_config cfg = {.max_conns = 2};
+  cttp_client_config cfg = {.abi_version = CTTP_ABI_VERSION, .max_conns = 2};
   cttp_client* cli = open_client(&t, &res, &cfg);
   if (!cli) {
     raw_close(&r);
@@ -710,7 +819,7 @@ TEST(two_authorities, "client,net") {
   resolv res = {.port = cttp_net_port(r.listener)};
   tcx t;
   memset(&t, 0, sizeof t);
-  cttp_client_config cfg = {.max_conns = 4};
+  cttp_client_config cfg = {.abi_version = CTTP_ABI_VERSION, .max_conns = 4};
   cttp_client* cli = open_client(&t, &res, &cfg);
   if (!cli) {
     raw_close(&r);
@@ -741,7 +850,7 @@ TEST(proxy_tunnel, "client,net") {
   resolv res = {.port = cttp_net_port(r.listener)};
   tcx t;
   memset(&t, 0, sizeof t);
-  cttp_client_config cfg = {.max_conns = 2, .proxy = proxy};
+  cttp_client_config cfg = {.abi_version = CTTP_ABI_VERSION, .max_conns = 2, .proxy = proxy};
   cttp_client* cli = open_client(&t, &res, &cfg);
   if (!cli) {
     raw_close(&r);
@@ -769,7 +878,13 @@ TEST(write_timeout, "client,net") {
   resolv res = {.port = cttp_net_port(r.listener)};
   tcx t;
   memset(&t, 0, sizeof t);
-  cttp_client_config cfg = {.max_conns = 1, .out_cap = 4096, .write_ms = 60, .read_ms = 5000};
+  cttp_client_config cfg = {
+    .abi_version = CTTP_ABI_VERSION,
+    .max_conns = 1,
+    .out_cap = 4096,
+    .write_ms = 60,
+    .read_ms = 5000
+  };
   cttp_client* cli = open_client(&t, &res, &cfg);
   if (!cli) {
     raw_close(&r);
@@ -799,7 +914,8 @@ TEST(source_stall, "client,net") {
   resolv res = {.port = cttp_net_port(r.listener)};
   tcx t;
   memset(&t, 0, sizeof t);
-  cttp_client_config cfg = {.max_conns = 1, .write_ms = 60, .read_ms = 5000};
+  cttp_client_config cfg =
+    {.abi_version = CTTP_ABI_VERSION, .max_conns = 1, .write_ms = 60, .read_ms = 5000};
   cttp_client* cli = open_client(&t, &res, &cfg);
   if (!cli) {
     raw_close(&r);
@@ -831,7 +947,8 @@ TEST(proxy_reject, "client,net") {
   resolv res = {.port = 1};
   tcx t;
   memset(&t, 0, sizeof t);
-  cttp_client_config cfg = {.max_conns = 1, .proxy = proxy, .read_ms = 2000};
+  cttp_client_config cfg =
+    {.abi_version = CTTP_ABI_VERSION, .max_conns = 1, .proxy = proxy, .read_ms = 2000};
   cttp_client* cli = open_client(&t, &res, &cfg);
   if (!cli) {
     raw_close(&r);
@@ -863,7 +980,8 @@ TEST(proxy_switch, "client,net") {
   resolv res = {.port = 1};
   tcx t;
   memset(&t, 0, sizeof t);
-  cttp_client_config cfg = {.max_conns = 2, .proxy = proxy, .read_ms = 4000};
+  cttp_client_config cfg =
+    {.abi_version = CTTP_ABI_VERSION, .max_conns = 2, .proxy = proxy, .read_ms = 4000};
   cttp_client* cli = open_client(&t, &res, &cfg);
   if (!cli) {
     raw_close(&first);
@@ -908,6 +1026,7 @@ TEST(tunnel_tls, "client,net") {
   cttp_str key = sup_file(CTTP_TEST_KEY);
   CHECK(cert.len > 0 && key.len > 0);
   cttp_tls_config server_cfg = {
+    .abi_version = CTTP_ABI_VERSION,
     .cert = cert,
     .key = key,
     .alpn = (cttp_str[]){CTTP_LIT("http/1.1")},
@@ -916,6 +1035,7 @@ TEST(tunnel_tls, "client,net") {
   cttp_tls* server_tls = CTTP_NULL;
   CHECK_RESULT(cttp_tls_open(&server_tls, &server_cfg), CTTP_OK);
   cttp_tls_config client_cfg = {
+    .abi_version = CTTP_ABI_VERSION,
     .role = CTTP_TLS_CLIENT,
     .ca = cert,
     .alpn = (cttp_str[]){CTTP_LIT("http/1.1")},
@@ -944,6 +1064,7 @@ TEST(tunnel_tls, "client,net") {
   tcx t;
   memset(&t, 0, sizeof t);
   cttp_client_config cfg = {
+    .abi_version = CTTP_ABI_VERSION,
     .max_conns = 1,
     .tls = client_ctx,
     .proxy = proxy,
@@ -985,7 +1106,7 @@ TEST(cancel_from_body, "client,net") {
   resolv res = {.port = cttp_net_port(r.listener)};
   tcx t;
   memset(&t, 0, sizeof t);
-  cttp_client_config cfg = {.max_conns = 2};
+  cttp_client_config cfg = {.abi_version = CTTP_ABI_VERSION, .max_conns = 2};
   cttp_client* cli = open_client(&t, &res, &cfg);
   if (!cli) {
     raw_close(&r);
@@ -1010,7 +1131,7 @@ TEST(cancel_from_source, "client,net") {
   resolv res = {.port = cttp_net_port(r.listener)};
   tcx t;
   memset(&t, 0, sizeof t);
-  cttp_client_config cfg = {.max_conns = 1, .read_ms = 3000};
+  cttp_client_config cfg = {.abi_version = CTTP_ABI_VERSION, .max_conns = 1, .read_ms = 3000};
   cttp_client* cli = open_client(&t, &res, &cfg);
   if (!cli) {
     raw_close(&r);
@@ -1042,7 +1163,7 @@ TEST(cancel_and_send, "client,net") {
   resolv res = {.port = cttp_net_port(r.listener)};
   tcx t;
   memset(&t, 0, sizeof t);
-  cttp_client_config cfg = {.max_conns = 1, .read_ms = 3000};
+  cttp_client_config cfg = {.abi_version = CTTP_ABI_VERSION, .max_conns = 1, .read_ms = 3000};
   cttp_client* cli = open_client(&t, &res, &cfg);
   if (!cli) {
     raw_close(&r);
@@ -1071,7 +1192,7 @@ TEST(close_in_flight, "client,net") {
   resolv res = {.port = cttp_net_port(r.listener)};
   tcx t;
   memset(&t, 0, sizeof t);
-  cttp_client_config cfg = {.max_conns = 1, .max_queue = 2};
+  cttp_client_config cfg = {.abi_version = CTTP_ABI_VERSION, .max_conns = 1, .max_queue = 2};
   cttp_client* cli = open_client(&t, &res, &cfg);
   if (!cli) {
     raw_close(&r);
@@ -1098,7 +1219,7 @@ TEST(no_retry_after_bytes, "client,net") {
   resolv res = {.port = cttp_net_port(r.listener)};
   tcx t;
   memset(&t, 0, sizeof t);
-  cttp_client_config cfg = {.max_conns = 2};
+  cttp_client_config cfg = {.abi_version = CTTP_ABI_VERSION, .max_conns = 2};
   cttp_client* cli = open_client(&t, &res, &cfg);
   if (!cli) {
     raw_close(&r);
@@ -1122,10 +1243,11 @@ TEST(tls_exchange, "client,net") {
   cttp_str cert = sup_file(CTTP_TEST_CERT);
   cttp_str key = sup_file(CTTP_TEST_KEY);
   CHECK(cert.len > 0 && key.len > 0);
-  cttp_tls_config server_cfg = {.cert = cert, .key = key};
+  cttp_tls_config server_cfg = {.abi_version = CTTP_ABI_VERSION, .cert = cert, .key = key};
   cttp_tls* server_tls = CTTP_NULL;
   CHECK_RESULT(cttp_tls_open(&server_tls, &server_cfg), CTTP_OK);
-  cttp_tls_config client_cfg = {.role = CTTP_TLS_CLIENT, .insecure = true};
+  cttp_tls_config client_cfg =
+    {.abi_version = CTTP_ABI_VERSION, .role = CTTP_TLS_CLIENT, .insecure = true};
   cttp_tls* client_ctx = CTTP_NULL;
   CHECK_RESULT(cttp_tls_open(&client_ctx, &client_cfg), CTTP_OK);
   cttp_server* srv = server_tls ? tls_server(server_tls) : CTTP_NULL;
@@ -1140,7 +1262,7 @@ TEST(tls_exchange, "client,net") {
   tcx t;
   memset(&t, 0, sizeof t);
   resolv res = {.port = cttp_server_port(srv)};
-  cttp_client_config cfg = {.max_conns = 2, .tls = client_ctx};
+  cttp_client_config cfg = {.abi_version = CTTP_ABI_VERSION, .max_conns = 2, .tls = client_ctx};
   cttp_client* cli = open_client(&t, &res, &cfg);
   if (!cli) {
     cttp_server_close(srv);
@@ -1174,6 +1296,7 @@ TEST(tls_refuses_h2, "client,net") {
   cttp_str cert = sup_file(CTTP_TEST_CERT);
   cttp_str key = sup_file(CTTP_TEST_KEY);
   cttp_tls_config h2_alpn = {
+    .abi_version = CTTP_ABI_VERSION,
     .cert = cert,
     .key = key,
     .alpn = (cttp_str[]){CTTP_LIT("h2"), CTTP_LIT("http/1.1")},
@@ -1182,6 +1305,7 @@ TEST(tls_refuses_h2, "client,net") {
   cttp_tls* server_tls = CTTP_NULL;
   CHECK_RESULT(cttp_tls_open(&server_tls, &h2_alpn), CTTP_OK);
   cttp_tls_config want_h2 = {
+    .abi_version = CTTP_ABI_VERSION,
     .role = CTTP_TLS_CLIENT,
     .insecure = true,
     .alpn = (cttp_str[]){CTTP_LIT("h2")},
@@ -1201,7 +1325,7 @@ TEST(tls_refuses_h2, "client,net") {
   tcx t;
   memset(&t, 0, sizeof t);
   resolv res = {.port = cttp_server_port(srv)};
-  cttp_client_config cfg = {.max_conns = 2, .tls = client_ctx};
+  cttp_client_config cfg = {.abi_version = CTTP_ABI_VERSION, .max_conns = 2, .tls = client_ctx};
   cttp_client* cli = open_client(&t, &res, &cfg);
   if (!cli) {
     cttp_server_close(srv);
@@ -1225,7 +1349,7 @@ TEST(tls_refuses_h2, "client,net") {
 TEST(api_errors, "client,net") {
   CHECK(cttp_net_init());
   cttp_client* cli = CTTP_NULL;
-  cttp_client_config cfg = {};
+  cttp_client_config cfg = {.abi_version = CTTP_ABI_VERSION};
   CHECK_RESULT(cttp_client_open(&cli, CTTP_NULL), CTTP_EINVAL);
   CHECK_RESULT(cttp_client_open(CTTP_NULL, &cfg), CTTP_EINVAL);
   CHECK_RESULT(cttp_client_open(&cli, &cfg), CTTP_EINVAL);
@@ -1233,7 +1357,7 @@ TEST(api_errors, "client,net") {
   tcx t;
   memset(&t, 0, sizeof t);
   resolv res = {.port = 1};
-  cttp_client_config good = {.max_conns = 1, .max_queue = 1};
+  cttp_client_config good = {.abi_version = CTTP_ABI_VERSION, .max_conns = 1, .max_queue = 1};
   cli = open_client(&t, &res, &good);
   if (!cli) return;
 
@@ -1259,4 +1383,43 @@ TEST(api_errors, "client,net") {
 
   cttp_client_close(cli);
   cttp_client_close(CTTP_NULL);
+}
+
+TEST(abi_version, "client,net") {
+  CHECK(cttp_net_init());
+  tcx t;
+  memset(&t, 0, sizeof t);
+  resolv res = {.port = 1};
+  cttp_client_config cfg = {
+    .abi_version = CTTP_ABI_VERSION,
+    .handler = handler(&t),
+    .resolve = {.ctx = &res, .lookup = lookup},
+    .max_conns = 1,
+  };
+
+  cttp_client* cli = CTTP_NULL;
+  CHECK_RESULT(cttp_client_open(&cli, &cfg), CTTP_OK);
+  CHECK(cli != CTTP_NULL);
+  cttp_client_close(cli);
+
+  cli = CTTP_NULL;
+  cfg.abi_version = 0;
+  CHECK_RESULT(cttp_client_open(&cli, &cfg), CTTP_EINVAL);
+  CHECK(cli == CTTP_NULL);
+
+  cfg.abi_version = CTTP_ABI_VERSION + 1;
+  CHECK_RESULT(cttp_client_open(&cli, &cfg), CTTP_EINVAL);
+  CHECK(cli == CTTP_NULL);
+
+  uint32_t* only = malloc(sizeof *only);
+  CHECK(only != CTTP_NULL);
+  if (only) {
+    cli = CTTP_NULL;
+    *only = CTTP_ABI_VERSION + 1;
+    CHECK_RESULT(cttp_client_open(&cli, (cttp_client_config const*)only), CTTP_EINVAL);
+    CHECK(cli == CTTP_NULL);
+    *only = 0;
+    CHECK_RESULT(cttp_client_open(&cli, (cttp_client_config const*)only), CTTP_EINVAL);
+    free(only);
+  }
 }

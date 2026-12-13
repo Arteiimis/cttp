@@ -5,13 +5,13 @@ What cttp intends to do and does not do yet, what the absence costs, and what wo
 | id | item | status | done when |
 | --- | --- | --- | --- |
 | R1 | HTTP/2 from the client | not started | the client can offer `h2` in ALPN, and a call against an h2-only server completes without dropping the connection |
-| R2 | `Expect: 100-continue` | not started | a client with the knob on waits for the 1xx, and a server that ignores the expectation still completes the exchange |
+| R2 | `Expect: 100-continue` | done | a client with the knob on waits for the 1xx, and a server that ignores the expectation still completes the exchange |
 | R3 | Parallel dialing | not started | the first two addresses of a resolution are attempted without waiting for the first to fail, and a black-holed leader costs neither `connect_ms` nor the request |
 | R4 | Android device tier in CI | not started | the suite runs on an API 35 emulator from CI on a schedule and on a change under `src/net/`, `src/tls/`, `xmake.lua` or `tests/` |
 | R5 | Release pipeline | done | a tag publishes the artifacts this project promises, with checksums, and `main` still requires the `ci` check |
 | R6 | Binary release artifacts | not started | a tag publishes one archive per toolchain it names, with checksums, each built and tested in the run that publishes it |
 | R7 | A stable ABI for a foreign caller | not started | a program built against the previous tag's headers links and runs against a new library, and `xmake audit` fails when the object exports a symbol the declared list does not name |
-| R8 | SNI off with verification on | not started | a client whose context turns the extension off completes against a server whose default certificate carries the verified name, and the handshake carries no `server_name` |
+| R8 | SNI off with verification on | done | a client whose context turns the extension off completes against a server whose default certificate carries the verified name, and the handshake carries no `server_name` |
 | R9 | Client visibility | not started | a caller reads dials, reuses and deadline expiries from a client the way `cttp_server_stats` reports a server, and a failed handshake answers with the reason the TLS layer gave instead of the code alone |
 
 The status column holds `not started`, `in progress` or `done`, and nothing else. The row moves in the same commit as the work it describes; a row that is dropped leaves the table and the reason goes into that commit's message. The sections below carry the reasoning the table cannot hold.
@@ -34,7 +34,7 @@ Nothing in the public client API has to change for it: a call is already the uni
 
 The client writes the head and the body back to back, so a server that would reject an upload before the bytes arrive cannot save the round trip.
 
-Adding it needs one more connection state between the head and the body and one config field, off by default: a server that ignores the header would otherwise stall the exchange until `read_ms`.
+It is one connection state between the head and the body, one config field off by default, and the read deadline as the bound on the wait: a server that ignores the head would otherwise stall the exchange until `read_ms`, and an expiry writes the body rather than failing the call.
 
 The exchange only counts as done when both halves of the row's sentence hold, because the interesting case is a server that never answers the expectation: the request must still go out, late but whole.
 

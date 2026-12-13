@@ -324,3 +324,12 @@ size_t sup_data_bytes(char const* frames, size_t len) {
   }
   return sum;
 }
+
+bool sup_holds(char const* hay, size_t len, char const* needle) {
+  size_t const n = strlen(needle);
+  if (n == 0) return true;
+  for (size_t i = 0; i + n <= len; i++) {
+    if (memcmp(hay + i, needle, n) == 0) return true;
+  }
+  return false;
+}
