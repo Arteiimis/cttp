@@ -148,3 +148,4 @@ The clock is the one source of flake: `idle_timeout`, `slow_reader` and `stream_
 ## 8. What the harness does not do
 
 No allocation: the registry is a static array of pointers, capped at `HARNESS_TESTS`, and exceeding it is a startup error, not a silent drop. No per-test isolation: a crash takes the run with it, which is what the old per-suite binaries did too, only wider - `--tag` narrows the blast radius, and section 7 says why that stands. No parallelism, no reporter plugins, no config files: the exit code is the verdict and the printed lines are the report, as before.
+
