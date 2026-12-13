@@ -1,0 +1,64 @@
+# Tasks
+
+## 1. A version word in the three configuration structs
+
+- [ ] 1.1 Add `CTTP_ABI_VERSION` to `include/cttp/core.h` and `uint32_t abi_version` plus `void* reserved[4]` to `cttp_client_config`, `cttp_server_config` and `cttp_tls_config`, and set the word at every construction site in `tests/`, `examples/` and `bench/` — verify `xmake` builds and `xmake run tests` is green.
+- [ ] 1.2 Refuse a zero word and a word newer than the library in `cttp_client_open`, `cttp_server_open` and `cttp_tls_open`, before any other field is read — verify three name-tagged cases (zero, current, newer) pass under `xmake run tests --tag=client,server,tls`.
+- [ ] 1.3 Add a case that an older word is read as its own prefix, by constructing the older layout and checking that a field added since takes its documented default — verify `xmake run tests --name=abi` is green.
+- [ ] 1.4 State the rule where a caller reads it: the version paragraph and the new first field in each configuration table of `docs/api.md`, and the doc comment on the macro — verify `xmake audit` passes with the page and the headers agreeing.
+
+## 2. The two fields the freeze waits for
+
+- [ ] 2.1 Add `bool omit_sni` to `cttp_tls_config`, split `set_peer_name` into announcing and verifying, and keep the address branch as it is — verify `xmake run tests --tag=tls` passes a case where a server reports a null server name and the certificate still verifies.
+- [ ] 2.2 Cover the three outcomes of 2.1: the default announces, omitting against a default certificate that carries the peer name succeeds, and omitting against one that carries another name fails as a verification failure — verify the three cases pass under `--tag=tls,net`.
+- [ ] 2.3 Add `bool expect_continue` to `cttp_client_config`, write the head alone when it is set, and let the existing sub-200 skip carry the interim head before the body goes out — verify a case against `cttp_server` (which already answers the expectation) passes under `--tag=client,net`.
+- [ ] 2.4 Make the wait bounded by `read_ms` and make its expiry write the body instead of failing the call, and tag that case `slow` — verify `xmake run tests --name=expect --tag=slow` passes and `--tag=client,net` stays green.
+- [ ] 2.5 Add a case where the server answers the head with a final status: no body is written and the call reports that status — verify it passes under `--tag=client,net`.
+- [ ] 2.6 Document both fields in the client and TLS tables of `docs/api.md`, including that omitting the name on shared hosting is an unreachable handshake rather than a workaround — verify `xmake audit` passes.
+- [ ] 2.7 Move roadmap rows R2 and R8 to `done` in the commits that close them, once their done-when sentences hold in this tree — verify `docs/roadmap.md` shows both as `done` and names what closed them.
+
+## 3. What a caller can see
+
+- [ ] 3.1 Add `cttp_client_stats` with `dials`, `reuses`, `expiries` and `calls`, incremented at the dial, at the reuse site and at the deadline, and read through `cttp_client_stats()` by value — verify a case of two sequential calls to one authority reports one dial and one reuse under `--tag=client,net`.
+- [ ] 3.2 Add a case where a call ends at a read deadline: the expiry count rises by one and `cttp_call_result` says the call ended at a deadline — verify it passes under `--tag=client,net,slow`.
+- [ ] 3.3 Add `cttp_call_reason` returning a borrowed string filled when a handshake fails, from `SSL_get_verify_result` or the top of the OpenSSL queue, valid until `on_finish` returns — verify a case under `--tag=tls` reads a reason on a failed handshake.
+- [ ] 3.4 Add the two fixtures those cases need — a certificate for another name and one whose validity has passed — and teach `tests/` to find them beside the existing pair — verify the expired and mismatched cases pass under `--tag=tls`.
+- [ ] 3.5 Document the counters and the reason in `docs/api.md`, with the borrowed lifetime stated the way the other views are — verify `xmake audit` passes.
+- [ ] 3.6 Move roadmap row R9 to `done` in the commit that closes it — verify `docs/roadmap.md` shows it as `done`.
+
+## 4. The exported set and the previous tag
+
+- [ ] 4.1 Add an audit check beside `nodeps` that parses the declarations in `include/cttp/*.h`, reads the dynamic symbols of the shared archive, and reports both directions — verify `xmake f --cttp_shared=y && xmake && xmake audit` prints the compared set.
+- [ ] 4.2 Prove the check fails: give one test-only translation unit an undeclared external function, confirm the check names it, and take it out — verify the check is green again after the removal.
+- [ ] 4.3 Add `-Wl,--exclude-libs,ALL` to the shared link under GNU ld and lld so the Android archive stops exporting the statically linked OpenSSL — verify the Android shared object's dynamic table holds only `cttp_*` and the check passes there.
+- [ ] 4.4 Add `tests/compat/tag`, the `tests_compat` target compiled against that tag's headers and linked against this tree, and a program that opens a client, sends one call and finishes it — verify it builds and runs locally with the tag fetched.
+- [ ] 4.5 Make the compatibility target fail loudly when the tag is absent rather than skipping — verify removing the tag from the clone turns the target red.
+- [ ] 4.6 Wire it into CI: one job configuring `--cttp_shared=y` before `xmake audit`, and a checkout deep enough to reach the pinned tag — verify the workflow run is green and the audit prints what it compared.
+- [ ] 4.7 Move roadmap row R7 to `done` in the commit that closes it — verify `docs/roadmap.md` shows it as `done`.
+
+## 5. The Android tier runs
+
+- [ ] 5.1 Make `tests/` read `CTTP_TEST_CERT` and `CTTP_TEST_KEY` from the environment first, falling back to the compile-time define — verify the desktop suite passes and a run with the variables pointed at a copied fixture passes `--tag=tls`.
+- [ ] 5.2 Add the emulator job: an API 35 image, the test binary and the fixtures pushed to `/data/local/tmp`, the suite run there with its own `--expect` — verify one manual dispatch prints the selection's count and passes.
+- [ ] 5.3 Add the two triggers: a `schedule:` entry running the whole suite, and a pull request filter on `src/net/`, `src/tls/`, `xmake.lua` and `tests/` running `--not-tag=slow` with its own `--expect` — verify a documentation-only pull request skips the job and one touching `src/net/` runs the smaller selection.
+- [ ] 5.4 Record the split in `docs/testing.md`: which tier omits the clock tests, and that the scheduled run owns the whole claim — verify the page states it and `xmake audit` passes.
+- [ ] 5.5 Move roadmap row R4 to `done` in the commit that closes it — verify `docs/roadmap.md` shows it as `done`.
+
+## 6. Release artifacts
+
+- [ ] 6.1 Add one artifact job per named toolchain, each configuring, building, running the suite and staging headers, archive and license — verify a `workflow_dispatch` run produces four archives.
+- [ ] 6.2 Name the exact static OpenSSL the Android archive linked, in the file the archive carries — verify the staged Android archive's description holds a version and a way to obtain the same build.
+- [ ] 6.3 Publish checksums with each archive, computed from the bytes that job built — verify each published `SHA256SUMS` matches its archive on download.
+- [ ] 6.4 Make `publish` need all four jobs so an archive whose tests failed cannot reach the release — verify a run with one failing job publishes nothing.
+
+## 7. Integration checks
+
+- [ ] 7.1 `xmake audit` passes in both configurations: default static and `--cttp_shared=y`.
+- [ ] 7.2 The whole suite is green on Linux, Windows, macOS and the Android emulator, and `--tag=client --repeat=20` finds no flake in the new state machine.
+- [ ] 7.3 The compatibility target runs against the last released tag in CI, and the audit's export check names the same set in the static and the shared build.
+
+## Workflow follow-up
+
+- Cut the release that carries this: bump the version in `core.h`, write the changelog section, tag, and bump `tests/compat/tag` to the new tag in the same change that moves the version.
+- Move roadmap row R6 to `done` once the first tag publishes the four archives.
+- Archive this change after the release is out and `ci` is green on `main`.
