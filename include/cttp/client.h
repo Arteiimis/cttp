@@ -94,7 +94,7 @@ typedef struct cttp_client_config {
  * @return CTTP_EINVAL for an unknown @c abi_version, a null handler or a null
  * resolver, or what the platform reported while setting up.
  */
-[[nodiscard]] cttp_result cttp_client_open(cttp_client** out, cttp_client_config const* cfg);
+[[nodiscard]] CTTP_API cttp_result cttp_client_open(cttp_client** out, cttp_client_config const* cfg);
 
 /**
  * @brief One poll iteration: dial, handshake, write, read, expire.
@@ -105,7 +105,7 @@ typedef struct cttp_client_config {
  * @param timeout_ms  An upper bound: the call may return earlier.
  * @return False when polling itself failed.
  */
-[[nodiscard]] bool cttp_client_poll(cttp_client* cli, int timeout_ms);
+[[nodiscard]] CTTP_API bool cttp_client_poll(cttp_client* cli, int timeout_ms);
 
 /**
  * @brief Queues a request, which may complete before this returns when a pooled
@@ -118,19 +118,19 @@ typedef struct cttp_client_config {
  * @return CTTP_OK, CTTP_EINVAL for a message the client cannot shape (a status,
  * an empty authority, a missing resolver), or CTTP_ELIMIT when the queue is full.
  */
-[[nodiscard]] cttp_result cttp_client_send(cttp_client* cli, cttp_message const* msg, cttp_call** out);
+[[nodiscard]] CTTP_API cttp_result cttp_client_send(cttp_client* cli, cttp_message const* msg, cttp_call** out);
 
 /**
  * @brief Ends a call early, cancelling its connection when one is open.
  * @return False when the call already finished.
  */
-[[nodiscard]] bool cttp_call_cancel(cttp_call* c);
+[[nodiscard]] CTTP_API bool cttp_call_cancel(cttp_call* c);
 
 /**
  * @brief Why the call ended: CTTP_OK for a complete exchange, another code for
  * a refusal or a deadline.
  */
-[[nodiscard]] cttp_result cttp_call_result(cttp_call const* c);
+[[nodiscard]] CTTP_API cttp_result cttp_call_result(cttp_call const* c);
 
 /**
  * @brief Why a call failed, when the layer that failed it kept a reason - the
@@ -140,7 +140,7 @@ typedef struct cttp_client_config {
  * Borrowed from the call, valid until @c on_finish returns, like the head.
  * @return An empty view when the result code says everything there is to say.
  */
-[[nodiscard]] cttp_str cttp_call_reason(cttp_call const* c);
+[[nodiscard]] CTTP_API cttp_str cttp_call_reason(cttp_call const* c);
 
 /**
  * @brief The parsed response head, or null before @c on_response.
@@ -148,11 +148,11 @@ typedef struct cttp_client_config {
  * Borrowed from the connection, and valid until @c on_finish returns: the
  * connection may be reused for the next request afterwards.
  */
-[[nodiscard]] cttp_res const* cttp_call_res(cttp_call const* c);
+[[nodiscard]] CTTP_API cttp_res const* cttp_call_res(cttp_call const* c);
 
-[[nodiscard]] void* cttp_call_user(cttp_call const* c);
+[[nodiscard]] CTTP_API void* cttp_call_user(cttp_call const* c);
 
-void cttp_call_set_user(cttp_call* c, void* user);
+CTTP_API void cttp_call_set_user(cttp_call* c, void* user);
 
 /**
  * @brief Overrides the client's read and write deadlines for one call; 0 keeps
@@ -161,7 +161,7 @@ void cttp_call_set_user(cttp_call* c, void* user);
  * Called after cttp_client_send and before the head reaches the socket; a later
  * call does nothing, so a deadline never moves under a transfer.
  */
-void cttp_call_set_timeout(cttp_call* c, int read_ms, int write_ms);
+CTTP_API void cttp_call_set_timeout(cttp_call* c, int read_ms, int write_ms);
 
 /**
  * @brief Changes the proxy for connections opened after it.
@@ -169,7 +169,7 @@ void cttp_call_set_timeout(cttp_call* c, int read_ms, int write_ms);
  * A live tunnel keeps its path, because a TCP connection cannot be re-pointed:
  * the next request takes the new one and a running stream is not interrupted.
  */
-void cttp_client_set_proxy(cttp_client* cli, cttp_ip proxy);
+CTTP_API void cttp_client_set_proxy(cttp_client* cli, cttp_ip proxy);
 
 /**
  * @brief How many connections the pool currently holds, dialling ones included.
@@ -190,14 +190,14 @@ typedef struct cttp_client_counters {
 /**
  * @brief The client's own counters, at the moment of the call.
  */
-[[nodiscard]] cttp_client_counters cttp_client_stats(cttp_client const* cli);
+[[nodiscard]] CTTP_API cttp_client_counters cttp_client_stats(cttp_client const* cli);
 
-[[nodiscard]] size_t cttp_client_conns(cttp_client const* cli);
+[[nodiscard]] CTTP_API size_t cttp_client_conns(cttp_client const* cli);
 
 /**
  * @brief Ends every call with CTTP_ECLOSED, firing @c on_finish for each, then
  * releases the client. Not callable from a callback.
  */
-void cttp_client_close(cttp_client* cli);
+CTTP_API void cttp_client_close(cttp_client* cli);
 
 #endif

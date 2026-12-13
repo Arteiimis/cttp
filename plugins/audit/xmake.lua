@@ -63,10 +63,11 @@ end
 task("audit")
   set_category("plugin")
   set_menu {
-    usage = "xmake audit [--source]",
+    usage = "xmake audit [--source] [--require=NAME]",
     description = "Check the tree against the constraints this plugin codifies.",
     options = {
-      {nil, "source", "k", nil, "Check the tree only, without the constraints that read a built archive."}
+      {nil, "source", "k", nil, "Check the tree only, without the constraints that read a built archive."},
+      {nil, "require", nil, "string", "A build check that must really run: passing it is an error when the check would skip."}
     }
   }
   on_run(function ()
@@ -85,7 +86,11 @@ task("audit")
       findings = {},
       infos = {},
       texts = {},
+      require = (not source_only) and (option.get("require") or "") or "",
     }
+    ctx.required = function (name)
+      return ctx.require:find(name, 1, true) ~= nil
+    end
     ctx.note = function (target, line, message)
       if line then
         ctx.findings[#ctx.findings + 1] = string.format("%s:%d: %s", target, line, message)
@@ -104,9 +109,11 @@ task("audit")
       local config = import("core.project.config")
       config.load()
       local builddir = config.builddir()
-      local found = os.files(path.join(builddir, "**/cttp.lib"))
-      if #found == 0 then
-        found = os.files(path.join(builddir, "**/libcttp.a"))
+      local found = {}
+      for _, pattern in ipairs({ "**/cttp*.lib", "**/libcttp*.a" }) do
+        for _, file in ipairs(os.files(path.join(builddir, pattern))) do
+          found[#found + 1] = file
+        end
       end
       local shared = {}
       for _, pattern in ipairs({ "cttp*.dll", "libcttp*.so", "libcttp*.dylib" }) do

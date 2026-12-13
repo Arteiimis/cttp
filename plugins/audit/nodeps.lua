@@ -49,13 +49,16 @@ function run(ctx)
     ctx.fail("audit: neither llvm-nm nor nm is on PATH")
   end
   local core = core_objects()
+  local read = 0
   for _, archive in ipairs(ctx.artifacts) do
     local text = os.iorunv(nm, { "--undefined-only", path.absolute(archive) })
     local objects, symbols, seen, unexpected = 0, 0, {}, {}
+    local members = 0
     local inside = false
     for line in text:gmatch("[^\n]+") do
       local member = member_of(line)
       if member then
+        members = members + 1
         inside = core[object_of(member)] == true
         if inside then
           objects = objects + 1
@@ -72,16 +75,25 @@ function run(ctx)
       end
     end
     if objects == 0 then
-      ctx.fail("audit: no core object among the members of " .. archive .. ", so the layer this checks cannot be found")
+      if members == 0 then
+        ctx.info("nodeps: " .. archive .. " has no members to read, because this build is a shared one")
+      else
+        ctx.info("nodeps: " .. archive .. " holds no core object, so it is not the layer this checks")
+      end
+    else
+      read = read + 1
     end
     for _, symbol in ipairs(unexpected) do
       ctx.note(archive, nil, 'the core layer names "' .. symbol .. '", which is not the C library')
     end
-    if #unexpected == 0 then
+    if objects > 0 and #unexpected == 0 then
       ctx.info(string.format(
         "nodeps: %d core objects, %d undefined symbols, none outside the C library (%s)",
         objects, symbols, archive
       ))
     end
+  end
+  if read == 0 and #ctx.shared == 0 then
+    ctx.fail("audit: no archive carries a core object, so the layer this checks cannot be found")
   end
 end

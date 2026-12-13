@@ -43,7 +43,7 @@ local function param_types(text)
 end
 
 local function parse(text)
-  local head = trimmed(text):gsub("^%[%[[%w_]+%]%]%s*", "")
+  local head = trimmed(text):gsub("^%[%[[%w_]+%]%]%s*", ""):gsub("^CTTP_TLS_API%s+", ""):gsub("^CTTP_API%s+", "")
   local returns, name, params = head:match("^(.-)%s+([%a_][%w_]*)%s*%((.*)%)$")
   if not name then
     return nil

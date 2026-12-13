@@ -42,14 +42,29 @@ local function names_in(ctx, keep)
   return names
 end
 
-local function exported(nm, shared)
+local function reader_for(file)
+  if file:endswith(".dll") then
+    return in_path("llvm-readobj")
+  end
+  return in_path("llvm-nm") or in_path("nm")
+end
+
+local function symbols(reader, file, dynamic)
+  local names = {}
+  local text
+  if file:endswith(".dll") then
+    text = os.iorunv(reader, { "--coff-exports", path.absolute(file) })
+    for name in text:gmatch("\n%s+Name: ([%a_][%w_]*)") do
+      names[name] = true
+    end
+    return names
+  end
   local args = { "--defined-only", "--extern-only" }
-  if shared:endswith(".so") then
+  if dynamic and file:endswith(".so") then
     table.insert(args, "-D")
   end
-  table.insert(args, path.absolute(shared))
-  local names = {}
-  for line in os.iorunv(nm, args):gmatch("[^\n]+") do
+  table.insert(args, path.absolute(file))
+  for line in os.iorunv(reader, args):gmatch("[^\n]+") do
     local name = line:match("%s([%a_][%w_]*)$")
     if name then
       if name:startswith("_cttp_") then
@@ -62,13 +77,19 @@ local function exported(nm, shared)
 end
 
 function run(ctx)
-  if #ctx.shared == 0 then
-    ctx.info("exports: this build has no shared archive, so no symbol table was compared")
-    return
+  if ctx.required("exports") and #ctx.shared == 0 then
+    ctx.fail("audit: --require=exports asks for the shared symbol table, and this build has no shared archive")
   end
-  local nm = in_path("llvm-nm") or in_path("nm")
-  if not nm then
-    ctx.fail("audit: neither llvm-nm nor nm is on PATH, so the shared archive cannot be read")
+  local sources = {}
+  for _, shared in ipairs(ctx.shared) do
+    sources[#sources + 1] = { file = shared, dynamic = true }
+  end
+  for _, archive in ipairs(ctx.artifacts) do
+    sources[#sources + 1] = { file = archive, dynamic = false }
+  end
+  if #sources == 0 then
+    ctx.info("exports: this build has no archive to read, so no symbol table was compared")
+    return
   end
   local public = names_in(ctx, function(file)
     return scan.is_public(file)
@@ -78,23 +99,34 @@ function run(ctx)
   end)
 
   local union = {}
-  for _, shared in ipairs(ctx.shared) do
-    local have = exported(nm, shared)
-    local found, total = 0, 0
-    for name in pairs(have) do
-      union[name] = true
-      total = total + 1
-      if any[name] then
-        found = found + 1
-      elseif not BENIGN[name] and not name:startswith("__") then
-        ctx.note(shared, nil, name .. " is exported and no header declares it")
+  local unread = 0
+  for _, one in ipairs(sources) do
+    local reader = reader_for(one.file)
+    if reader then
+      local have = symbols(reader, one.file, one.dynamic)
+      local declared, total = 0, 0
+      for name in pairs(have) do
+        union[name] = true
+        total = total + 1
+        if any[name] then
+          declared = declared + 1
+        elseif not BENIGN[name] and not name:startswith("__") then
+          local verb = one.dynamic and "exported" or "defined"
+          ctx.note(one.file, nil, name .. " is " .. verb .. " and no header declares it")
+        end
       end
+      ctx.info(string.format("exports: %d declared names, %d symbols (%s)", declared, total, one.file))
+    else
+      unread = unread + 1
+      ctx.info("exports: no tool on PATH reads the symbols of " .. one.file)
     end
-    ctx.info(string.format("exports: %d declared entry points, %d symbols (%s)", found, total, shared))
+  end
+  if unread > 0 and ctx.required("exports") then
+    ctx.fail("audit: --require=exports asks for symbol tables this machine cannot read")
   end
   for name in pairs(public) do
     if not union[name] then
-      ctx.note("include/cttp", nil, name .. " is declared in a public header and no shared archive exports it")
+      ctx.note("include/cttp", nil, name .. " is declared in a public header and no archive carries it")
     end
   end
 end

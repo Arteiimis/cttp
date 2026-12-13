@@ -96,9 +96,9 @@ typedef struct cttp_server_config {
  * unknown @c abi_version or a null handler, or whatever the platform layer
  * reported for the address.
  */
-[[nodiscard]] cttp_result cttp_server_open(cttp_server** out, cttp_server_config const* cfg);
+[[nodiscard]] CTTP_API cttp_result cttp_server_open(cttp_server** out, cttp_server_config const* cfg);
 
-void cttp_server_close(cttp_server* srv);
+CTTP_API void cttp_server_close(cttp_server* srv);
 
 /**
  * @brief One poll iteration: accept, read, dispatch, write, expire.
@@ -106,43 +106,43 @@ void cttp_server_close(cttp_server* srv);
  * lets a caller run its own timers.
  * @return False when polling itself fails.
  */
-[[nodiscard]] bool cttp_server_poll(cttp_server* srv, int timeout_ms);
+[[nodiscard]] CTTP_API bool cttp_server_poll(cttp_server* srv, int timeout_ms);
 
-[[nodiscard]] unsigned short cttp_server_port(cttp_server const* srv);
+[[nodiscard]] CTTP_API unsigned short cttp_server_port(cttp_server const* srv);
 
-[[nodiscard]] size_t cttp_server_conns(cttp_server const* srv);
+[[nodiscard]] CTTP_API size_t cttp_server_conns(cttp_server const* srv);
 
-[[nodiscard]] cttp_stats cttp_server_stats(cttp_server const* srv);
+[[nodiscard]] CTTP_API cttp_stats cttp_server_stats(cttp_server const* srv);
 
 /**
  * @brief Per-connection state for the handler, owned by the caller and freed in
  * on_close; it starts as CTTP_NULL for every connection.
  */
-void cttp_conn_set_user(cttp_conn* c, void* user);
+CTTP_API void cttp_conn_set_user(cttp_conn* c, void* user);
 
-[[nodiscard]] void* cttp_conn_user(cttp_conn const* c);
+[[nodiscard]] CTTP_API void* cttp_conn_user(cttp_conn const* c);
 
-[[nodiscard]] cttp_proto cttp_conn_proto(cttp_conn const* c);
+[[nodiscard]] CTTP_API cttp_proto cttp_conn_proto(cttp_conn const* c);
 
 /**
  * @brief The parsed request of the stream; valid only inside a handler callback.
  */
-[[nodiscard]] cttp_req const* cttp_stream_req(cttp_stream const* s);
+[[nodiscard]] CTTP_API cttp_req const* cttp_stream_req(cttp_stream const* s);
 
 /**
  * @brief The stream identifier: h1 reports 0, h2 its 31-bit id.
  */
-[[nodiscard]] uint64_t cttp_stream_id(cttp_stream const* s);
+[[nodiscard]] CTTP_API uint64_t cttp_stream_id(cttp_stream const* s);
 
-[[nodiscard]] cttp_proto cttp_stream_proto(cttp_stream const* s);
+[[nodiscard]] CTTP_API cttp_proto cttp_stream_proto(cttp_stream const* s);
 
 /**
  * @brief Per-stream state for the handler, owned by the caller and freed in
  * on_finish; it starts as CTTP_NULL for every exchange.
  */
-void cttp_stream_set_user(cttp_stream* s, void* user);
+CTTP_API void cttp_stream_set_user(cttp_stream* s, void* user);
 
-[[nodiscard]] void* cttp_stream_user(cttp_stream const* s);
+[[nodiscard]] CTTP_API void* cttp_stream_user(cttp_stream const* s);
 
 /**
  * @brief Answers one request with the shared reply value, the same call on h1 and
@@ -155,7 +155,7 @@ void cttp_stream_set_user(cttp_stream* s, void* user);
  * body declares the length and sends no body.
  * @return False when nothing was queued, in which case the handler may answer again.
  */
-[[nodiscard]] bool cttp_stream_reply(cttp_stream* s, cttp_message const* r);
+[[nodiscard]] CTTP_API bool cttp_stream_reply(cttp_stream* s, cttp_message const* r);
 
 /**
  * @brief Bytes a copied reply may use for head and body together.
@@ -163,6 +163,6 @@ void cttp_stream_set_user(cttp_stream* s, void* user);
  * Zero means nothing fits right now: the batch is full, or the h2 flow-control
  * window is shut, so use a borrowed body or a source and let the connection drain.
  */
-[[nodiscard]] size_t cttp_stream_space(cttp_stream const* s);
+[[nodiscard]] CTTP_API size_t cttp_stream_space(cttp_stream const* s);
 
 #endif

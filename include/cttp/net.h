@@ -47,9 +47,9 @@ typedef struct cttp_transport {
 /**
  * @brief Installs the transport table, once per process; null removes it.
  */
-void cttp_net_set_transport(cttp_transport const* t);
+CTTP_API void cttp_net_set_transport(cttp_transport const* t);
 
-[[nodiscard]] cttp_transport const* cttp_net_transport(void);
+[[nodiscard]] CTTP_API cttp_transport const* cttp_net_transport(void);
 
 /**
  * @brief Attaches the installed transport to a socket the caller owns.
@@ -62,33 +62,33 @@ void cttp_net_set_transport(cttp_transport const* t);
  * socket, CTTP_EUNSUPPORTED when no transport is installed, or what the
  * transport reported.
  */
-[[nodiscard]] cttp_result cttp_net_wrap(cttp_socket* sock, void* ctx, cttp_str peer);
+[[nodiscard]] CTTP_API cttp_result cttp_net_wrap(cttp_socket* sock, void* ctx, cttp_str peer);
 
 /**
  * @brief Advances a wrapped socket's negotiation.
  * @param want_write  Set while the handshake needs the socket writable.
  * @return CTTP_OK on a plain socket, so callers run it unconditionally.
  */
-[[nodiscard]] cttp_result cttp_net_handshake(cttp_socket sock, bool* want_write);
+[[nodiscard]] CTTP_API cttp_result cttp_net_handshake(cttp_socket sock, bool* want_write);
 
 /**
  * @brief The protocol the transport negotiated, borrowed from it.
  * @return An empty view on a plain socket or when nothing was negotiated.
  */
-[[nodiscard]] cttp_str cttp_net_proto(cttp_socket sock);
+[[nodiscard]] CTTP_API cttp_str cttp_net_proto(cttp_socket sock);
 
 /**
  * @brief Why the transport's last handshake failed, borrowed from the wrapper.
  * @return An empty view on a plain socket, on success, or when the transport
  * keeps no reason.
  */
-[[nodiscard]] cttp_str cttp_net_reason(cttp_socket sock);
+[[nodiscard]] CTTP_API cttp_str cttp_net_reason(cttp_socket sock);
 
 /**
  * @brief Releases the wrapper without closing the socket.
  * @return True when there was one.
  */
-[[nodiscard]] bool cttp_net_unwrap(cttp_socket* sock);
+[[nodiscard]] CTTP_API bool cttp_net_unwrap(cttp_socket* sock);
 
 enum CTTP_ENUM_SIZE {
   CTTP_NET_SLICES = 32
@@ -124,20 +124,20 @@ enum CTTP_ENUM_INT {
  * @brief Starts the platform layer: Winsock on Windows, nothing elsewhere.
  * @return False when the platform refused to initialise.
  */
-[[nodiscard]] bool cttp_net_init(void);
+[[nodiscard]] CTTP_API bool cttp_net_init(void);
 
-void cttp_net_fini(void);
+CTTP_API void cttp_net_fini(void);
 
 /**
  * @brief Wall clock, seconds since the epoch: the only source of the Date header.
  */
-[[nodiscard]] int64_t cttp_net_now(void);
+[[nodiscard]] CTTP_API int64_t cttp_net_now(void);
 
 /**
  * @brief Monotonic milliseconds, for deadlines only, never compared across
  * processes.
  */
-[[nodiscard]] int64_t cttp_net_ms(void);
+[[nodiscard]] CTTP_API int64_t cttp_net_ms(void);
 
 /**
  * @brief Opens a listening socket, IPv4 or IPv6 depending on the literal.
@@ -146,7 +146,7 @@ void cttp_net_fini(void);
  * @return CTTP_OK, CTTP_EINVAL for a host that is not a literal, or what the
  * platform reported.
  */
-[[nodiscard]] cttp_result cttp_net_listen(cttp_socket* out, cttp_addr addr, int backlog);
+[[nodiscard]] CTTP_API cttp_result cttp_net_listen(cttp_socket* out, cttp_addr addr, int backlog);
 
 /**
  * @brief Parses a numeric address: one family, then the other.
@@ -155,7 +155,7 @@ void cttp_net_fini(void);
  * @return CTTP_OK, or CTTP_EINVAL for a name, an empty view or an embedded NUL,
  * which inet_pton would stop at and read as a prefix.
  */
-[[nodiscard]] cttp_result cttp_net_ip(cttp_str text, unsigned short port, cttp_ip* out);
+[[nodiscard]] CTTP_API cttp_result cttp_net_ip(cttp_str text, unsigned short port, cttp_ip* out);
 
 /**
  * @brief Opens a non-blocking client socket and starts connecting to @p addr.
@@ -167,7 +167,7 @@ void cttp_net_fini(void);
  * pending, CTTP_EPROTO when it failed at once (the socket is closed), CTTP_EINVAL
  * for a family other than 4 or 6.
  */
-[[nodiscard]] cttp_result cttp_net_connect(cttp_socket* out, cttp_ip addr);
+[[nodiscard]] CTTP_API cttp_result cttp_net_connect(cttp_socket* out, cttp_ip addr);
 
 /**
  * @brief Reports whether a pending dial succeeded, by reading SO_ERROR.
@@ -176,20 +176,20 @@ void cttp_net_fini(void);
  * connect is still in flight reports no error either.
  * @return CTTP_OK, CTTP_NEED_MORE, or CTTP_EPROTO when the dial failed.
  */
-[[nodiscard]] cttp_result cttp_net_connected(cttp_socket sock);
+[[nodiscard]] CTTP_API cttp_result cttp_net_connected(cttp_socket sock);
 
 /**
  * @brief Accepts one pending connection.
  * @return CTTP_NEED_MORE when none is waiting.
  */
-[[nodiscard]] cttp_result cttp_net_accept(cttp_socket listener, cttp_socket* out);
+[[nodiscard]] CTTP_API cttp_result cttp_net_accept(cttp_socket listener, cttp_socket* out);
 
 /**
  * @brief Reads what is available.
  * @return CTTP_OK with @c got > 0, CTTP_ECLOSED on an orderly close, CTTP_NEED_MORE
  * when nothing is available, CTTP_EPROTO on a hard error.
  */
-[[nodiscard]] cttp_result cttp_net_recv(cttp_socket sock, char* buf, size_t cap, size_t* got);
+[[nodiscard]] CTTP_API cttp_result cttp_net_recv(cttp_socket sock, char* buf, size_t cap, size_t* got);
 
 /**
  * @brief Scatter/gather send.
@@ -199,13 +199,13 @@ void cttp_net_fini(void);
  * @return CTTP_OK, CTTP_NEED_MORE when the socket is full, CTTP_EINVAL for more
  * than CTTP_NET_SLICES parts.
  */
-[[nodiscard]] cttp_result cttp_net_send(cttp_socket sock, cttp_str const* parts, size_t count, size_t* sent);
+[[nodiscard]] CTTP_API cttp_result cttp_net_send(cttp_socket sock, cttp_str const* parts, size_t count, size_t* sent);
 
 /**
  * @brief Releases the wrapper, if any, and then closes the socket; a socket that
  * is already invalid has nothing left to release.
  */
-void cttp_net_close(cttp_socket sock);
+CTTP_API void cttp_net_close(cttp_socket sock);
 
 /**
  * @brief Waits for the sockets to be ready.
@@ -213,12 +213,12 @@ void cttp_net_close(cttp_socket sock);
  * @return The number of ready entries, their @c ready fields filled in; 0 on
  * timeout, -1 on error.
  */
-[[nodiscard]] int cttp_net_poll(cttp_poll_fd* fds, size_t count, int timeout_ms);
+[[nodiscard]] CTTP_API int cttp_net_poll(cttp_poll_fd* fds, size_t count, int timeout_ms);
 
 /**
  * @brief The port a socket is bound to, which resolves a listen port of 0.
  * @return 0 when the socket names no port, as an unbound one does.
  */
-[[nodiscard]] unsigned short cttp_net_port(cttp_socket sock);
+[[nodiscard]] CTTP_API unsigned short cttp_net_port(cttp_socket sock);
 
 #endif

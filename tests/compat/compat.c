@@ -19,14 +19,8 @@ static void on_finish(void* user, cttp_call* c) {
   finished++;
 }
 
-static cttp_result resolve(
-  void* ctx,
-  cttp_str host,
-  unsigned short port,
-  cttp_ip* out,
-  size_t cap,
-  size_t* count
-) {
+static cttp_result
+resolve(void* ctx, cttp_str host, unsigned short port, cttp_ip* out, size_t cap, size_t* count) {
   (void)ctx;
   (void)host;
   if (cap == 0) return CTTP_ELIMIT;
@@ -83,13 +77,9 @@ int main(void) {
 
   cttp_call* call = CTTP_NULL;
   check(cttp_client_send(cli, &msg, &call) == CTTP_OK, "the call was not queued");
-  for (int i = 0; i < 200 && finished == 0; i++) {
-    (void)cttp_client_poll(cli, 5);
-  }
+  for (int i = 0; i < 200 && finished == 0; i++) { (void)cttp_client_poll(cli, 5); }
   if (call) (void)cttp_call_cancel(call);
-  for (int i = 0; i < 200 && finished == 0; i++) {
-    (void)cttp_client_poll(cli, 5);
-  }
+  for (int i = 0; i < 200 && finished == 0; i++) { (void)cttp_client_poll(cli, 5); }
   check(finished == 1, "the call did not finish exactly once");
 
   cttp_client_close(cli);

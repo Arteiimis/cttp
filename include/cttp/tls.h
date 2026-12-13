@@ -53,12 +53,12 @@ typedef struct cttp_tls_config {
  * without a certificate or a client with a key and no certificate, or
  * CTTP_EPROTO for PEM it could not read.
  */
-[[nodiscard]] cttp_result cttp_tls_open(cttp_tls** out, cttp_tls_config const* cfg);
+[[nodiscard]] CTTP_TLS_API cttp_result cttp_tls_open(cttp_tls** out, cttp_tls_config const* cfg);
 
 /**
  * @brief Releases a context; connections already using it are not touched.
  */
-void cttp_tls_close(cttp_tls* tls);
+CTTP_TLS_API void cttp_tls_close(cttp_tls* tls);
 
 /**
  * @brief Installs the transport table, once per process.
@@ -66,6 +66,6 @@ void cttp_tls_close(cttp_tls* tls);
  * Until this runs, a socket with a transport attached is a handshake that can
  * never proceed.
  */
-void cttp_tls_attach(void);
+CTTP_TLS_API void cttp_tls_attach(void);
 
 #endif

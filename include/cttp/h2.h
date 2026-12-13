@@ -26,7 +26,7 @@ typedef struct cttp_h2_stream cttp_h2_stream;
  * @brief True when a stream's source answered CTTP_NEED_MORE and waits to be
  * pulled again: a poll that owns such a connection caps its sleep.
  */
-[[nodiscard]] bool cttp_h2_source_waiting(cttp_h2_conn const* c);
+[[nodiscard]] CTTP_API bool cttp_h2_source_waiting(cttp_h2_conn const* c);
 
 #if CTTP_MSVC_C23
   #define CTTP_H2_TABLE_DEFAULT ((size_t)4096)
@@ -108,7 +108,7 @@ typedef struct cttp_h2_frame {
  * bytes plus the declared length are present; CTTP_EPROTO on a reserved bit set or
  * a length above @p max_frame_size.
  */
-[[nodiscard]] cttp_result cttp_h2_frame_next(char const* data, size_t len, uint32_t max_frame_size, cttp_h2_frame* out, size_t* used);
+[[nodiscard]] CTTP_API cttp_result cttp_h2_frame_next(char const* data, size_t len, uint32_t max_frame_size, cttp_h2_frame* out, size_t* used);
 
 /**
  * @brief Writes the nine-byte head from @c f->type, @c f->flags and
@@ -117,9 +117,9 @@ typedef struct cttp_h2_frame {
  * The caller writes the payload in between.
  * @return False when the writer is full.
  */
-[[nodiscard]] bool cttp_h2_frame_reserve(cttp_writer* w, cttp_h2_frame* f);
+[[nodiscard]] CTTP_API bool cttp_h2_frame_reserve(cttp_writer* w, cttp_h2_frame* f);
 
-[[nodiscard]] bool cttp_h2_frame_commit(cttp_writer* w, cttp_h2_frame const* f);
+[[nodiscard]] CTTP_API bool cttp_h2_frame_commit(cttp_writer* w, cttp_h2_frame const* f);
 
 typedef struct cttp_h2_setting {
   unsigned short id;
@@ -149,7 +149,7 @@ typedef struct cttp_h2_ctl {
  * @brief Writes a control frame.
  * @return False for a type that is not a control frame, or a full writer.
  */
-[[nodiscard]] bool cttp_h2_put_ctl(cttp_writer* w, cttp_h2_ctl const* ctl);
+[[nodiscard]] CTTP_API bool cttp_h2_put_ctl(cttp_writer* w, cttp_h2_ctl const* ctl);
 
 /**
  * @brief The HPACK dynamic table (RFC 7541 2.3): caller storage, entries kept in
@@ -164,7 +164,7 @@ typedef struct cttp_h2_hpack {
   size_t head;
 } cttp_h2_hpack;
 
-void cttp_h2_hpack_init(cttp_h2_hpack* hp, char* table, size_t cap);
+CTTP_API void cttp_h2_hpack_init(cttp_h2_hpack* hp, char* table, size_t cap);
 
 /**
  * @brief One decode, as a context.
@@ -190,7 +190,7 @@ typedef struct cttp_h2_hpack_ctx {
  * Huffman padding or an integer that does not fit; CTTP_ELIMIT when the fields or
  * the arena fill up.
  */
-[[nodiscard]] cttp_result cttp_h2_hpack_get(cttp_h2_hpack_ctx* ctx);
+[[nodiscard]] CTTP_API cttp_result cttp_h2_hpack_get(cttp_h2_hpack_ctx* ctx);
 
 /**
  * @brief Stream states (RFC 9113 5.1).
@@ -244,18 +244,18 @@ typedef struct cttp_h2_config {
   uint32_t initial_window; /**< 0 asks for 65535. */
 } cttp_h2_config;
 
-[[nodiscard]] size_t cttp_h2_size(void);
+[[nodiscard]] CTTP_API size_t cttp_h2_size(void);
 
 /**
  * @brief Bytes the caller must hand to cttp_h2_init for this config.
  */
-[[nodiscard]] size_t cttp_h2_mem_size(cttp_h2_config const* cfg);
+[[nodiscard]] CTTP_API size_t cttp_h2_mem_size(cttp_h2_config const* cfg);
 
 /**
  * @brief Places a connection in @c cfg->mem.
  * @return CTTP_OK or CTTP_EINVAL when the block is too small for the config.
  */
-[[nodiscard]] cttp_result cttp_h2_init(cttp_h2_conn* c, cttp_h2_config const* cfg);
+[[nodiscard]] CTTP_API cttp_result cttp_h2_init(cttp_h2_conn* c, cttp_h2_config const* cfg);
 
 /**
  * @brief Consumes the client preface if it has not been seen yet, then whole frames.
@@ -267,44 +267,44 @@ typedef struct cttp_h2_config {
  * bytes of an unfinished header block must stay where they are until the block
  * completes, so a receive buffer may not move in between.
  */
-[[nodiscard]] cttp_result cttp_h2_feed(cttp_h2_conn* c, char const* data, size_t len, size_t* used);
+[[nodiscard]] CTTP_API cttp_result cttp_h2_feed(cttp_h2_conn* c, char const* data, size_t len, size_t* used);
 
 /**
  * @brief Queues whatever the send windows and the output buffer allow.
  */
-void cttp_h2_pump(cttp_h2_conn* c);
+CTTP_API void cttp_h2_pump(cttp_h2_conn* c);
 
 /**
  * @brief Hands the pending bytes out as slices: frame heads in the config buffer,
  * DATA payloads borrowed from the caller's body.
  * @return How many views were written, at most @p cap.
  */
-[[nodiscard]] size_t cttp_h2_pending(cttp_h2_conn* c, cttp_str* parts, size_t cap);
+[[nodiscard]] CTTP_API size_t cttp_h2_pending(cttp_h2_conn* c, cttp_str* parts, size_t cap);
 
 /**
  * @brief Reports how much of what cttp_h2_pending handed out reached the socket.
  */
-void cttp_h2_sent(cttp_h2_conn* c, size_t bytes);
+CTTP_API void cttp_h2_sent(cttp_h2_conn* c, size_t bytes);
 
-[[nodiscard]] bool cttp_h2_want_write(cttp_h2_conn* c);
+[[nodiscard]] CTTP_API bool cttp_h2_want_write(cttp_h2_conn* c);
 
 /**
  * @brief Bytes a copied reply may use: one free output slot's worth of the config
  * buffer.
  */
-[[nodiscard]] size_t cttp_h2_space(cttp_h2_conn const* c);
+[[nodiscard]] CTTP_API size_t cttp_h2_space(cttp_h2_conn const* c);
 
 /**
  * @brief How much of the 24-byte client preface @p data carries.
  * @return 24 when it matches completely, otherwise the length of the prefix seen.
  */
-[[nodiscard]] size_t cttp_h2_preface(char const* data, size_t len);
+[[nodiscard]] CTTP_API size_t cttp_h2_preface(char const* data, size_t len);
 
 /**
  * @brief Ends every live stream, firing @c on_finish, for a connection that is
  * going away before its exchanges finished.
  */
-void cttp_h2_close(cttp_h2_conn* c);
+CTTP_API void cttp_h2_close(cttp_h2_conn* c);
 
 /**
  * @brief Answers a stream with the shared reply value.
@@ -313,20 +313,20 @@ void cttp_h2_close(cttp_h2_conn* c);
  * fit in one frame.
  * @return False when the stream is already answered or cannot take a reply.
  */
-[[nodiscard]] bool cttp_h2_reply(cttp_h2_conn* c, cttp_h2_stream* s, cttp_message const* r);
+[[nodiscard]] CTTP_API bool cttp_h2_reply(cttp_h2_conn* c, cttp_h2_stream* s, cttp_message const* r);
 
-uint32_t cttp_h2_stream_id(cttp_h2_stream const* s);
+CTTP_API uint32_t cttp_h2_stream_id(cttp_h2_stream const* s);
 
 /**
  * @brief Its state, a cttp_h2_state value.
  */
-unsigned cttp_h2_stream_state(cttp_h2_stream const* s);
+CTTP_API unsigned cttp_h2_stream_state(cttp_h2_stream const* s);
 
-cttp_req const* cttp_h2_stream_req(cttp_h2_stream const* s);
+CTTP_API cttp_req const* cttp_h2_stream_req(cttp_h2_stream const* s);
 
 /**
  * @brief The slot the stream occupies in the caller's per-stream arrays.
  */
-size_t cttp_h2_stream_slot(cttp_h2_stream const* s);
+CTTP_API size_t cttp_h2_stream_slot(cttp_h2_stream const* s);
 
 #endif
