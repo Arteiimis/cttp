@@ -119,7 +119,20 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/xmake" --version | head -1
       - name: dependencies
-        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends libssl-dev
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends libssl-dev
+          mkdir -p "$HOME/bin"
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm.gpg
+          echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/noble/ llvm-toolchain-noble-19 main" | sudo tee /etc/apt/sources.list.d/llvm.list >/dev/null
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends clang-19 llvm-19
+          for t in clang clang++ llvm-ar llvm-nm llvm-ranlib; do
+            ln -sf "/usr/bin/$t-19" "$HOME/bin/$t"
+          done
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+          "$HOME/bin/clang" --version | head -1
       - name: the shared build, whose symbol table is the promise
         run: |
           xmake f -y --cttp_shared=y --cttp_compat=y
