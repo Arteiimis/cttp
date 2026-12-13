@@ -34,7 +34,7 @@ None. These are the first specs in this repository, so every capability is new.
 
 ## Impact
 
-- `include/cttp/client.h`, `server.h`, `tls.h`: three configuration structs grow, and the surface gains functions for the counters and for a handshake's reason. `docs/api.md` is checked mechanically against all of it and moves in the same commit.
+- `include/cttp/client.h`, `server.h`, `tls.h`: three configuration structs grow, and the surface gains functions for the counters and for a handshake's reason. `include/cttp/net.h`: `cttp_transport` gains the same version word and reserved tail, because it is the one caller-filled struct the socket layer calls through, and installing it starts answering with a result. `docs/api.md` is checked mechanically against all of it and moves in the same commit.
 - `src/client/client.c`: a connection state between head and body, and the counters. `src/tls/tls.c`: `set_peer_name` splits into naming and verifying, and a failing handshake keeps the reason OpenSSL gave.
 - `xmake.lua` and a version script: the export list. `plugins/audit`: the check that reads it. `tests/`: cases for each new field and the cross-version link test.
 - `.github/workflows/ci.yml`: an emulator job and its trigger. `.github/workflows/release.yml`: one artifact job per toolchain.

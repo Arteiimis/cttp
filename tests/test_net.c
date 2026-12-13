@@ -250,6 +250,9 @@ TEST(transport, "net") {
   CHECK_RESULT(cttp_net_set_transport(&zeroed), CTTP_EINVAL);
   CHECK(cttp_net_transport() == CTTP_NULL);
   CHECK_RESULT(cttp_net_set_transport(&FAKE), CTTP_OK);
+  cttp_transport const future = {.abi_version = CTTP_ABI_VERSION + 1};
+  CHECK_RESULT(cttp_net_set_transport(&future), CTTP_EINVAL);
+  CHECK(cttp_net_transport() == &FAKE);
   g_fake_closes = 0;
   CHECK_RESULT(cttp_net_wrap(&a, CTTP_NULL, CTTP_LIT("peer.example")), CTTP_OK);
   CHECK(a.transport != CTTP_NULL);

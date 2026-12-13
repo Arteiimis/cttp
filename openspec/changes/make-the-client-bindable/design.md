@@ -32,7 +32,7 @@ See `proposal.md` for why. What shapes the approach:
 
 ### D1: A version word, not a size word
 
-`uint32_t abi_version` becomes the first field of `cttp_client_config`, `cttp_server_config` and `cttp_tls_config`, followed at the end of each struct by `void* reserved[4]`, which a caller zeroes. `core.h` declares `CTTP_ABI_VERSION`. A call reads only the fields the word covers; a word of zero, or one newer than the library knows, is refused before any other field is touched.
+`uint32_t abi_version` becomes the first field of `cttp_client_config`, `cttp_server_config`, `cttp_tls_config` and `cttp_transport`, followed at the end of each struct by `void* reserved[4]`, which a caller zeroes. The transport table is the sharpest case of the four: it is a table of function pointers, so a caller written against an older header hands over a shorter table and an unread install would call through a pointer past its end - which is why installing one answers with a result instead of nothing. `core.h` declares `CTTP_ABI_VERSION`. A call reads only the fields the word covers; a word of zero, or one newer than the library knows, is refused before any other field is touched.
 
 Why not `struct_size` (the Win32 habit): a size follows from the architecture the caller compiled for, so one source declares as many sizes as it has targets, and neither the header nor the changelog can state the value a caller must pass. Android's own NDK guidelines reject size-versioned structs for that reason, and this project ships on Android.
 
