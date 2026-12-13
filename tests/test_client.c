@@ -794,6 +794,7 @@ TEST(connect_timeout, "client,net") {
 
 TEST(source_upload, "client,net") {
   CHECK(cttp_net_init());
+  g_source_stage = 0;
   raw r;
   char const* reply = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
   CHECK(raw_open(&r, reply, strlen(reply), false));
@@ -817,7 +818,12 @@ TEST(source_upload, "client,net") {
   CHECK(drive(cli, &r, &t, 1, 5000));
   CHECK(t.result == CTTP_OK);
   CHECK(r.request_len > 0);
-  for (int i = 0; i < 100 && strstr(r.request, "0\r\n\r\n") == CTTP_NULL; i++) raw_pump(&r);
+  int64_t const until = cttp_net_ms() + 2000;
+  while (cttp_net_ms() < until && strstr(r.request, "0\r\n\r\n") == CTTP_NULL) {
+    cttp_poll_fd quiet = {.sock = r.listener, .events = CTTP_POLL_READ};
+    (void)cttp_net_poll(&quiet, 1, 5);
+    raw_pump(&r);
+  }
   CHECK(strstr(r.request, "Transfer-Encoding: chunked\r\n") != CTTP_NULL);
   CHECK(strstr(r.request, "5\r\nhello\r\n") != CTTP_NULL);
   CHECK(strstr(r.request, "0\r\n\r\n") != CTTP_NULL);

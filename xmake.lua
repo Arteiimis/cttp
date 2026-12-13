@@ -63,6 +63,9 @@ target("cttp")
   add_includedirs("include", {public = true})
   add_headerfiles("include/(cttp/*.h)")
   add_files("src/core/*.c", "src/h2/*.c", "src/net/net_common.c", "src/server/*.c", "src/client/*.c")
+  if kind == "shared" and not is_plat("windows", "macosx") then
+    add_ldflags("-Wl,--exclude-libs,ALL", {force = true})
+  end
   if is_plat("android") then
     add_ldflags("-Wl,-z,max-page-size=16384", "-Wl,-z,common-page-size=16384", {force = true})
   end
@@ -79,6 +82,9 @@ target("cttp_tls")
   add_includedirs("include", {public = true})
   add_files("src/tls/*.c")
   add_deps("cttp")
+  if kind == "shared" and not is_plat("windows", "macosx") then
+    add_ldflags("-Wl,--exclude-libs,ALL", {force = true})
+  end
   if is_plat("android") then
     add_ldflags("-Wl,-z,max-page-size=16384", "-Wl,-z,common-page-size=16384", {force = true})
   end

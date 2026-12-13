@@ -30,6 +30,7 @@ local CHECKS = {
 
 local BUILD_CHECKS = {
   "nodeps",
+  "exports",
 }
 
 local TEXTS = {
@@ -75,7 +76,16 @@ task("audit")
     if #files == 0 then
       raise("audit: no source file matched, so the globs are wrong")
     end
-    local ctx = { files = files, lines = {}, comments = {}, artifacts = {}, findings = {}, infos = {}, texts = {} }
+    local ctx = {
+      files = files,
+      lines = {},
+      comments = {},
+      artifacts = {},
+      shared = {},
+      findings = {},
+      infos = {},
+      texts = {},
+    }
     ctx.note = function (target, line, message)
       if line then
         ctx.findings[#ctx.findings + 1] = string.format("%s:%d: %s", target, line, message)
@@ -98,10 +108,17 @@ task("audit")
       if #found == 0 then
         found = os.files(path.join(builddir, "**/libcttp.a"))
       end
-      if #found == 0 then
+      local shared = {}
+      for _, pattern in ipairs({ "cttp*.dll", "libcttp*.so", "libcttp*.dylib" }) do
+        for _, file in ipairs(os.files(path.join(builddir, "**/" .. pattern))) do
+          shared[#shared + 1] = file
+        end
+      end
+      if #found == 0 and #shared == 0 then
         raise("audit: no archive under " .. builddir .. ", so the build checks cannot run; build first, or pass --source")
       end
       ctx.artifacts = found
+      ctx.shared = shared
     end
     local headers = 0
     for _, file in ipairs(files) do
