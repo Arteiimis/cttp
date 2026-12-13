@@ -98,6 +98,17 @@ function run(ctx)
     return scan.is_public(file) or file:startswith("src/")
   end)
 
+  local function ours(raw)
+    if any[raw] then
+      return raw
+    end
+    local bare = raw:match("^_(.+)$")
+    if bare and any[bare] then
+      return bare
+    end
+    return nil
+  end
+
   local union = {}
   local unread = 0
   for _, one in ipairs(sources) do
@@ -105,14 +116,15 @@ function run(ctx)
     if reader then
       local have = symbols(reader, one.file, one.dynamic)
       local declared, total = 0, 0
-      for name in pairs(have) do
-        union[name] = true
+      for raw in pairs(have) do
+        union[raw] = true
         total = total + 1
-        if any[name] then
+        local name = ours(raw)
+        if name then
+          union[name] = true
           declared = declared + 1
-        elseif not BENIGN[name] and not name:startswith("__") then
-          local verb = one.dynamic and "exported" or "defined"
-          ctx.note(one.file, nil, name .. " is " .. verb .. " and no header declares it")
+        elseif one.dynamic and not BENIGN[raw] and not raw:startswith("__") then
+          ctx.note(one.file, nil, raw .. " is exported and no header declares it")
         end
       end
       ctx.info(string.format("exports: %d declared names, %d symbols (%s)", declared, total, one.file))

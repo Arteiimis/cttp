@@ -676,7 +676,7 @@ static bool conn_wait(cttp_client* cli, ct_conn* c) {
   c->awaiting_continue = false;
   c->state = CT_CONN_HEAD;
   call->flushed = false;
-  return conn_head(cli, c);
+  return true;
 }
 
 static bool conn_head(cttp_client* cli, ct_conn* c) {

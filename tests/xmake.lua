@@ -1,3 +1,9 @@
+option("cttp_compat")
+  set_default(false)
+  set_description("Build tests_compat: the previous release's headers against this tree.")
+option_end()
+
+if has_config("cttp_compat") then
 target("tests_compat")
   set_kind("binary")
   add_rules("cttp.warnings")
@@ -26,11 +32,15 @@ target("tests_compat")
       end
     end
   end)
+end
 
 target("tests")
   set_kind("binary")
   add_rules("cttp.warnings")
   add_files("*.c", "headers/*.c")
+  if is_plat("windows") then
+    add_defines("_CRT_SECURE_NO_WARNINGS")
+  end
   add_deps({"cttp", "cttp_tls"})
   add_defines(
     "CTTP_TEST_CERT=\"" .. (path.join(os.projectdir(), "tests/cert.pem"):gsub("\\", "/")) .. "\"",

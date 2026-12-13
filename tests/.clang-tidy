@@ -4,6 +4,10 @@
 # cert-err33-c and bugprone-signed-bitwise: a harness prints and fuzzes without
 # checking return values, and its bit patterns exist to be wrong.
 #
+# concurrency-mt-unsafe: the harness reads the environment and the fixture
+# paths once, in a process that runs one thread and never calls setenv, which is
+# the reason getenv is unsafe in the first place.
+#
 # readability-function-cognitive-complexity and readability-function-size:
 # a test case is a scenario, and the assertions it makes are the scenario. Its
 # branches are steps of one protocol exchange and its length is the exchange;
@@ -14,4 +18,5 @@ Checks: >
   -cert-err33-c,
   -bugprone-signed-bitwise,
   -readability-function-cognitive-complexity,
-  -readability-function-size
+  -readability-function-size,
+  -concurrency-mt-unsafe

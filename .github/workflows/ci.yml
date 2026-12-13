@@ -122,7 +122,7 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends libssl-dev
       - name: the shared build, whose symbol table is the promise
         run: |
-          xmake f -y --cttp_shared=y
+          xmake f -y --cttp_shared=y --cttp_compat=y
           xmake -y
           xmake audit --require=exports
       - name: the previous tag's headers against this tree
