@@ -408,7 +408,8 @@ jobs:
             for i in 1 2 3 4 5 6 7 8 9 10; do adb -s emulator-5554 push "$CTTP_TEST_BIN" /data/local/tmp/tests && break; sleep 5; done
             for name in cert key other other-key expired expired-key; do adb -s emulator-5554 push "tests/$name.pem" "/data/local/tmp/$name.pem"; done
             adb -s emulator-5554 shell chmod 755 /data/local/tmp/tests
-            adb -s emulator-5554 shell "cd /data/local/tmp && CTTP_TEST_CERT=/data/local/tmp/cert.pem CTTP_TEST_KEY=/data/local/tmp/key.pem CTTP_TEST_OTHER_CERT=/data/local/tmp/other.pem CTTP_TEST_OTHER_KEY=/data/local/tmp/other-key.pem CTTP_TEST_EXPIRED_CERT=/data/local/tmp/expired.pem CTTP_TEST_EXPIRED_KEY=/data/local/tmp/expired-key.pem ./tests --quiet --not-tag=slow --expect=149"
+            adb -s emulator-5554 shell "CTTP_TEST_CERT=/data/local/tmp/cert.pem sh -c 'echo cert=\$CTTP_TEST_CERT; ls -l /data/local/tmp/cert.pem; head -c 24 /data/local/tmp/cert.pem'"
+            adb -s emulator-5554 shell "cd /data/local/tmp && CTTP_TEST_CERT=/data/local/tmp/cert.pem CTTP_TEST_KEY=/data/local/tmp/key.pem CTTP_TEST_OTHER_CERT=/data/local/tmp/other.pem CTTP_TEST_OTHER_KEY=/data/local/tmp/other-key.pem CTTP_TEST_EXPIRED_CERT=/data/local/tmp/expired.pem CTTP_TEST_EXPIRED_KEY=/data/local/tmp/expired-key.pem ./tests --not-tag=slow --expect=149"
       - uses: actions/upload-artifact@v7
         with:
           name: artifact-android-arm64-v8a
