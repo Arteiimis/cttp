@@ -1,6 +1,6 @@
 # cttp
 
-[![ci](https://github.com/Arteiimis/cttp/actions/workflows/ci.yml/badge.svg)](https://github.com/Arteiimis/cttp/actions/workflows/ci.yml)
+[![ci](https://github.com/Arteiimis/cttp/actions/workflows/ci.yml/badge.svg)](https://github.com/Arteiimis/cttp/actions/workflows/ci.yml) [![release](https://img.shields.io/github/v/release/Arteiimis/cttp?label=release)](https://github.com/Arteiimis/cttp/releases) [![license](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 
 Zero-copy HTTP/1.1 and HTTP/2 in C23: an allocation-free parser and writer, a single-threaded `poll` server, a pooled HTTP/1.1 client, and TLS as the only external dependency.
 
