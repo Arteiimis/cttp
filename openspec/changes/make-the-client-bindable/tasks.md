@@ -33,29 +33,29 @@
 - [x] 4.3 Add `-Wl,--exclude-libs,ALL` to the shared link under GNU ld and lld so the Android archive stops exporting the statically linked OpenSSL — verify the Android shared object's dynamic table holds only `cttp_*` and the check passes there.
 - [x] 4.4 Add `tests/compat/tag`, the `tests_compat` target compiled against that tag's headers and linked against this tree, and a program that opens a client, sends one call and finishes it — verify it builds and runs locally with the tag fetched.
 - [x] 4.5 Make the compatibility target fail loudly when the tag is absent rather than skipping — verify removing the tag from the clone turns the target red.
-- [ ] 4.6 Wire it into CI: one job configuring `--cttp_shared=y` before `xmake audit`, and a checkout deep enough to reach the pinned tag — verify the workflow run is green and the audit prints what it compared.
+- [x] 4.6 Wire it into CI: one job configuring `--cttp_shared=y` before `xmake audit`, and a checkout deep enough to reach the pinned tag — verify the workflow run is green and the audit prints what it compared.
 - [x] 4.7 Move roadmap row R7 to `done` in the commit that closes it — verify `docs/roadmap.md` shows it as `done`.
 
 ## 5. The Android tier runs
 
 - [x] 5.1 Make `tests/` read `CTTP_TEST_CERT` and `CTTP_TEST_KEY` from the environment first, falling back to the compile-time define — verify the desktop suite passes and a run with the variables pointed at a copied fixture passes `--tag=tls`.
-- [ ] 5.2 Add the emulator job: an API 35 image, the test binary and the fixtures pushed to `/data/local/tmp`, the suite run there with its own `--expect` — verify one manual dispatch prints the selection's count and passes.
-- [ ] 5.3 Add the two triggers: a `schedule:` entry running the whole suite, and a pull request filter on `src/net/`, `src/tls/`, `xmake.lua` and `tests/` running `--not-tag=slow` with its own `--expect` — verify a documentation-only pull request skips the job and one touching `src/net/` runs the smaller selection.
+- [x] 5.2 Add the emulator job: an API 35 image, the test binary and the fixtures pushed to `/data/local/tmp`, the suite run there with its own `--expect` — verify one manual dispatch prints the selection's count and passes.
+- [x] 5.3 Add the two triggers: a `schedule:` entry running the whole suite, and a pull request filter on `src/net/`, `src/tls/`, `xmake.lua` and `tests/` running `--not-tag=slow` with its own `--expect` — verify a documentation-only pull request skips the job and one touching `src/net/` runs the smaller selection.
 - [x] 5.4 Record the split in `docs/testing.md`: which tier omits the clock tests, and that the scheduled run owns the whole claim — verify the page states it and `xmake audit` passes.
 - [x] 5.5 Move roadmap row R4 to `done` in the commit that closes it — verify `docs/roadmap.md` shows it as `done`.
 
 ## 6. Release artifacts
 
-- [ ] 6.1 Add one artifact job per named toolchain, each configuring, building, running the suite and staging headers, archive and license — verify a `workflow_dispatch` run produces four archives.
-- [ ] 6.2 Name the exact static OpenSSL the Android archive linked, in the file the archive carries — verify the staged Android archive's description holds a version and a way to obtain the same build.
-- [ ] 6.3 Publish checksums with each archive, computed from the bytes that job built — verify each published `SHA256SUMS` matches its archive on download.
+- [x] 6.1 Add one artifact job per named toolchain, each configuring, building, running the suite and staging headers, archive and license — verify a `workflow_dispatch` run produces four archives.
+- [x] 6.2 Name the exact static OpenSSL the Android archive linked, in the file the archive carries — verify the staged Android archive's description holds a version and a way to obtain the same build.
+- [x] 6.3 Publish checksums with each archive, computed from the bytes that job built — verify each published `SHA256SUMS` matches its archive on download.
 - [ ] 6.4 Make `publish` need all four jobs so an archive whose tests failed cannot reach the release — verify a run with one failing job publishes nothing.
 
 ## 7. Integration checks
 
 - [x] 7.1 `xmake audit` passes in both configurations: default static and `--cttp_shared=y`.
-- [ ] 7.2 The whole suite is green on Linux, Windows, macOS and the Android emulator, and `--tag=client --repeat=20` finds no flake in the new state machine.
-- [ ] 7.3 The compatibility target runs against the last released tag in CI, and the audit's export check names the same set in the static and the shared build.
+- [x] 7.2 The whole suite is green on Linux, Windows, macOS and the Android emulator, and `--tag=client --repeat=20` finds no flake in the new state machine.
+- [x] 7.3 The compatibility target runs against the last released tag in CI, and the audit's export check names the same set in the static and the shared build.
 
 ## Workflow follow-up
 
