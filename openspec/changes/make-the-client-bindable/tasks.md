@@ -19,12 +19,12 @@
 
 ## 3. What a caller can see
 
-- [ ] 3.1 Add `cttp_client_stats` with `dials`, `reuses`, `expiries` and `calls`, incremented at the dial, at the reuse site and at the deadline, and read through `cttp_client_stats()` by value — verify a case of two sequential calls to one authority reports one dial and one reuse under `--tag=client,net`.
-- [ ] 3.2 Add a case where a call ends at a read deadline: the expiry count rises by one and `cttp_call_result` says the call ended at a deadline — verify it passes under `--tag=client,net,slow`.
-- [ ] 3.3 Add `cttp_call_reason` returning a borrowed string filled when a handshake fails, from `SSL_get_verify_result` or the top of the OpenSSL queue, valid until `on_finish` returns — verify a case under `--tag=tls` reads a reason on a failed handshake.
-- [ ] 3.4 Add the two fixtures those cases need — a certificate for another name and one whose validity has passed — and teach `tests/` to find them beside the existing pair — verify the expired and mismatched cases pass under `--tag=tls`.
-- [ ] 3.5 Document the counters and the reason in `docs/api.md`, with the borrowed lifetime stated the way the other views are — verify `xmake audit` passes.
-- [ ] 3.6 Move roadmap row R9 to `done` in the commit that closes it — verify `docs/roadmap.md` shows it as `done`.
+- [x] 3.1 Add `cttp_client_stats` with `dials`, `reuses`, `expiries` and `calls`, incremented at the dial, at the reuse site and at the deadline, and read through `cttp_client_stats()` by value — verify a case of two sequential calls to one authority reports one dial and one reuse under `--tag=client,net`.
+- [x] 3.2 Add a case where a call ends at a read deadline: the expiry count rises by one and `cttp_call_result` says the call ended at a deadline — verify it passes under `--tag=client,net,slow`.
+- [x] 3.3 Add `cttp_call_reason` returning a borrowed string filled when a handshake fails, from `SSL_get_verify_result` or the top of the OpenSSL queue, valid until `on_finish` returns — verify a case under `--tag=tls` reads a reason on a failed handshake.
+- [x] 3.4 Add the two fixtures those cases need — a certificate for another name and one whose validity has passed — and teach `tests/` to find them beside the existing pair — verify the expired and mismatched cases pass under `--tag=tls`.
+- [x] 3.5 Document the counters and the reason in `docs/api.md`, with the borrowed lifetime stated the way the other views are — verify `xmake audit` passes.
+- [x] 3.6 Move roadmap row R9 to `done` in the commit that closes it — verify `docs/roadmap.md` shows it as `done`.
 
 ## 4. The exported set and the previous tag
 

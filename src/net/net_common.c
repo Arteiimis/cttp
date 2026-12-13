@@ -93,3 +93,9 @@ cttp_str cttp_net_proto(cttp_socket sock) {
   if (!sock.transport || !t) return CTTP_NIL;
   return t->proto(sock.transport);
 }
+
+cttp_str cttp_net_reason(cttp_socket sock) {
+  cttp_transport const* t = transport;
+  if (!sock.transport || !t || !t->reason) return CTTP_NIL;
+  return t->reason(sock.transport);
+}

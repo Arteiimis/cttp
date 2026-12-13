@@ -133,6 +133,16 @@ typedef struct cttp_client_config {
 [[nodiscard]] cttp_result cttp_call_result(cttp_call const* c);
 
 /**
+ * @brief Why a call failed, when the layer that failed it kept a reason - the
+ * transport's handshake today: an expired certificate, a name that did not
+ * match, an authority that is not trusted.
+ *
+ * Borrowed from the call, valid until @c on_finish returns, like the head.
+ * @return An empty view when the result code says everything there is to say.
+ */
+[[nodiscard]] cttp_str cttp_call_reason(cttp_call const* c);
+
+/**
  * @brief The parsed response head, or null before @c on_response.
  *
  * Borrowed from the connection, and valid until @c on_finish returns: the
@@ -164,6 +174,24 @@ void cttp_client_set_proxy(cttp_client* cli, cttp_ip proxy);
 /**
  * @brief How many connections the pool currently holds, dialling ones included.
  */
+/**
+ * @brief What a client has done with its connections since it was opened.
+ *
+ * Every counter only rises, and they belong to one client: two clients opened
+ * over the same authorities keep separate accounts.
+ */
+typedef struct cttp_client_counters {
+  unsigned long long dials;    /**< Addresses dialled, a retry of the same one included. */
+  unsigned long long reuses;   /**< Calls bound to a connection that was already open. */
+  unsigned long long expiries; /**< Calls that ended at a read or a write deadline. */
+  unsigned long long calls;    /**< Calls that finished, however they ended. */
+} cttp_client_counters;
+
+/**
+ * @brief The client's own counters, at the moment of the call.
+ */
+[[nodiscard]] cttp_client_counters cttp_client_stats(cttp_client const* cli);
+
 [[nodiscard]] size_t cttp_client_conns(cttp_client const* cli);
 
 /**

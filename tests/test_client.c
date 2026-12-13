@@ -51,7 +51,9 @@ typedef struct tcx {
   int finishes;
   int res_in_finish;
   char body[4096];
+  char reason[160];
   size_t body_len;
+  size_t reason_len;
   unsigned status;
   cttp_result result;
   bool last;
@@ -157,6 +159,11 @@ static void on_body(void* user, cttp_call* c, cttp_str span, bool last) {
 
 static void on_finish(void* user, cttp_call* c) {
   tcx* t = user;
+  cttp_str const why = cttp_call_reason(c);
+  if (why.len > 0 && why.len < sizeof t->reason) {
+    memcpy(t->reason, why.data, why.len);
+    t->reason_len = why.len;
+  }
   t->finishes++;
   t->result = cttp_call_result(c);
   cttp_res const* res = cttp_call_res(c);
@@ -414,6 +421,11 @@ TEST(keep_alive, "client,net") {
   CHECK_U64(cttp_client_conns(cli), 1);
   CHECK(r.connections == 1);
   CHECK(r.requests == 2);
+  cttp_client_counters const counts = cttp_client_stats(cli);
+  CHECK_U64(counts.dials, 1);
+  CHECK_U64(counts.reuses, 1);
+  CHECK_U64(counts.calls, 2);
+  CHECK_U64(counts.expiries, 0);
 
   cttp_client_close(cli);
   raw_close(&r);
@@ -753,6 +765,9 @@ TEST(read_timeout, "client,net") {
   CHECK(drive(cli, &r, &t, 1, 5000));
   CHECK(t.finishes == 1);
   CHECK(t.result == CTTP_ETIMEDOUT);
+  cttp_client_counters const counts = cttp_client_stats(cli);
+  CHECK_U64(counts.expiries, 1);
+  CHECK_U64(counts.calls, 1);
 
   cttp_client_close(cli);
   raw_close(&r);
@@ -1288,6 +1303,59 @@ TEST(tls_exchange, "client,net") {
   cttp_server_close(srv);
   cttp_tls_close(client_ctx);
   cttp_tls_close(server_tls);
+}
+
+TEST(tls_failure_reason, "client,net") {
+  CHECK(cttp_net_init());
+  cttp_tls_attach();
+  char const* const wanted[2] = {"expired", "mismatch"};
+  cttp_str pairs[2][2];
+  pairs[0][0] = sup_file_env("CTTP_TEST_EXPIRED_CERT", CTTP_TEST_EXPIRED_CERT);
+  pairs[0][1] = sup_file_env("CTTP_TEST_EXPIRED_KEY", CTTP_TEST_EXPIRED_KEY);
+  pairs[1][0] = sup_file_env("CTTP_TEST_OTHER_CERT", CTTP_TEST_OTHER_CERT);
+  pairs[1][1] = sup_file_env("CTTP_TEST_OTHER_KEY", CTTP_TEST_OTHER_KEY);
+
+  for (size_t i = 0; i < 2; i++) {
+    cttp_tls_config server_cfg = {
+      .abi_version = CTTP_ABI_VERSION,
+      .cert = pairs[i][0],
+      .key = pairs[i][1],
+    };
+    cttp_tls* server_tls = CTTP_NULL;
+    CHECK_RESULT(cttp_tls_open(&server_tls, &server_cfg), CTTP_OK);
+    cttp_tls_config client_cfg = {
+      .abi_version = CTTP_ABI_VERSION,
+      .role = CTTP_TLS_CLIENT,
+      .ca = pairs[i][0],
+    };
+    cttp_tls* client_ctx = CTTP_NULL;
+    CHECK_RESULT(cttp_tls_open(&client_ctx, &client_cfg), CTTP_OK);
+    cttp_server* srv = server_tls ? tls_server(server_tls) : CTTP_NULL;
+    CHECK(srv != CTTP_NULL);
+    if (srv && client_ctx) {
+      tcx t;
+      memset(&t, 0, sizeof t);
+      resolv res = {.port = cttp_server_port(srv)};
+      cttp_client_config cfg = {.abi_version = CTTP_ABI_VERSION, .max_conns = 1, .tls = client_ctx};
+      cttp_client* cli = open_client(&t, &res, &cfg);
+      if (cli) {
+        char authority[64];
+        (void)
+          snprintf(authority, sizeof authority, "localhost:%u", (unsigned)cttp_server_port(srv));
+        cttp_call* call = CTTP_NULL;
+        CHECK_RESULT(get(cli, authority, "/", &call), CTTP_OK);
+        CHECK(drive_tls(cli, srv, &t, 1, 8000));
+        CHECK(t.finishes == 1);
+        CHECK(t.result != CTTP_OK);
+        CHECK(t.reason_len > 0);
+        CHECK(sup_holds(t.reason, t.reason_len, wanted[i]));
+        cttp_client_close(cli);
+      }
+    }
+    cttp_server_close(srv);
+    cttp_tls_close(client_ctx);
+    cttp_tls_close(server_tls);
+  }
 }
 
 TEST(tls_refuses_h2, "client,net") {

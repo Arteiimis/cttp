@@ -58,6 +58,7 @@ cttp_result cttp_net_accept(cttp_socket, cttp_socket*);
 cttp_result cttp_net_wrap(cttp_socket*, void*, cttp_str);
 cttp_result cttp_net_handshake(cttp_socket, bool*);
 cttp_str  cttp_net_proto(cttp_socket);
+cttp_str  cttp_net_reason(cttp_socket);
 bool      cttp_net_unwrap(cttp_socket*);
 cttp_result cttp_net_recv(cttp_socket, char*, size_t, size_t*);
 cttp_result cttp_net_send(cttp_socket, cttp_str const*, size_t, size_t*);
@@ -105,6 +106,8 @@ bool            cttp_client_poll(cttp_client*, int timeout_ms);
 cttp_result     cttp_client_send(cttp_client*, cttp_message const*, cttp_call**);
 bool            cttp_call_cancel(cttp_call*);
 cttp_result     cttp_call_result(cttp_call const*);
+cttp_str        cttp_call_reason(cttp_call const*);
+cttp_client_counters cttp_client_stats(cttp_client const*);
 cttp_res const* cttp_call_res(cttp_call const*);
 void*           cttp_call_user(cttp_call const*);
 void            cttp_call_set_user(cttp_call*, void*);
@@ -123,6 +126,8 @@ void            cttp_client_close(cttp_client*);
 A call is a request in flight: `cttp_client_send` queues it, `cttp_client_poll` moves it, and `on_finish` fires exactly once, whether it completed, failed or was cancelled. The message and every view in it are borrowed until that moment, because the head reaches the socket one or more polls after the send; `CTTP_M_COPY` copies the body only.
 
 A request that carries a body goes out whole, head and body in one exchange, unless the client was opened with `expect_continue`: then the head goes alone, the library adds `Expect: 100-continue`, and the body follows a `1xx`. A final status instead of the interim ends the call with the body unwritten, which is what a server that refused the head is waiting for. The wait is bounded by `read_ms`, and its expiry writes the body rather than failing the call, so a server that ignores the expectation still receives the whole request.
+
+`cttp_client_stats` answers what the pool has done - dials, reuses, deadline expiries, finished calls - and the numbers belong to that one client, rising and never reset. A failed call also carries the reason the layer behind it gave, when it gave one: `cttp_call_reason` reads the transport's account of a handshake (an expired certificate, a name that did not match, an authority that is not trusted), it borrows the call, and it is valid until `on_finish` returns, so a caller that keeps it copies it.
 
 One client is one scheme and any number of authorities. `head.authority` is the `Host` field, the pool key and the name TLS verifies, so a single client serves several hosts and a caller never maps origins to clients of its own. A client with a `cttp_tls*` speaks https to every authority; a client without one speaks http, so a caller mixing them owns two clients.
 

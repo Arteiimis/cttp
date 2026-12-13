@@ -41,6 +41,7 @@ typedef struct cttp_transport {
   cttp_result (*recv)(void* conn, char* buf, size_t cap, size_t* got);
   cttp_result (*send)(void* conn, cttp_str const* parts, size_t n, size_t* sent);
   void (*close)(void* conn);
+  cttp_str (*reason)(void* conn); /**< Why the last handshake failed; empty when it has not. */
 } cttp_transport;
 
 /**
@@ -75,6 +76,13 @@ void cttp_net_set_transport(cttp_transport const* t);
  * @return An empty view on a plain socket or when nothing was negotiated.
  */
 [[nodiscard]] cttp_str cttp_net_proto(cttp_socket sock);
+
+/**
+ * @brief Why the transport's last handshake failed, borrowed from the wrapper.
+ * @return An empty view on a plain socket, on success, or when the transport
+ * keeps no reason.
+ */
+[[nodiscard]] cttp_str cttp_net_reason(cttp_socket sock);
 
 /**
  * @brief Releases the wrapper without closing the socket.

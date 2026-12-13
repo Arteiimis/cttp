@@ -23,6 +23,7 @@ struct cttp_tls_conn {
   SSL* ssl;
   bool done;
   cttp_str proto;
+  char reason[160];
 };
 
 static int clamp_int(size_t n) {
@@ -115,6 +116,7 @@ static cttp_str conn_proto(void* conn);
 static cttp_result conn_recv(void* conn, char* buf, size_t cap, size_t* got);
 static cttp_result conn_send(void* conn, cttp_str const* parts, size_t count, size_t* sent);
 static void conn_close(void* conn);
+static cttp_str conn_reason(void* conn);
 
 static cttp_transport const TRANSPORT = {
   .open = conn_open,
@@ -123,6 +125,7 @@ static cttp_transport const TRANSPORT = {
   .recv = conn_recv,
   .send = conn_send,
   .close = conn_close,
+  .reason = conn_reason,
 };
 
 void cttp_tls_attach(void) {
@@ -293,6 +296,26 @@ static cttp_result conn_open(void* ctx, cttp_socket sock, cttp_str peer, void** 
   return CTTP_OK;
 }
 
+static void note_reason(struct cttp_tls_conn* c) {
+  long const verify = SSL_get_verify_result(c->ssl);
+  char const* text = verify != X509_V_OK ? X509_verify_cert_error_string(verify) : CTTP_NULL;
+  if (!text) {
+    unsigned long const queued = ERR_peek_last_error();
+    text = queued != 0 ? ERR_reason_error_string(queued) : CTTP_NULL;
+  }
+  if (!text) return;
+  size_t n = strlen(text);
+  if (n > sizeof c->reason - 1) n = sizeof c->reason - 1;
+  memcpy(c->reason, text, n);
+  c->reason[n] = '\0';
+}
+
+static cttp_str conn_reason(void* conn) {
+  struct cttp_tls_conn const* c = conn;
+  if (!c) return CTTP_NIL;
+  return (cttp_str){.data = c->reason, .len = strlen(c->reason)};
+}
+
 static cttp_result conn_handshake(void* conn, bool* want_write) {
   struct cttp_tls_conn* c = conn;
   if (!c || !want_write) return CTTP_EINVAL;
@@ -310,6 +333,7 @@ static cttp_result conn_handshake(void* conn, bool* want_write) {
   }
 
   int err = SSL_get_error(c->ssl, r);
+  if (err != SSL_ERROR_WANT_READ && err != SSL_ERROR_WANT_WRITE) note_reason(c);
   if (err == SSL_ERROR_WANT_READ) {
     *want_write = false;
     return CTTP_NEED_MORE;

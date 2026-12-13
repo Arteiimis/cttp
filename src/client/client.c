@@ -8,7 +8,8 @@
 enum {
   CT_ADDRS = 8,
   CT_TUNNEL_MAX = 2048,
-  CT_SOURCE_CHUNK = 2048
+  CT_SOURCE_CHUNK = 2048,
+  CT_REASON_MAX = 160
 };
 
 enum conn_state {
@@ -32,7 +33,9 @@ struct cttp_call {
   ct_conn* conn;
   void* user;
   char host[256];
+  char reason[CT_REASON_MAX];
   size_t host_len;
+  size_t reason_len;
   unsigned short port;
   int read_ms;
   int write_ms;
@@ -84,6 +87,7 @@ struct ct_conn {
 
 struct cttp_client {
   cttp_client_config cfg;
+  cttp_client_counters counters;
   ct_conn* conns;
   size_t max_conns;
   size_t nconns;
@@ -226,6 +230,7 @@ static void conn_done(cttp_client* cli, ct_conn* c, bool reusable) {
 }
 
 static void call_report(cttp_client* cli, cttp_call* call, cttp_result result) {
+  cli->counters.calls++;
   call->done = true;
   call->result = result;
   if (cli->cfg.handler.on_finish) cli->cfg.handler.on_finish(cli->cfg.handler.user, call);
@@ -317,6 +322,7 @@ static ct_conn* idle_match(cttp_client* cli, cttp_call* call) {
 }
 
 static void bind_call(cttp_client* cli, ct_conn* c, cttp_call* call, bool reused) {
+  if (reused) cli->counters.reuses++;
   c->gen = ++cli->generation;
   c->call = call;
   call->conn = c;
@@ -701,6 +707,15 @@ static bool conn_head(cttp_client* cli, ct_conn* c) {
   return head_body(cli, c, call, gen);
 }
 
+static void call_note_reason(cttp_call* call, cttp_socket sock) {
+  if (!call || call->reason_len > 0) return;
+  cttp_str why = cttp_net_reason(sock);
+  if (why.len == 0) return;
+  size_t n = why.len < sizeof call->reason - 1 ? why.len : sizeof call->reason - 1;
+  memcpy(call->reason, why.data, n);
+  call->reason_len = n;
+}
+
 static bool conn_handshake(cttp_client* cli, ct_conn* c) {
   bool want_write = false;
   cttp_result r = cttp_net_handshake(c->sock, &want_write);
@@ -709,6 +724,7 @@ static bool conn_handshake(cttp_client* cli, ct_conn* c) {
     return true;
   }
   if (r != CTTP_OK) {
+    call_note_reason(c->call, c->sock);
     conn_fail(cli, c, r);
     return false;
   }
@@ -863,6 +879,7 @@ static enum resolve resolve_addrs(cttp_client* cli, ct_conn* c, unsigned gen) {
 
 static bool connect_addrs(cttp_client* cli, ct_conn* c) {
   while (c->addr_at < c->addr_count) {
+    cli->counters.dials++;
     cttp_result r = cttp_net_connect(&c->sock, c->addrs[c->addr_at]);
     if (r == CTTP_OK) return conn_dialed(cli, c);
     if (r == CTTP_NEED_MORE) {
@@ -950,6 +967,7 @@ static void expire(cttp_client* cli) {
       continue;
     }
     if (c->call) {
+      cli->counters.expiries++;
       conn_fail(cli, c, CTTP_ETIMEDOUT);
     } else {
       conn_close(cli, c);
@@ -1091,6 +1109,11 @@ bool cttp_call_cancel(cttp_call* call) {
   return true;
 }
 
+cttp_str cttp_call_reason(cttp_call const* call) {
+  if (!call || call->reason_len == 0) return CTTP_NIL;
+  return view(call->reason, call->reason_len);
+}
+
 cttp_result cttp_call_result(cttp_call const* call) {
   return call ? call->result : CTTP_EINVAL;
 }
@@ -1121,6 +1144,10 @@ void cttp_client_set_proxy(cttp_client* cli, cttp_ip proxy) {
 
 size_t cttp_client_conns(cttp_client const* cli) {
   return cli ? cli->nconns : 0;
+}
+
+cttp_client_counters cttp_client_stats(cttp_client const* cli) {
+  return cli ? cli->counters : (cttp_client_counters){0};
 }
 
 static void client_defaults(cttp_client_config* cfg) {

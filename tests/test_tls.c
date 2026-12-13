@@ -69,13 +69,25 @@ struct client {
 
 static cttp_str pem_cert(void) {
   static cttp_str cached;
-  if (cached.len == 0) cached = sup_file(CTTP_TEST_CERT);
+  if (cached.len == 0) cached = sup_file_env("CTTP_TEST_CERT", CTTP_TEST_CERT);
   return cached;
 }
 
 static cttp_str pem_key(void) {
   static cttp_str cached;
-  if (cached.len == 0) cached = sup_file(CTTP_TEST_KEY);
+  if (cached.len == 0) cached = sup_file_env("CTTP_TEST_KEY", CTTP_TEST_KEY);
+  return cached;
+}
+
+static cttp_str pem_other(void) {
+  static cttp_str cached;
+  if (cached.len == 0) cached = sup_file_env("CTTP_TEST_OTHER_CERT", CTTP_TEST_OTHER_CERT);
+  return cached;
+}
+
+static cttp_str pem_other_key(void) {
+  static cttp_str cached;
+  if (cached.len == 0) cached = sup_file_env("CTTP_TEST_OTHER_KEY", CTTP_TEST_OTHER_KEY);
   return cached;
 }
 
@@ -904,6 +916,37 @@ TEST(sni_off, "tls,net") {
   if (srv) cttp_server_close(srv);
   cttp_tls_close(verified_ctx);
   cttp_tls_close(server_tls);
+
+  cttp_tls_config other_cfg = {
+    .abi_version = CTTP_ABI_VERSION,
+    .cert = pem_other(),
+    .key = pem_other_key(),
+    .alpn = (cttp_str[]){CTTP_LIT("http/1.1")},
+    .alpn_count = 1,
+  };
+  cttp_tls* other_tls = CTTP_NULL;
+  CHECK_RESULT(cttp_tls_open(&other_tls, &other_cfg), CTTP_OK);
+  cttp_tls_config trusting = {
+    .abi_version = CTTP_ABI_VERSION,
+    .ca = pem_other(),
+    .role = CTTP_TLS_CLIENT,
+    .alpn = (cttp_str[]){CTTP_LIT("http/1.1")},
+    .alpn_count = 1,
+    .omit_sni = true,
+  };
+  cttp_tls* trusting_ctx = CTTP_NULL;
+  CHECK_RESULT(cttp_tls_open(&trusting_ctx, &trusting), CTTP_OK);
+  memset(&app, 0, sizeof app);
+  cttp_server* other_srv = other_tls ? start(other_tls, &app) : CTTP_NULL;
+  CHECK(other_srv != CTTP_NULL);
+  if (other_srv && trusting_ctx) {
+    cttp_socket other = {.handle = -1};
+    CHECK(!client_tls(other_srv, &other, trusting_ctx, CTTP_LIT("localhost"), CTTP_NULL));
+    cttp_net_close(other);
+  }
+  if (other_srv) cttp_server_close(other_srv);
+  cttp_tls_close(trusting_ctx);
+  cttp_tls_close(other_tls);
 }
 
 static void suite_teardown(void) {

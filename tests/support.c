@@ -5,13 +5,18 @@
 #include <string.h>
 
 enum {
-  SUP_FILE_ENTRIES = 4
+  SUP_FILE_ENTRIES = 8
 };
 
 static struct {
   char const* path;
   cttp_str text;
 } sup_files[SUP_FILE_ENTRIES];
+
+cttp_str sup_file_env(char const* name, char const* fallback) {
+  char const* set = getenv(name);
+  return sup_file(set && set[0] != '\0' ? set : fallback);
+}
 
 cttp_str sup_file(char const* path) {
   if (!path) return CTTP_NIL;

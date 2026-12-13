@@ -12,7 +12,7 @@ What cttp intends to do and does not do yet, what the absence costs, and what wo
 | R6 | Binary release artifacts | not started | a tag publishes one archive per toolchain it names, with checksums, each built and tested in the run that publishes it |
 | R7 | A stable ABI for a foreign caller | not started | a program built against the previous tag's headers links and runs against a new library, and `xmake audit` fails when the object exports a symbol the declared list does not name |
 | R8 | SNI off with verification on | done | a client whose context turns the extension off completes against a server whose default certificate carries the verified name, and the handshake carries no `server_name` |
-| R9 | Client visibility | not started | a caller reads dials, reuses and deadline expiries from a client the way `cttp_server_stats` reports a server, and a failed handshake answers with the reason the TLS layer gave instead of the code alone |
+| R9 | Client visibility | done | a caller reads dials, reuses and deadline expiries from a client the way `cttp_server_stats` reports a server, and a failed handshake answers with the reason the TLS layer gave instead of the code alone |
 
 The status column holds `not started`, `in progress` or `done`, and nothing else. The row moves in the same commit as the work it describes; a row that is dropped leaves the table and the reason goes into that commit's message. The sections below carry the reasoning the table cannot hold.
 
