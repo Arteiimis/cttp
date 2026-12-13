@@ -103,6 +103,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          fetch-tags: true
       - uses: actions/cache@v6
         id: xmake
         with:
@@ -126,6 +127,7 @@ jobs:
           xmake audit --require=exports
       - name: the previous tag's headers against this tree
         run: |
+          git fetch --tags --force
           xmake -y tests_compat
           xmake run tests_compat
 

@@ -3,12 +3,19 @@ target("tests_compat")
   add_rules("cttp.warnings")
   add_files("compat/*.c")
   add_deps({"cttp", "cttp_tls"})
+  set_default(false)
   on_load(function (target)
     local tag = (io.readfile(path.join(os.projectdir(), "tests/compat/tag")) or ""):gsub("%s+", "")
     if tag == "" then
-      raise("tests_compat: compat/tag names no tag, so the previous release's headers are unknown")
+      raise("tests_compat: tests/compat/tag names no tag, so the previous release's headers are unknown")
     end
-    local home = path.join(os.projectdir(), "build/compat", tag)
+    target:data_set("compat_tag", tag)
+    target:data_set("compat_home", path.join(os.projectdir(), "build/compat", tag))
+    target:add("includedirs", path.join(target:data("compat_home"), "include"), {public = true})
+  end)
+  before_build(function (target)
+    local tag = target:data("compat_tag")
+    local home = target:data("compat_home")
     for _, header in ipairs(os.files(path.join(os.projectdir(), "include/cttp/*.h"))) do
       local name = path.filename(header)
       local into = path.join(home, "include/cttp", name)
@@ -18,9 +25,7 @@ target("tests_compat")
         io.writefile(into, text)
       end
     end
-    target:add("includedirs", path.join(home, "include"), {public = true})
   end)
-  set_default(false)
 
 target("tests")
   set_kind("binary")
