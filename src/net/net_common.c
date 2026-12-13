@@ -12,8 +12,10 @@
 
 static cttp_transport const* transport;
 
-void cttp_net_set_transport(cttp_transport const* t) {
+cttp_result cttp_net_set_transport(cttp_transport const* t) {
+  if (t && (t->abi_version == 0 || t->abi_version > CTTP_ABI_VERSION)) return CTTP_EINVAL;
   transport = t;
+  return CTTP_OK;
 }
 
 cttp_transport const* cttp_net_transport(void) {

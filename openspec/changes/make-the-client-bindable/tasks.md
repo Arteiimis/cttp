@@ -57,6 +57,15 @@
 - [x] 7.2 The whole suite is green on Linux, Windows, macOS and the Android emulator, and `--tag=client --repeat=20` finds no flake in the new state machine.
 - [x] 7.3 The compatibility target runs against the last released tag in CI, and the audit's export check names the same set in the static and the shared build.
 
+## 8. What verification found
+
+- [x] 8.1 Give `cttp_transport` the version word and the reserved tail every caller-filled struct carries, make `cttp_net_set_transport` answer with a result, and teach the case in `tests/test_net.c` to check that a refused table leaves the installed one alone — verify `--tag=net` passes and the audit still finds no stray symbol.
+- [x] 8.2 Let the three open calls accept a word older than this library's instead of only the exact one, so the word means a prefix as the requirement says — verify the existence and refusal halves still pass and `docs/api.md` agrees with the headers.
+- [x] 8.3 Record the size and every public offset of the types a caller allocates whole, in a case that fails to compile when one moves — verify `xmake -y` compiles `tests/headers/abi_layout.c` and the numbers match the headers.
+- [x] 8.4 Narrow the export check's declared set to headers, so a function that gains external linkage in a `.c` without a declaration is reported — verify an injected symbol fails the shared audit and its removal restores it.
+- [x] 8.5 Count a deadline expiry only where a call was waiting for the response, not where it was still dialling — verify `connect_timeout` reports zero and `read_timeout` still reports one.
+- [x] 8.6 Decide whether a change reaches the device in its own job, so a documentation-only pull request schedules the device tier not at all rather than scheduling it with every step skipped — verify such a pull request leaves the job unstarted and a green `ci`.
+
 ## Workflow follow-up
 
 - Cut the release that carries this: bump the version in `core.h`, write the changelog section, tag, and bump `tests/compat/tag` to the new tag in the same change that moves the version.

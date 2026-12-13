@@ -33,8 +33,15 @@ typedef struct cttp_socket {
  * authenticates names uses it, and a server passes an empty view. The TLS layer
  * installs one of these, so neither this header nor the socket code names
  * OpenSSL; a QUIC backend can reuse the same seam.
+ *
+ * The table carries the version word every other caller-filled struct carries,
+ * and for a sharper reason: a table written against an older header is a
+ * shorter table, so installing it unread would leave the socket layer calling
+ * through a pointer past its end. The word is required, and a value this
+ * library cannot honour is refused instead of installed.
  */
 typedef struct cttp_transport {
+  uint32_t abi_version; /**< The CTTP_ABI_VERSION of the header this table was written against. */
   cttp_result (*open)(void* ctx, cttp_socket sock, cttp_str peer, void** conn);
   cttp_result (*handshake)(void* conn, bool* want_write);
   cttp_str (*proto)(void* conn);
@@ -42,12 +49,18 @@ typedef struct cttp_transport {
   cttp_result (*send)(void* conn, cttp_str const* parts, size_t n, size_t* sent);
   void (*close)(void* conn);
   cttp_str (*reason)(void* conn); /**< Why the last handshake failed; empty when it has not. */
+  void* reserved[4]; /**< Zero; a field added later lands below this without moving the ones above. */
 } cttp_transport;
 
 /**
  * @brief Installs the transport table, once per process; null removes it.
+ *
+ * A refused table is not installed, and the one already installed stays, so a
+ * process that installs its backend at startup learns here that it cannot.
+ * @return CTTP_OK, or CTTP_EINVAL when the version word is zero or newer than
+ * this library knows.
  */
-CTTP_API void cttp_net_set_transport(cttp_transport const* t);
+[[nodiscard]] CTTP_API cttp_result cttp_net_set_transport(cttp_transport const* t);
 
 [[nodiscard]] CTTP_API cttp_transport const* cttp_net_transport(void);
 

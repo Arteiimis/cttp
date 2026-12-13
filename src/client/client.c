@@ -967,7 +967,7 @@ static void expire(cttp_client* cli) {
       continue;
     }
     if (c->call) {
-      cli->counters.expiries++;
+      if (c->state == CT_CONN_HEAD || c->state == CT_CONN_BODY) cli->counters.expiries++;
       conn_fail(cli, c, CTTP_ETIMEDOUT);
     } else {
       conn_close(cli, c);
@@ -1166,7 +1166,7 @@ static void client_defaults(cttp_client_config* cfg) {
 cttp_result cttp_client_open(cttp_client** out, cttp_client_config const* cfg) {
   if (!out || !cfg) return CTTP_EINVAL;
   *out = CTTP_NULL;
-  if (cfg->abi_version != CTTP_ABI_VERSION) return CTTP_EINVAL;
+  if (cfg->abi_version == 0 || cfg->abi_version > CTTP_ABI_VERSION) return CTTP_EINVAL;
   if (!cfg->handler.on_finish || !cfg->resolve.lookup) return CTTP_EINVAL;
 
   cttp_client* cli = calloc(1, sizeof *cli);

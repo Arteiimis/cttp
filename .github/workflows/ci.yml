@@ -569,16 +569,20 @@ jobs:
           xmake f -y -p android -a x86_64 --ndk="$ANDROID_NDK_HOME" --cttp_shared=n -o build/android-x86_64
           xmake -y tests
 
-  android-emulator:
-    name: android (API 35 emulator)
+  reach:
+    name: does this change reach the device
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+      expect: ${{ steps.decide.outputs.expect }}
+      tags: ${{ steps.decide.outputs.tags }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - name: does this change reach the device
-        id: reach
+      - name: decide
+        id: decide
         run: |
           if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             echo "run=yes" >> "$GITHUB_OUTPUT"
@@ -593,43 +597,47 @@ jobs:
           else
             echo "run=no" >> "$GITHUB_OUTPUT"
           fi
+
+  android-emulator:
+    name: android (API 35 emulator)
+    needs: reach
+    if: needs.reach.outputs.run == 'yes'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/cache@v6
-        if: steps.reach.outputs.run == 'yes'
         id: xmake
         with:
           path: ~/.local
           key: xmake-3.1.3-${{ runner.os }}-${{ runner.arch }}
       - name: install xmake
-        if: steps.reach.outputs.run == 'yes' && steps.xmake.outputs.cache-hit != 'true'
+        if: steps.xmake.outputs.cache-hit != 'true'
         run: |
           curl -fsSL -o /tmp/xmake.run https://github.com/xmake-io/xmake/releases/download/v3.1.3/xmake-v3.1.3.gz.run
           sh /tmp/xmake.run -q
       - name: xmake on PATH
-        if: steps.reach.outputs.run == 'yes'
         run: |
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/xmake" --version | head -1
       - uses: nttld/setup-ndk@v1
-        if: steps.reach.outputs.run == 'yes'
         id: ndk
         with:
           ndk-version: r28c
       - name: android environment
-        if: steps.reach.outputs.run == 'yes'
         run: |
           echo "ANDROID_NDK_HOME=${{ steps.ndk.outputs.ndk-path }}" >> "$GITHUB_ENV"
           echo "${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_PATH"
       - uses: actions/cache@v6
-        if: steps.reach.outputs.run == 'yes'
         id: openssl
         with:
           path: build/openssl-android
           key: openssl-android-3.5.3
       - name: fetch the static OpenSSL prefix
-        if: steps.reach.outputs.run == 'yes'
         run: sh tools/openssl-android.sh x86_64
       - name: build the suite for the device
-        if: steps.reach.outputs.run == 'yes'
         run: |
           export CTTP_OPENSSL="$PWD/build/openssl-android/x86_64"
           xmake f -y -p android -a x86_64 --ndk="$ANDROID_NDK_HOME" --cttp_shared=n -o build/android-x86_64
@@ -640,13 +648,11 @@ jobs:
           test -n "$bin"
           echo "CTTP_TEST_BIN=$bin" >> "$GITHUB_ENV"
       - name: enable the emulator
-        if: steps.reach.outputs.run == 'yes'
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: run the suite on the device
-        if: steps.reach.outputs.run == 'yes'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -659,7 +665,7 @@ jobs:
             for i in 1 2 3 4 5 6 7 8 9 10; do adb -s emulator-5554 push "$CTTP_TEST_BIN" /data/local/tmp/tests && break; sleep 5; done
             for name in cert key other other-key expired expired-key; do adb -s emulator-5554 push "tests/$name.pem" "/data/local/tmp/$name.pem"; done
             adb -s emulator-5554 shell chmod 755 /data/local/tmp/tests
-            adb -s emulator-5554 shell "cd /data/local/tmp && CTTP_TEST_CERT=/data/local/tmp/cert.pem CTTP_TEST_KEY=/data/local/tmp/key.pem CTTP_TEST_OTHER_CERT=/data/local/tmp/other.pem CTTP_TEST_OTHER_KEY=/data/local/tmp/other-key.pem CTTP_TEST_EXPIRED_CERT=/data/local/tmp/expired.pem CTTP_TEST_EXPIRED_KEY=/data/local/tmp/expired-key.pem ./tests ${{ steps.reach.outputs.tags }} --expect=${{ steps.reach.outputs.expect }}"
+            adb -s emulator-5554 shell "cd /data/local/tmp && CTTP_TEST_CERT=/data/local/tmp/cert.pem CTTP_TEST_KEY=/data/local/tmp/key.pem CTTP_TEST_OTHER_CERT=/data/local/tmp/other.pem CTTP_TEST_OTHER_KEY=/data/local/tmp/other-key.pem CTTP_TEST_EXPIRED_CERT=/data/local/tmp/expired.pem CTTP_TEST_EXPIRED_KEY=/data/local/tmp/expired-key.pem ./tests ${{ needs.reach.outputs.tags }} --expect=${{ needs.reach.outputs.expect }}"
 
   bench:
     name: linux clang-23 benchmarks
@@ -712,7 +718,7 @@ jobs:
   ci-ok:
     name: ci
     if: always()
-    needs: [format, audit, abi, tidy, linux, linux-arm64, sanitize, windows, macos, coverage, android, android-emulator]
+    needs: [format, audit, abi, tidy, linux, linux-arm64, sanitize, windows, macos, coverage, android, reach, android-emulator]
     runs-on: ubuntu-24.04
     steps:
       - name: all jobs passed
@@ -728,4 +734,5 @@ jobs:
           [ "${{ needs.coverage.result }}" = success ]
           [ "${{ needs.android.result }}" = success ]
           [ "${{ needs.abi.result }}" = success ]
-          [ "${{ needs.android-emulator.result }}" = success ]
+          [ "${{ needs.reach.result }}" = success ]
+          [ "${{ needs.android-emulator.result }}" = success ] || [ "${{ needs.android-emulator.result }}" = skipped ]

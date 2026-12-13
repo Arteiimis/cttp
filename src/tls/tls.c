@@ -119,6 +119,7 @@ static void conn_close(void* conn);
 static cttp_str conn_reason(void* conn);
 
 static cttp_transport const TRANSPORT = {
+  .abi_version = CTTP_ABI_VERSION,
   .open = conn_open,
   .handshake = conn_handshake,
   .proto = conn_proto,
@@ -129,7 +130,7 @@ static cttp_transport const TRANSPORT = {
 };
 
 void cttp_tls_attach(void) {
-  cttp_net_set_transport(&TRANSPORT);
+  (void)cttp_net_set_transport(&TRANSPORT);
 }
 
 static bool init_once(void) {
@@ -197,7 +198,7 @@ static cttp_result validate(cttp_tls_config const* cfg) {
 cttp_result cttp_tls_open(cttp_tls** out, cttp_tls_config const* cfg) {
   if (!out || !cfg) return CTTP_EINVAL;
   *out = CTTP_NULL;
-  if (cfg->abi_version != CTTP_ABI_VERSION) return CTTP_EINVAL;
+  if (cfg->abi_version == 0 || cfg->abi_version > CTTP_ABI_VERSION) return CTTP_EINVAL;
   cttp_result check = validate(cfg);
   if (check != CTTP_OK) return check;
   if (!init_once()) return CTTP_EPROTO;

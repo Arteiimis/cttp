@@ -95,7 +95,7 @@ function run(ctx)
     return scan.is_public(file)
   end)
   local any = names_in(ctx, function(file)
-    return scan.is_public(file) or file:startswith("src/")
+    return scan.is_public(file) or (file:startswith("src/") and file:endswith(".h"))
   end)
 
   local function ours(raw)

@@ -788,6 +788,7 @@ TEST(connect_timeout, "client,net") {
   CHECK(t.finishes == 1);
   CHECK(t.result == CTTP_ETIMEDOUT);
   CHECK(res.calls >= 1);
+  CHECK_U64(cttp_client_stats(cli).expiries, 0);
 
   cttp_client_close(cli);
 }

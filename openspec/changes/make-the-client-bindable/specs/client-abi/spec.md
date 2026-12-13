@@ -30,6 +30,11 @@ Every configuration struct a caller fills in SHALL begin with a version word, an
 - **WHEN** a caller sets a version word newer than this library knows
 - **THEN** the call answers with an error rather than read fields it cannot name
 
+#### Scenario: A transport table declares its version
+
+- **WHEN** a process installs a transport table whose version word is zero or newer than this library knows
+- **THEN** the install answers with an error and the table already installed stays in place
+
 ### Requirement: The public symbol set is declared and checked
 
 The archive SHALL export only the symbols this tree declares, and a symbol that acquires external linkage without that declaration SHALL fail the checks the project runs before a release.

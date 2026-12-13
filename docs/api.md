@@ -64,10 +64,10 @@ cttp_result cttp_net_recv(cttp_socket, char*, size_t, size_t*);
 cttp_result cttp_net_send(cttp_socket, cttp_str const*, size_t, size_t*);
 int       cttp_net_poll(cttp_poll_fd*, size_t, int timeout_ms);
 int64_t   cttp_net_now(void);   int64_t cttp_net_ms(void);
-void      cttp_net_set_transport(cttp_transport const*);
+cttp_result cttp_net_set_transport(cttp_transport const*);
 ```
 
-Sockets are non-blocking: `CTTP_NEED_MORE` means "ask poll", `CTTP_ECLOSED` means the peer closed in order. A dial is two steps: `cttp_net_connect` hands over the socket while the connection is still pending, poll reports it writable, and `cttp_net_connected` says which way it went. Addresses are numeric (`cttp_ip`, parsed by `cttp_net_ip`), because resolving a name is the caller's business. `cttp_net_send` takes up to `CTTP_NET_SLICES` borrowed views. The transport table is the seam a TLS context plugs into; `cttp_transport` is the only global state in the library, installed once per process.
+Sockets are non-blocking: `CTTP_NEED_MORE` means "ask poll", `CTTP_ECLOSED` means the peer closed in order. A dial is two steps: `cttp_net_connect` hands over the socket while the connection is still pending, poll reports it writable, and `cttp_net_connected` says which way it went. Addresses are numeric (`cttp_ip`, parsed by `cttp_net_ip`), because resolving a name is the caller's business. `cttp_net_send` takes up to `CTTP_NET_SLICES` borrowed views. The transport table is the seam a TLS context plugs into; `cttp_transport` is the only global state in the library, installed once per process. The table opens with the same version word a configuration struct opens with, and for a sharper reason than the structs have: a table written against an older header is a shorter table, so a word this library cannot honour is refused and the table already installed stays.
 
 ## h2
 

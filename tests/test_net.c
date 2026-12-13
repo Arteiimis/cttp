@@ -96,6 +96,7 @@ static bool pair(cttp_socket* a, cttp_socket* b) {
 }
 
 static cttp_transport const FAKE = {
+  .abi_version = CTTP_ABI_VERSION,
   .open = fake_open,
   .handshake = fake_handshake,
   .proto = fake_proto,
@@ -238,14 +239,17 @@ TEST(transport, "net") {
   if (a.handle < 0 || b.handle < 0) return;
 
   cttp_transport const* saved = cttp_net_transport();
-  cttp_net_set_transport(CTTP_NULL);
+  CHECK_RESULT(cttp_net_set_transport(CTTP_NULL), CTTP_OK);
   CHECK_RESULT(cttp_net_wrap(&a, CTTP_NULL, CTTP_NIL), CTTP_EUNSUPPORTED);
   bool want = true;
   CHECK_RESULT(cttp_net_handshake(a, &want), CTTP_OK);
   CHECK(cttp_net_proto(a).len == 0);
   CHECK(!cttp_net_unwrap(&a));
 
-  cttp_net_set_transport(&FAKE);
+  cttp_transport const zeroed = {0};
+  CHECK_RESULT(cttp_net_set_transport(&zeroed), CTTP_EINVAL);
+  CHECK(cttp_net_transport() == CTTP_NULL);
+  CHECK_RESULT(cttp_net_set_transport(&FAKE), CTTP_OK);
   g_fake_closes = 0;
   CHECK_RESULT(cttp_net_wrap(&a, CTTP_NULL, CTTP_LIT("peer.example")), CTTP_OK);
   CHECK(a.transport != CTTP_NULL);
@@ -269,7 +273,7 @@ TEST(transport, "net") {
   cttp_net_close(a);
   CHECK(g_fake_closes == 2);
 
-  cttp_net_set_transport(saved);
+  CHECK_RESULT(cttp_net_set_transport(saved), CTTP_OK);
   cttp_net_close(b);
   cttp_net_fini();
 }
