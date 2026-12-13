@@ -650,7 +650,12 @@ jobs:
           disable-animations: true
           script: |
             set -e
-            bin=$(find build/android-x86_64 -name tests -type f | head -1)
+            bin=$(find build/android-x86_64 -name tests -o -name 'tests.exe' | head -1)
+            if [ -z "$bin" ]; then
+              echo "the build left no test binary under build/android-x86_64:"
+              find build/android-x86_64 -maxdepth 6 | head -60
+              exit 1
+            fi
             adb push "$bin" /data/local/tmp/tests
             for name in cert key other other-key expired expired-key; do
               adb push "tests/$name.pem" "/data/local/tmp/$name.pem"
