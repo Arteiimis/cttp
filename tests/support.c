@@ -13,9 +13,13 @@ static struct {
   cttp_str text;
 } sup_files[SUP_FILE_ENTRIES];
 
-cttp_str sup_file_env(char const* name, char const* fallback) {
+char const* sup_env(char const* name, char const* fallback) {
   char const* set = getenv(name);
-  return sup_file(set && set[0] != '\0' ? set : fallback);
+  return set && set[0] != '\0' ? set : fallback;
+}
+
+cttp_str sup_file_env(char const* name, char const* fallback) {
+  return sup_file(sup_env(name, fallback));
 }
 
 cttp_str sup_file(char const* path) {

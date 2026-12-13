@@ -1043,8 +1043,8 @@ TEST(proxy_switch, "client,net") {
 TEST(tunnel_tls, "client,net") {
   CHECK(cttp_net_init());
   cttp_tls_attach();
-  cttp_str cert = sup_file(CTTP_TEST_CERT);
-  cttp_str key = sup_file(CTTP_TEST_KEY);
+  cttp_str cert = sup_file_env("CTTP_TEST_CERT", CTTP_TEST_CERT);
+  cttp_str key = sup_file_env("CTTP_TEST_KEY", CTTP_TEST_KEY);
   CHECK(cert.len > 0 && key.len > 0);
   cttp_tls_config server_cfg = {
     .abi_version = CTTP_ABI_VERSION,
@@ -1261,8 +1261,8 @@ TEST(no_retry_after_bytes, "client,net") {
 TEST(tls_exchange, "client,net") {
   CHECK(cttp_net_init());
   cttp_tls_attach();
-  cttp_str cert = sup_file(CTTP_TEST_CERT);
-  cttp_str key = sup_file(CTTP_TEST_KEY);
+  cttp_str cert = sup_file_env("CTTP_TEST_CERT", CTTP_TEST_CERT);
+  cttp_str key = sup_file_env("CTTP_TEST_KEY", CTTP_TEST_KEY);
   CHECK(cert.len > 0 && key.len > 0);
   cttp_tls_config server_cfg = {.abi_version = CTTP_ABI_VERSION, .cert = cert, .key = key};
   cttp_tls* server_tls = CTTP_NULL;
@@ -1367,8 +1367,8 @@ TEST(tls_failure_reason, "client,net") {
 TEST(tls_refuses_h2, "client,net") {
   CHECK(cttp_net_init());
   cttp_tls_attach();
-  cttp_str cert = sup_file(CTTP_TEST_CERT);
-  cttp_str key = sup_file(CTTP_TEST_KEY);
+  cttp_str cert = sup_file_env("CTTP_TEST_CERT", CTTP_TEST_CERT);
+  cttp_str key = sup_file_env("CTTP_TEST_KEY", CTTP_TEST_KEY);
   cttp_tls_config h2_alpn = {
     .abi_version = CTTP_ABI_VERSION,
     .cert = cert,
