@@ -55,6 +55,8 @@ The table above explains what each bit means. `TAG_NAMES` in `tests/harness.c` i
 
 `--not-tag=net` is the useful one during development: no socket is opened, so the parsers answer in the time it takes the binary to start, which is the fastest way to check them.
 
+`slow` is the one a tier can drop, and the emulator tier does: a scheduled run on an API 35 device carries every case, while a pull request that reaches the device runs `--not-tag=slow` and pins the smaller count. The clock on an emulator is the host's clock, so a red build there would say the machine was busy rather than that the change is wrong, and the scheduled run is what keeps the whole claim.
+
 ## 4. Command line
 
 ```
@@ -91,13 +93,19 @@ Exit codes: `0` every selected test passed, `1` at least one check failed, `2` t
 
 Tests inside one file share that state, so they must not depend on each other's leftovers. Nothing else is shared: each test builds its own server or parses its own bytes.
 
-`tests/cert.pem` and `tests/key.pem` are fixtures of the same kind: a self-signed certificate for `DNS:localhost` and `IP:127.0.0.1`, committed with its private key so the TLS suite runs without a setup step. The key protects nothing and is good for nothing but this directory. When the dates start to matter, regenerate the pair and commit the result:
+`tests/cert.pem` and `tests/key.pem` are fixtures of the same kind: a self-signed certificate for `DNS:localhost` and `IP:127.0.0.1`, committed with its private key so the TLS suite runs without a setup step. The key protects nothing and is good for nothing but this directory. `tests/other.pem` is the same shape for another name, and `tests/expired.pem` carries `localhost` with a validity that ended in 2020, so a verification failure has a name of its own rather than whatever the chain happened to say.
+
+A run finds all six through `sup_file_env`: the environment variable wins, and the compile-time define from `tests/xmake.lua` is the fallback. That is what lets the emulator push the files to `/data/local/tmp` and hand the binary paths that exist on the device, while a desktop run keeps the paths it was built with.
+
+To regenerate a pair, run this and commit the result:
 
 ```sh
 openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=localhost" \
   -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
   -keyout tests/key.pem -out tests/cert.pem
 ```
+
+The expired pair is the same call with `-not_before` and `-not_after` naming a window that has passed; `-days` says nothing about when the window starts.
 
 ## 6. Adding a test
 
