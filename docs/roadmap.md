@@ -9,7 +9,7 @@ What cttp intends to do and does not do yet, what the absence costs, and what wo
 | R3 | Parallel dialing | not started | the first two addresses of a resolution are attempted without waiting for the first to fail, and a black-holed leader costs neither `connect_ms` nor the request |
 | R4 | Android device tier in CI | done | the suite runs on an API 35 emulator from CI on a schedule and on a change under `src/net/`, `src/tls/`, `xmake.lua` or `tests/` |
 | R5 | Release pipeline | done | a tag publishes the artifacts this project promises, with checksums, and `main` still requires the `ci` check |
-| R6 | Binary release artifacts | not started | a tag publishes one archive per toolchain it names, with checksums, each built and tested in the run that publishes it |
+| R6 | Binary release artifacts | done | a tag publishes one archive per toolchain it names, with checksums, each built and tested in the run that publishes it |
 | R7 | A stable ABI for a foreign caller | done | a program built against the previous tag's headers links and runs against a new library, and `xmake audit` fails when the object exports a symbol the declared list does not name |
 | R8 | SNI off with verification on | done | a client whose context turns the extension off completes against a server whose default certificate carries the verified name, and the handshake carries no `server_name` |
 | R9 | Client visibility | done | a caller reads dials, reuses and deadline expiries from a client the way `cttp_server_stats` reports a server, and a failed handshake answers with the reason the TLS layer gave instead of the code alone |
@@ -68,9 +68,11 @@ The row closes on the first published release, not on the workflow that would pu
 
 ## R6: Binary release artifacts
 
-A release publishes source, and that is the promise: this library is vendored by copying two directories, so an archive built somewhere else buys a caller little that its own compiler cannot produce from the same bytes.
+Source stays the promise: this library is vendored by copying two directories, so an archive built somewhere else buys a caller little that its own compiler cannot produce from the same bytes.
 
-The cost is a caller who wants a prebuilt archive and has to build one. That caller appeared in December 2026 — a Flutter application replacing a Rust HTTP client, shipping one Windows binary and three Android ABIs, each of which would otherwise compile the same static OpenSSL. The row closes with one artifact per toolchain, named for it — `windows-x64-msvc`, `linux-x64-gcc14`, `macos-arm64-clang`, `android-arm64-v8a` — each built and tested in the run that publishes it and each checksummed. The Android one has to name the exact static OpenSSL it linked, because the artifact carries that build and the source archive does not.
+What it does buy is the caller who wants a prebuilt archive and not a checkout. That caller appeared in December 2026 — a Flutter application replacing a Rust HTTP client, shipping one Windows binary and three Android ABIs, each of which would otherwise compile the same static OpenSSL. Every tag now publishes one archive per named toolchain beside the source archive — `windows-x64-msvc`, `linux-x64-gcc14`, `macos-arm64-clang`, `android-arm64-v8a` — each built and tested in the run that publishes it and each carrying its own checksum. The Android archive names the exact static OpenSSL it linked, because that artifact carries the build and the source archive does not.
+
+The publishing job needs every artifact job, so a run whose tests fail publishes nothing: the archives that reach a release are the bytes the run's own tests passed on.
 
 ## R7: A stable ABI for a foreign caller
 

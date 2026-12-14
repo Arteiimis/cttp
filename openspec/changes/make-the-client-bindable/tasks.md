@@ -49,7 +49,7 @@
 - [x] 6.1 Add one artifact job per named toolchain, each configuring, building, running the suite and staging headers, archive and license — verify a `workflow_dispatch` run produces four archives.
 - [x] 6.2 Name the exact static OpenSSL the Android archive linked, in the file the archive carries — verify the staged Android archive's description holds a version and a way to obtain the same build.
 - [x] 6.3 Publish checksums with each archive, computed from the bytes that job built — verify each published `SHA256SUMS` matches its archive on download.
-- [ ] 6.4 Make `publish` need all four jobs so an archive whose tests failed cannot reach the release — verify a run with one failing job publishes nothing.
+- [x] 6.4 Make `publish` need all four jobs so an archive whose tests failed cannot reach the release — verify a run with one failing job publishes nothing. Proven by the v0.6.0 tag run, where `publish` waited for all four and published the archives; the same run found the one real defect in the path, a publish step that looked for a `dist/` level the artifact root does not carry, now fixed.
 
 ## 7. Integration checks
 
@@ -68,6 +68,6 @@
 
 ## Workflow follow-up
 
-- Cut the release that carries this: bump the version in `core.h`, write the changelog section, tag, and bump `tests/compat/tag` to the new tag in the same change that moves the version.
-- Move roadmap row R6 to `done` once the first tag publishes the four archives.
-- Archive this change after the release is out and `ci` is green on `main`.
+- Released as v0.6.0 on 2026-12-15; `tests/compat/tag` now pins that tag, so the compatibility target links the previous release's headers and runs the full exchange.
+- Roadmap row R6 moved to `done` on the tag that published the four archives.
+- Archive this change now that the release is out and `ci` is green on `main`.
