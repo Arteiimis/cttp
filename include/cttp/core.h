@@ -12,9 +12,9 @@
 #include "cttp/port.h"
 
 #define CTTP_VERSION_MAJOR 0
-#define CTTP_VERSION_MINOR 5
-#define CTTP_VERSION_PATCH 2
-#define CTTP_VERSION_STRING "0.5.2"
+#define CTTP_VERSION_MINOR 6
+#define CTTP_VERSION_PATCH 0
+#define CTTP_VERSION_STRING "0.6.0"
 
 /**
  * @brief The layout of a configuration struct, as the header that compiled the

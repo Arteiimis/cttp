@@ -2,6 +2,24 @@
 
 All notable changes to this project are documented here, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-15
+
+### Added
+
+- `CTTP_ABI_VERSION`: every struct a caller fills in now opens with a version word and closes with four reserved pointer slots, so a field added later takes a new word rather than a new offset, and a library never reads past the end of the header that compiled the caller.
+- `cttp_tls_config.omit_sni`: verify the peer's name without announcing it in the handshake.
+- `cttp_client_config.expect_continue`: send `Expect: 100-continue` and hold the body until the response arrives, waiting no longer than `read_ms`.
+- `cttp_client_stats` and `cttp_client_counters`: how many addresses one client dialled, how many connections it reused, how many calls ended at a deadline, and how many finished.
+- `cttp_call_reason`: what a failed call saw when the layer that failed it kept a reason — an expired certificate, a name that did not match, an authority that is not trusted.
+- `cttp_net_reason`, and the `reason` hook on `cttp_transport`, so a transport of the caller's own can answer the same question.
+
+### Changed
+
+- `cttp_client_config`, `cttp_server_config`, `cttp_tls_config` and `cttp_transport` must now carry `.abi_version = CTTP_ABI_VERSION`, which is a change to every initializer of those four; a zero, or a word newer than the library knows, is refused before any other field is read.
+- `cttp_net_set_transport` answers with `cttp_result` and leaves the installed transport alone when it refuses a table.
+- `cttp_stats.polls` counts the polls that found work; an iteration that timed out waiting no longer counts.
+- Building a shared library on Windows exports the API; before, the DLL exported nothing and the import library resolved nothing, so only static builds worked there.
+
 ## [0.5.2] - 2026-12-09
 
 ### Changed
@@ -42,3 +60,4 @@ All notable changes to this project are documented here, in the format of [Keep 
 [0.5.0]: https://github.com/Arteiimis/cttp/releases/tag/v0.5.0
 [0.5.1]: https://github.com/Arteiimis/cttp/compare/v0.5.0...v0.5.1
 [0.5.2]: https://github.com/Arteiimis/cttp/compare/v0.5.1...v0.5.2
+[0.6.0]: https://github.com/Arteiimis/cttp/compare/v0.5.2...v0.6.0
