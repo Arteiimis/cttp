@@ -15,9 +15,11 @@ Start with `#include <cttp/cttp.h>` to pull in the whole API. For tighter transl
 | server | `cttp/server.h` | single-threaded h1 and h2 server on one port |
 | client | `cttp/client.h` | pooled HTTP/1.1 client with dial, TLS, deadlines, and per-call callbacks |
 
-Archive `cttp` holds every layer except `cttp_tls` (OpenSSL), so binaries without TLS never link OpenSSL.
+> [!NOTE]
+> Archive `cttp` holds every layer except `cttp_tls` (OpenSSL), so binaries without TLS never link OpenSSL.
 
-Out of scope: HTTP/3, DNS, compression, URL parsing/decoding, redirects, cookies, trailers, server push, routing, and multipart. See [`docs/api.md`](docs/api.md) for signatures, costs, and ownership rules.
+> [!IMPORTANT]
+> Out of scope: HTTP/3, DNS, compression, URL parsing/decoding, redirects, cookies, trailers, server push, routing, and multipart. See [`docs/api.md`](docs/api.md) for signatures, costs, and ownership rules.
 
 ## Usage
 
@@ -52,11 +54,17 @@ int main(void) {
 }
 ```
 
-One `cttp_server` belongs to one thread with no internal locks; replies can borrow `body`, copy via `CTTP_M_COPY`, or stream via `source` (see [`docs/api.md`](docs/api.md)).
+> [!WARNING]
+> One `cttp_server` belongs to one thread with no internal locks; the poll loop and every callback run on that thread.
+
+Replies can borrow `body`, copy via `CTTP_M_COPY`, or stream via `source` (see [`docs/api.md`](docs/api.md)).
 
 ### Enable TLS and ALPN from in-memory PEMs
 
 Create a `cttp_tls` context from caller-owned PEM bytes (no disk files opened) and attach it to `cfg.tls`; without one, `http2 = true` serves h2c by prior knowledge:
+
+> [!CAUTION]
+> Without `cttp_tls_attach()`, a socket with a transport attached is a handshake that can never proceed.
 
 ```c
 cttp_tls_attach();  /* once per process */
@@ -148,7 +156,10 @@ Apple Clang lacks C23 `constexpr`, so install LLVM (`brew install llvm`) and put
 
 ### Windows
 
-Clang 19 or newer is the toolchain; MSVC is not supported. OpenSSL has no default: install a Win64 OpenSSL and point `CTTP_OPENSSL` at its prefix, for example `setx CTTP_OPENSSL C:/OpenSSL-Win64` followed by a new shell; the prefix must carry `include/openssl` and `lib/VC/x64/MD/libssl.lib`. The `tests` binary links every layer, so the OpenSSL DLLs must be reachable when any test runs; `xmake run tests` adds the prefix and its `bin` directory to `PATH`.
+> [!IMPORTANT]
+> MSVC is not supported; the toolchain is Clang 19 or newer. The `tests` binary links every layer, so the OpenSSL DLLs must be reachable when any test runs.
+
+OpenSSL has no default: install a Win64 OpenSSL and point `CTTP_OPENSSL` at its prefix, for example `setx CTTP_OPENSSL C:/OpenSSL-Win64` followed by a new shell; the prefix must carry `include/openssl` and `lib/VC/x64/MD/libssl.lib`. `xmake run tests` adds the prefix and its `bin` directory to `PATH`.
 
 ### Android
 
