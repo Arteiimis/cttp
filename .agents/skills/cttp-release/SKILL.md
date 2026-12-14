@@ -36,7 +36,8 @@ The gate enforces the shape, so match it: newest section on top, heading `## [x.
 6. Wait for that `ci` to finish green before tagging (`gh run list --workflow=ci.yml --commit $(git rev-parse HEAD) --json conclusion`). Tagging earlier works because the pipeline polls, but a red `ci` then leaves a pushed tag pointing at a commit that cannot publish.
 7. Tag the release commit, annotated and lowercase: `git tag -a v<version> -m "cttp <version>"`. The tag must sit on a commit `origin/main` carries, because the workflow re-checks ancestry.
 8. Run `xmake release`. It refuses unless the tag names the version the tree declares, points at HEAD, the tree is clean, HEAD is on `main` and `origin/main` has it; on success it prints one line with the tag, the commit and both dates. Preview the release body with `xmake release --notes=y`.
-9. Push the tag: `git push origin v<version>`. The pipeline then verifies tag/version/changelog/ancestry, polls the commit's `ci` check-run, builds `cttp-<version>.tar.gz` and `.zip` plus `SHA256SUMS` from the tag, unpacks and rebuilds, tests and audits that tree, and creates or updates the GitHub release with those three assets and the changelog section as its body.
+9. Push the tag: `git push origin v<version>`. The pipeline then verifies tag/version/changelog/ancestry, polls the commit's `ci` check-run, and runs one job per toolchain beside the source archive job — each configuring shared and static, building, running the suite, staging headers, archive, license and its own checksum. `publish` needs all of them and creates or updates the GitHub release with the source archives, the per-toolchain archives, `SHA256SUMS` and the changelog section as its body.
+10. Once the tag is on the remote, bump `tests/compat/tag` to it and push: the cross-version target pins the last released tag, and a release that leaves the pin behind keeps compiling headers from an older release — the abi job is the only place that proves a caller built against the release still links and runs.
 
 ## Pitfalls
 
@@ -44,6 +45,7 @@ The gate enforces the shape, so match it: newest section on top, heading `## [x.
 - The root scope of `xmake.lua` has no `io`, `import` or `pcall`, so the version cannot be read there; the `cttp.version` rule reads `core.h` in `on_load`, which is where `set_version` gets its value. Keep version handling inside that rule.
 - `--cttp_shared=y` names the file `libcttp.so.<major>` (semver major == soname major) through `set_version(v, {soname = true})`. Windows DLLs have no soname, and a shared build there does not link at all (nothing is `__declspec(dllexport)`), which is why CI builds static on Windows.
 - The archives are built with `git archive` and `gzip -9n`, so a published checksum can be recomputed from the tag. Publish assets through the pipeline; replacing them by hand breaks that.
+- `tests/compat/tag` cannot move in the version commit: the tag it names does not exist yet, the abi job runs on that push, and its `git show <tag>:include/cttp/<name>` fails the whole job. The pin moves in the commit after the tag is pushed.
 - The tag is local until it is pushed, so `git tag -f` before the push is free. If a pushed tag's release run published nothing, moving it is still the right repair (`git tag -f` and `git push -f origin v<version>`); once assets exist, cut a new patch version instead.
 - The version changes only in a release commit: the tree always claims the last released version, so the macros and the newest changelog section move together or not at all.
 
@@ -52,4 +54,5 @@ The gate enforces the shape, so match it: newest section on top, heading `## [x.
 1. `xmake audit` ends with `no findings`.
 2. `xmake release` prints the single success line naming the tag, HEAD and the changelog date.
 3. `xmake release --notes=y` prints the section body ending in the `**Full changelog**` line, and that text is exactly what the release page will show.
-4. After the tag push, `gh release view v<version> --json assets --jq '.assets[].name'` lists `cttp-<version>.tar.gz`, `cttp-<version>.zip` and `SHA256SUMS`, and `cd dist && sha256sum -c SHA256SUMS` passes on a downloaded copy.
+4. After the tag push, `gh release view v<version> --json assets --jq '.assets[].name'` lists `cttp-<version>.tar.gz`, `cttp-<version>.zip`, `SHA256SUMS`, one archive plus `.sha256` per toolchain, and `cd dist && sha256sum -c SHA256SUMS` passes on a downloaded copy.
+5. `tests/compat/tag` names the tag just published, and `ci` is green on the commit that moved it.
