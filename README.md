@@ -152,12 +152,10 @@ Clang 19 or newer is the toolchain; MSVC is not supported. OpenSSL has no defaul
 
 ### Android
 
-Cross-compiling needs the NDK (`--ndk="$ANDROID_NDK_HOME"`) and a static OpenSSL prefix per ABI, which `tools/openssl-android.sh` prepares at a pinned version under `build/openssl-android/<abi>` (`--from-source` builds it from the pinned tarball instead):
+Cross-compiling needs the NDK (`--ndk="$ANDROID_NDK_HOME"`). The static OpenSSL libraries come from the project-local xmake package `cttp_openssl` under `packages/c/cttp_openssl/`, which `xmake f` installs at the pinned version into the xmake package cache; `--cttp_openssl_source=y` builds that package from the official tarball instead of the pinned prebuilt archive, and setting `CTTP_OPENSSL` keeps using a prefix of your own:
 
 ```sh
-sh tools/openssl-android.sh arm64-v8a
-CTTP_OPENSSL="$PWD/build/openssl-android/arm64-v8a" \
-  xmake f -y -p android -a arm64-v8a --ndk="$ANDROID_NDK_HOME" --cttp_shared=y -o build/android-arm64
+xmake f -y -p android -a arm64-v8a --ndk="$ANDROID_NDK_HOME" --cttp_shared=y -o build/android-arm64
 xmake -y
 ```
 

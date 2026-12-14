@@ -13,6 +13,11 @@ option("cttp_shared")
   set_description("Build the libraries as shared objects, for a platform that consumes a .so.")
 option_end()
 
+option("cttp_openssl_source")
+  set_default(false)
+  set_description("Build the Android OpenSSL package from the official tarball instead of the pinned prebuilt archive.")
+option_end()
+
 if not is_plat("android") then
   set_toolchains(get_config("cttp_toolchain"))
 end
@@ -21,6 +26,13 @@ local kind = get_config("cttp_shared") == true and "shared" or "static"
 
 add_moduledirs("plugins")
 add_plugindirs("plugins")
+add_repositories("cttp .", {rootdir = os.scriptdir()})
+
+local openssl = os.getenv("CTTP_OPENSSL")
+local use_openssl_package = is_plat("android") and not openssl
+if use_openssl_package then
+  add_requires("cttp_openssl 3.5.3", {configs = {from_source = get_config("cttp_openssl_source") == true}})
+end
 
 rule("cttp.version")
   on_load(function (target)
@@ -50,8 +62,6 @@ rule("cttp.warnings")
       target:add("cflags", "-Wno-language-extension-token", {force = true})
     end
   end)
-
-local openssl = os.getenv("CTTP_OPENSSL")
 
 target("cttp")
   set_kind(kind)
@@ -101,6 +111,8 @@ target("cttp_tls")
     add_includedirs((openssl or "") .. "/include", {public = true})
     add_linkdirs((openssl or "") .. "/lib/VC/x64/MD", {public = true})
     add_links("libssl", "libcrypto", {public = true})
+  elseif use_openssl_package then
+    add_packages("cttp_openssl", {public = true})
   else
     if openssl then
       add_includedirs(openssl .. "/include", {public = true})

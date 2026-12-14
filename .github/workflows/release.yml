@@ -359,17 +359,15 @@ jobs:
       - uses: actions/cache@v6
         id: openssl
         with:
-          path: build/openssl-android
-          key: openssl-android-3.5.3
-      - name: fetch the static OpenSSL prefix
-        run: sh tools/openssl-android.sh arm64-v8a
+          path: ~/.xmake/packages
+          key: cttp-openssl-${{ hashFiles('packages/c/cttp_openssl/xmake.lua') }}
       - name: build arm64-v8a and stage it
         run: |
           set -euo pipefail
           version=$(awk '/^#define CTTP_VERSION_(MAJOR|MINOR|PATCH) /{printf "%s%s", sep, $3; sep="."}' include/cttp/core.h)
-          export CTTP_OPENSSL="$PWD/build/openssl-android/arm64-v8a"
           xmake f -y -p android -a arm64-v8a --ndk="$ANDROID_NDK_HOME" --cttp_shared=n -o build/android-arm64
           xmake -y
+          openssl_header=$(find "$HOME/.xmake/packages/c/cttp_openssl" -path '*/include/openssl/opensslv.h' | head -1)
           stage="cttp-$version-$TOOLCHAIN"
           mkdir -p "$stage/include/cttp" "$stage/lib" dist
           cp include/cttp/*.h "$stage/include/cttp/"
@@ -378,16 +376,14 @@ jobs:
           {
             echo "toolchain: $TOOLCHAIN (NDK r28c clang)"
             echo "commit: $GITHUB_SHA"
-            echo "openssl: $(grep -m1 '^# *define OPENSSL_VERSION_STR ' "$CTTP_OPENSSL/include/openssl/opensslv.h" | sed 's/.*"\(.*\)".*/\1/')"
-            echo "openssl source: tools/openssl-android.sh rebuilds the same static prefix from the tag in that script"
+            echo "openssl: $(grep -m1 '^# *define OPENSSL_VERSION_STR ' "$openssl_header" | sed 's/.*"\(.*\)".*/\1/')"
+            echo "openssl source: packages/c/cttp_openssl/xmake.lua pins the static prebuilt; --cttp_openssl_source=y rebuilds it from the official tarball"
           } > "$stage/TOOLCHAIN"
           tar -czf "dist/$stage.tar.gz" "$stage"
           cd dist && sha256sum "$stage.tar.gz" > "$stage.tar.gz.sha256" && cat "$stage.tar.gz.sha256"
       - name: build x86_64 for the emulator
         run: |
           set -euo pipefail
-          export CTTP_OPENSSL="$PWD/build/openssl-android/x86_64"
-          sh tools/openssl-android.sh x86_64
           xmake f -y -p android -a x86_64 --ndk="$ANDROID_NDK_HOME" --cttp_shared=n -o build/android-x86_64
           xmake -y tests
           bin=$(find build/android-x86_64 -type f \( -name tests -o -name 'tests.exe' \) | head -1)

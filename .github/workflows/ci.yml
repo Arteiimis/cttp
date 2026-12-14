@@ -521,16 +521,10 @@ jobs:
       - uses: actions/cache@v6
         id: openssl
         with:
-          path: build/openssl-android
-          key: openssl-android-3.5.3
-      - name: fetch the static OpenSSL prefix
-        run: |
-          for abi in arm64-v8a x86_64; do
-            sh tools/openssl-android.sh "$abi"
-          done
+          path: ~/.xmake/packages
+          key: cttp-openssl-${{ hashFiles('packages/c/cttp_openssl/xmake.lua') }}
       - name: build arm64-v8a and check the names and the page size
         run: |
-          export CTTP_OPENSSL="$PWD/build/openssl-android/arm64-v8a"
           xmake f -y -p android -a arm64-v8a --ndk="$ANDROID_NDK_HOME" --cttp_shared=y -o build/android-arm64
           xmake -y
           readelf="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
@@ -564,7 +558,6 @@ jobs:
           PY
       - name: link the x86_64 test binary
         run: |
-          export CTTP_OPENSSL="$PWD/build/openssl-android/x86_64"
           xmake f -y -p android -a x86_64 --ndk="$ANDROID_NDK_HOME" --cttp_shared=n -o build/android-x86_64
           xmake -y tests
 
@@ -589,7 +582,7 @@ jobs:
             echo "tags=" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if git diff --name-only "origin/${{ github.base_ref }}...HEAD" | grep -Eq '^(src/net/|src/tls/|xmake.lua|tests/)'; then
+          if git diff --name-only "origin/${{ github.base_ref }}...HEAD" | grep -Eq '^(src/net/|src/tls/|xmake.lua|tests/|packages/)'; then
             echo "run=yes" >> "$GITHUB_OUTPUT"
             echo "expect=${{ env.CI_ANDROID_NOSLOW }}" >> "$GITHUB_OUTPUT"
             echo "tags=--not-tag=slow" >> "$GITHUB_OUTPUT"
@@ -632,13 +625,10 @@ jobs:
       - uses: actions/cache@v6
         id: openssl
         with:
-          path: build/openssl-android
-          key: openssl-android-3.5.3
-      - name: fetch the static OpenSSL prefix
-        run: sh tools/openssl-android.sh x86_64
+          path: ~/.xmake/packages
+          key: cttp-openssl-${{ hashFiles('packages/c/cttp_openssl/xmake.lua') }}
       - name: build the suite for the device
         run: |
-          export CTTP_OPENSSL="$PWD/build/openssl-android/x86_64"
           xmake f -y -p android -a x86_64 --ndk="$ANDROID_NDK_HOME" --cttp_shared=n -o build/android-x86_64
           xmake -y tests
           bin=$(find build/android-x86_64 -type f \( -name tests -o -name 'tests.exe' \) | head -1)
