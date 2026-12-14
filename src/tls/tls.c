@@ -31,14 +31,13 @@ static int clamp_int(size_t n) {
 }
 
 static int alpn_select(
-  SSL* ssl,
+  SSL*,
   unsigned char const** out,
   unsigned char* outlen,
   unsigned char const* in,
   unsigned len,
   void* arg
 ) {
-  (void)ssl;
   struct cttp_tls const* tls = arg;
   if (!tls || tls->alpn_len == 0) return SSL_TLSEXT_ERR_NOACK;
 
@@ -65,7 +64,7 @@ static int alpn_select(
 static bool load_cert(SSL_CTX* ctx, cttp_str pem) {
   BIO* bio = BIO_new_mem_buf(pem.data, clamp_int(pem.len));
   if (!bio) return false;
-  X509* leaf = PEM_read_bio_X509_AUX(bio, CTTP_NULL, CTTP_NULL, CTTP_NULL);
+  X509* leaf = PEM_read_bio_X509_AUX(bio, nullptr, nullptr, nullptr);
   if (!leaf) {
     BIO_free(bio);
     return false;
@@ -73,7 +72,7 @@ static bool load_cert(SSL_CTX* ctx, cttp_str pem) {
   bool ok = SSL_CTX_use_certificate(ctx, leaf) == 1;
   X509_free(leaf);
   while (ok) {
-    X509* extra = PEM_read_bio_X509(bio, CTTP_NULL, CTTP_NULL, CTTP_NULL);
+    X509* extra = PEM_read_bio_X509(bio, nullptr, nullptr, nullptr);
     if (!extra) break;
     ok = SSL_CTX_add_extra_chain_cert(ctx, extra) == 1;
     if (!ok) X509_free(extra);
@@ -85,7 +84,7 @@ static bool load_cert(SSL_CTX* ctx, cttp_str pem) {
 static bool load_key(SSL_CTX* ctx, cttp_str pem) {
   BIO* bio = BIO_new_mem_buf(pem.data, clamp_int(pem.len));
   if (!bio) return false;
-  EVP_PKEY* key = PEM_read_bio_PrivateKey(bio, CTTP_NULL, CTTP_NULL, CTTP_NULL);
+  EVP_PKEY* key = PEM_read_bio_PrivateKey(bio, nullptr, nullptr, nullptr);
   BIO_free(bio);
   if (!key) return false;
   bool ok = SSL_CTX_use_PrivateKey(ctx, key) == 1;
@@ -100,7 +99,7 @@ static bool load_ca(SSL_CTX* ctx, cttp_str pem) {
   size_t count = 0;
   bool ok = true;
   for (;;) {
-    X509* cert = PEM_read_bio_X509_AUX(bio, CTTP_NULL, CTTP_NULL, CTTP_NULL);
+    X509* cert = PEM_read_bio_X509_AUX(bio, nullptr, nullptr, nullptr);
     if (!cert) break;
     count++;
     if (X509_STORE_add_cert(store, cert) != 1) ok = false;
@@ -135,7 +134,7 @@ void cttp_tls_attach(void) {
 
 static bool init_once(void) {
   unsigned long const flags = OPENSSL_INIT_LOAD_SSL_STRINGS | OPENSSL_INIT_LOAD_CRYPTO_STRINGS;
-  return OPENSSL_init_ssl(flags, CTTP_NULL) == 1;
+  return OPENSSL_init_ssl(flags, nullptr) == 1;
 }
 
 static bool build_alpn(struct cttp_tls* tls, cttp_tls_config const* cfg) {
@@ -158,7 +157,7 @@ static bool open_server(struct cttp_tls* tls, cttp_tls_config const* cfg) {
   if (SSL_CTX_check_private_key(tls->ctx) != 1) return false;
 
   if (cfg->verify_client) {
-    SSL_CTX_set_verify(tls->ctx, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, CTTP_NULL);
+    SSL_CTX_set_verify(tls->ctx, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, nullptr);
     if (cfg->ca.len > 0 && !load_ca(tls->ctx, cfg->ca)) return false;
   }
   return true;
@@ -170,9 +169,9 @@ static bool open_client(struct cttp_tls* tls, cttp_tls_config const* cfg) {
   if (SSL_CTX_set_min_proto_version(tls->ctx, TLS1_2_VERSION) != 1) return false;
 
   if (cfg->insecure) {
-    SSL_CTX_set_verify(tls->ctx, SSL_VERIFY_NONE, CTTP_NULL);
+    SSL_CTX_set_verify(tls->ctx, SSL_VERIFY_NONE, nullptr);
   } else {
-    SSL_CTX_set_verify(tls->ctx, SSL_VERIFY_PEER, CTTP_NULL);
+    SSL_CTX_set_verify(tls->ctx, SSL_VERIFY_PEER, nullptr);
     if (cfg->ca.len > 0) {
       if (!load_ca(tls->ctx, cfg->ca)) return false;
     } else if (SSL_CTX_set_default_verify_paths(tls->ctx) != 1) {
@@ -197,7 +196,7 @@ static cttp_result validate(cttp_tls_config const* cfg) {
 
 cttp_result cttp_tls_open(cttp_tls** out, cttp_tls_config const* cfg) {
   if (!out || !cfg) return CTTP_EINVAL;
-  *out = CTTP_NULL;
+  *out = nullptr;
   if (cfg->abi_version == 0 || cfg->abi_version > CTTP_ABI_VERSION) return CTTP_EINVAL;
   cttp_result check = validate(cfg);
   if (check != CTTP_OK) return check;
@@ -268,7 +267,7 @@ static bool set_peer_name(SSL* ssl, cttp_str peer, bool omit_sni) {
 static cttp_result conn_open(void* ctx, cttp_socket sock, cttp_str peer, void** out) {
   cttp_tls const* tls = ctx;
   if (!tls || sock.handle < 0 || !out) return CTTP_EINVAL;
-  *out = CTTP_NULL;
+  *out = nullptr;
   struct cttp_tls_conn* c = calloc(1, sizeof *c);
   if (!c) return CTTP_ENOSPC;
   c->ssl = SSL_new(tls->ctx);
@@ -299,10 +298,10 @@ static cttp_result conn_open(void* ctx, cttp_socket sock, cttp_str peer, void** 
 
 static void note_reason(struct cttp_tls_conn* c) {
   long const verify = SSL_get_verify_result(c->ssl);
-  char const* text = verify != X509_V_OK ? X509_verify_cert_error_string(verify) : CTTP_NULL;
+  char const* text = verify != X509_V_OK ? X509_verify_cert_error_string(verify) : nullptr;
   if (!text) {
     unsigned long const queued = ERR_peek_last_error();
-    text = queued != 0 ? ERR_reason_error_string(queued) : CTTP_NULL;
+    text = queued != 0 ? ERR_reason_error_string(queued) : nullptr;
   }
   if (!text) return;
   size_t n = strlen(text);
@@ -325,7 +324,7 @@ static cttp_result conn_handshake(void* conn, bool* want_write) {
   ERR_clear_error();
   int r = SSL_do_handshake(c->ssl);
   if (r == 1) {
-    unsigned char const* proto = CTTP_NULL;
+    unsigned char const* proto = nullptr;
     unsigned proto_len = 0;
     SSL_get0_alpn_selected(c->ssl, &proto, &proto_len);
     if (proto_len > 0) c->proto = (cttp_str){.data = (char const*)proto, .len = proto_len};

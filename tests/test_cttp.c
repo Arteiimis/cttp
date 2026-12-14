@@ -182,33 +182,33 @@ TEST(header_find, "core") {
   CHECK(cttp_field_find(fields, req.field_count, CTTP_LIT("x-pad"), &value));
   CHECK(value.len == 0);
   CHECK(!cttp_field_find(fields, req.field_count, CTTP_LIT("x-missing"), &value));
-  CHECK(cttp_field_find(fields, req.field_count, CTTP_LIT("host"), CTTP_NULL));
-  CHECK(!cttp_field_find(CTTP_NULL, 0, CTTP_LIT("host"), &value));
+  CHECK(cttp_field_find(fields, req.field_count, CTTP_LIT("host"), nullptr));
+  CHECK(!cttp_field_find(nullptr, 0, CTTP_LIT("host"), &value));
 }
 
 TEST(writers_survive_null, "core") {
   char buf[64];
   cttp_head head = {.status = 200, .content_type = CTTP_LIT("text/plain"), .len = 2};
-  CHECK(!cttp_put(CTTP_NULL, "x", 1));
-  CHECK(!cttp_head_put(CTTP_NULL, &head));
-  CHECK(!cttp_put_field(CTTP_NULL, (cttp_header){CTTP_LIT("X"), CTTP_LIT("y")}));
-  CHECK(!cttp_put_chunk(CTTP_NULL, CTTP_LIT("x")));
-  CHECK(!cttp_put_last_chunk(CTTP_NULL));
-  CHECK(cttp_writer_err(CTTP_NULL) == CTTP_EINVAL);
-  CHECK(cttp_writer_len(CTTP_NULL) == 0);
-  CHECK(cttp_writer_space(CTTP_NULL) == 0);
-  cttp_writer_reset(CTTP_NULL);
-  cttp_writer_init(CTTP_NULL, buf, sizeof buf);
+  CHECK(!cttp_put(nullptr, "x", 1));
+  CHECK(!cttp_head_put(nullptr, &head));
+  CHECK(!cttp_put_field(nullptr, (cttp_header){CTTP_LIT("X"), CTTP_LIT("y")}));
+  CHECK(!cttp_put_chunk(nullptr, CTTP_LIT("x")));
+  CHECK(!cttp_put_last_chunk(nullptr));
+  CHECK(cttp_writer_err(nullptr) == CTTP_EINVAL);
+  CHECK(cttp_writer_len(nullptr) == 0);
+  CHECK(cttp_writer_space(nullptr) == 0);
+  cttp_writer_reset(nullptr);
+  cttp_writer_init(nullptr, buf, sizeof buf);
 
   cttp_writer w;
-  cttp_writer_init(&w, CTTP_NULL, 64);
+  cttp_writer_init(&w, nullptr, 64);
   CHECK(!cttp_put(&w, "x", 1));
   CHECK(cttp_writer_err(&w) == CTTP_ENOSPC);
 
   cttp_writer_init(&w, buf, sizeof buf);
-  CHECK(!cttp_put_str(&w, (cttp_str){.data = CTTP_NULL, .len = 3}));
+  CHECK(!cttp_put_str(&w, (cttp_str){.data = nullptr, .len = 3}));
   CHECK(cttp_writer_err(&w) == CTTP_EINVAL);
-  CHECK(cttp_date_format(0, CTTP_NULL) == 0);
+  CHECK(cttp_date_format(0, nullptr) == 0);
 }
 
 static size_t decode_all(
@@ -475,8 +475,8 @@ TEST(writer, "core") {
   CHECK(cttp_writer_err(&w) == CTTP_OK);
   buf[cttp_writer_len(&w)] = '\0';
   CHECK(strncmp(buf, "GET /a?b=2 HTTP/1.1\r\n", 20) == 0);
-  CHECK(strstr(buf, "Host: example.com\r\n") != CTTP_NULL);
-  CHECK(strstr(buf, "Server: cttp\r\n") != CTTP_NULL);
+  CHECK(strstr(buf, "Host: example.com\r\n") != nullptr);
+  CHECK(strstr(buf, "Server: cttp\r\n") != nullptr);
 
   cttp_header fields[8];
   cttp_req req;
@@ -502,9 +502,9 @@ TEST(writer, "core") {
   };
   CHECK(cttp_head_put(&w, &post));
   buf[cttp_writer_len(&w)] = '\0';
-  CHECK(strstr(buf, "Host: example.com\r\n") != CTTP_NULL);
-  CHECK(strstr(buf, "Content-Type: text/plain\r\n") != CTTP_NULL);
-  CHECK(strstr(buf, "Content-Length: 0\r\n") != CTTP_NULL);
+  CHECK(strstr(buf, "Host: example.com\r\n") != nullptr);
+  CHECK(strstr(buf, "Content-Type: text/plain\r\n") != nullptr);
+  CHECK(strstr(buf, "Content-Length: 0\r\n") != nullptr);
   CHECK_RESULT(parse_request(buf, cttp_writer_len(&w), &req, fields, 8), CTTP_OK);
 
   cttp_writer_reset(&w);
@@ -516,9 +516,9 @@ TEST(writer, "core") {
   };
   CHECK(cttp_head_put(&w, &upload));
   buf[cttp_writer_len(&w)] = '\0';
-  CHECK(strstr(buf, "Host: [::1]:8080\r\n") != CTTP_NULL);
-  CHECK(strstr(buf, "Transfer-Encoding: chunked\r\n") != CTTP_NULL);
-  CHECK(strstr(buf, "Content-Length") == CTTP_NULL);
+  CHECK(strstr(buf, "Host: [::1]:8080\r\n") != nullptr);
+  CHECK(strstr(buf, "Transfer-Encoding: chunked\r\n") != nullptr);
+  CHECK(strstr(buf, "Content-Length") == nullptr);
   CHECK_RESULT(parse_request(buf, cttp_writer_len(&w), &req, fields, 8), CTTP_OK);
   CHECK(req.body.kind == CTTP_BODY_CHUNKED);
 
@@ -530,8 +530,8 @@ TEST(writer, "core") {
   };
   CHECK(cttp_head_put(&w, &body_known));
   buf[cttp_writer_len(&w)] = '\0';
-  CHECK(strstr(buf, "Content-Length: 7\r\n") != CTTP_NULL);
-  CHECK(strstr(buf, "Host") == CTTP_NULL);
+  CHECK(strstr(buf, "Content-Length: 7\r\n") != nullptr);
+  CHECK(strstr(buf, "Host") == nullptr);
 
   cttp_writer_reset(&w);
   cttp_head bad_host = {
@@ -550,9 +550,9 @@ TEST(writer, "core") {
   CHECK(cttp_writer_err(&w) == CTTP_OK);
   buf[cttp_writer_len(&w)] = '\0';
   CHECK(strstr(buf, "HTTP/1.1 200 OK\r\n") == buf);
-  CHECK(strstr(buf, "Content-Length: 2\r\n") != CTTP_NULL);
-  CHECK(strstr(buf, "Connection: keep-alive\r\n") != CTTP_NULL);
-  CHECK(strstr(buf, "\r\n\r\nhi") != CTTP_NULL);
+  CHECK(strstr(buf, "Content-Length: 2\r\n") != nullptr);
+  CHECK(strstr(buf, "Connection: keep-alive\r\n") != nullptr);
+  CHECK(strstr(buf, "\r\n\r\nhi") != nullptr);
 
   cttp_res res;
   CHECK_RESULT(parse_response(buf, cttp_writer_len(&w), &res, fields, 8), CTTP_OK);
@@ -564,7 +564,7 @@ TEST(writer, "core") {
   CHECK(cttp_head_put(&w, &empty));
   CHECK(cttp_writer_err(&w) == CTTP_OK);
   buf[cttp_writer_len(&w)] = '\0';
-  CHECK(strstr(buf, "Content-Length") == CTTP_NULL);
+  CHECK(strstr(buf, "Content-Length") == nullptr);
 
   cttp_writer_reset(&w);
   cttp_head not_found = {.status = 404};
@@ -618,7 +618,7 @@ TEST(date, "core") {
   cttp_head head = {.status = 200, .date = 1};
   CHECK(cttp_head_put(&w, &head));
   out[cttp_writer_len(&w)] = '\0';
-  CHECK(strstr(out, "Date: Thu, 01 Jan 1970 00:00:01 GMT\r\n") != CTTP_NULL);
+  CHECK(strstr(out, "Date: Thu, 01 Jan 1970 00:00:01 GMT\r\n") != nullptr);
 }
 
 TEST(truncation, "core") {
@@ -854,7 +854,7 @@ TEST(writer_validation, "core") {
   CHECK(cttp_writer_len(&w) == 0);
 
   cttp_writer_reset(&w);
-  CHECK(!cttp_head_put(&w, CTTP_NULL));
+  CHECK(!cttp_head_put(&w, nullptr));
   CHECK(cttp_writer_err(&w) == CTTP_EINVAL);
   cttp_head counted = {.status = 200, .field_count = 1};
   CHECK(!cttp_head_put(&w, &counted));
@@ -949,7 +949,7 @@ TEST(error_names, "core") {
   CHECK_STR(cttp_reason(404), "Not Found");
   CHECK_STR(cttp_reason(500), "Internal Server Error");
   cttp_str unknown = cttp_reason(599);
-  CHECK(unknown.len == 0 && unknown.data == CTTP_NULL);
+  CHECK(unknown.len == 0 && unknown.data == nullptr);
 
   CHECK_STR(cttp_s("hello"), "hello");
   CHECK(cttp_eq(CTTP_LIT("a"), CTTP_LIT("a")));

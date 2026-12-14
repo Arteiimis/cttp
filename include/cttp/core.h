@@ -30,15 +30,9 @@
  */
 #define CTTP_ABI_VERSION 1
 
-#if CTTP_MSVC_C23
-  #define CTTP_HEADERS_DEFAULT ((size_t)32)
-  #define CTTP_HEAD_BYTES_DEFAULT ((size_t)16384)
-  #define CTTP_HTTP_DATE_LEN ((size_t)29)
-#else
 static constexpr size_t CTTP_HEADERS_DEFAULT = 32;
 static constexpr size_t CTTP_HEAD_BYTES_DEFAULT = 16384;
 static constexpr size_t CTTP_HTTP_DATE_LEN = 29;
-#endif
 
 /**
  * @brief Borrowed bytes, not NUL terminated.
@@ -47,7 +41,7 @@ static constexpr size_t CTTP_HTTP_DATE_LEN = 29;
  * library never copies into it.
  */
 typedef struct cttp_str {
-  char const* data; /**< CTTP_NULL in an empty view. */
+  char const* data; /**< nullptr in an empty view. */
   size_t len;
 } cttp_str;
 
@@ -56,14 +50,14 @@ typedef struct cttp_str {
  */
 #define CTTP_LIT(lit) ((cttp_str){.data = (lit), .len = sizeof(lit) - 1})
 
-#define CTTP_NIL ((cttp_str){.data = CTTP_NULL, .len = 0})
+#define CTTP_NIL ((cttp_str){.data = nullptr, .len = 0})
 
 /**
  * @brief The same two as constant initializers, for file-scope tables: a
  * compound literal is not a constant expression, which C23 still requires there.
  */
 #define CTTP_LIT_INIT(lit) {(lit), sizeof(lit) - 1}
-#define CTTP_NIL_INIT {CTTP_NULL, 0}
+#define CTTP_NIL_INIT {nullptr, 0}
 
 /**
  * @param cstr  A null pointer yields CTTP_NIL.
@@ -74,7 +68,7 @@ typedef struct cttp_str {
 /**
  * @brief Return code of every entry point.
  */
-typedef enum cttp_result CTTP_ENUM_INT {
+typedef enum cttp_result : int {
   CTTP_OK = 0,
   CTTP_NEED_MORE = 1,    /**< The input is incomplete: feed more bytes and retry. */
   CTTP_EDONE = 2,        /**< The exchange or the body ended. */
@@ -93,7 +87,7 @@ typedef enum cttp_result CTTP_ENUM_INT {
  */
 [[nodiscard]] CTTP_API cttp_str cttp_result_name(cttp_result r);
 
-typedef enum cttp_method CTTP_ENUM_UCHAR {
+typedef enum cttp_method : unsigned char {
   CTTP_M_OTHER = 0, /**< Any other token: the spelling is in cttp_req.token. */
   CTTP_M_GET,
   CTTP_M_HEAD,
@@ -122,7 +116,7 @@ typedef enum cttp_method CTTP_ENUM_UCHAR {
 
 [[nodiscard]] CTTP_API bool cttp_method_allows_body(cttp_method m);
 
-typedef enum cttp_body_kind CTTP_ENUM_UCHAR {
+typedef enum cttp_body_kind : unsigned char {
   CTTP_BODY_NONE = 0,
   CTTP_BODY_LENGTH,
   CTTP_BODY_CHUNKED,
@@ -224,7 +218,7 @@ typedef struct cttp_ip {
  */
 [[nodiscard]] CTTP_API bool cttp_field_next(cttp_header const* fields, size_t count, cttp_str name, size_t* cursor, cttp_str* value);
 
-enum CTTP_ENUM_UINT {
+enum : unsigned {
   CTTP_F_KEEP_ALIVE = 1 << 0,
   CTTP_F_UPGRADE = 1 << 1,
   CTTP_F_CONTINUE = 1 << 2,
@@ -316,7 +310,7 @@ CTTP_API void cttp_res_skip_body(cttp_res* r);
  */
 [[nodiscard]] CTTP_API size_t cttp_date_format(int64_t unix_seconds, char out[CTTP_HTTP_DATE_LEN]);
 
-typedef enum cttp_chunk_state CTTP_ENUM_UCHAR {
+typedef enum cttp_chunk_state : unsigned char {
   CTTP_CH_SIZE_FIRST = 0,
   CTTP_CH_SIZE_HEX,
   CTTP_CH_SIZE_OWS,
@@ -425,7 +419,7 @@ CTTP_API void cttp_writer_reset(cttp_writer* w);
  */
 #define CTTP_LEN_NONE UINT64_MAX
 
-enum CTTP_ENUM_UINT {
+enum : unsigned {
   CTTP_H_KEEP_ALIVE = 1 << 0,
   CTTP_H_HEAD = 1 << 1, /**< Response to HEAD: declare the length, send no body. */
   CTTP_H_UPGRADE = 1 << 2
@@ -474,7 +468,7 @@ typedef struct cttp_source {
   cttp_result (*read)(void* ctx, char* dst, size_t cap, size_t* written); /**< Pulls bytes; CTTP_EDONE ends the body with @c written at zero. */
 } cttp_source;
 
-enum CTTP_ENUM_UINT {
+enum : unsigned {
   CTTP_M_COPY = 1 << 0 /**< Copy the body into the connection buffer; borrow it otherwise. */
 };
 

@@ -469,9 +469,7 @@ static char const* build_mode(void) {
 }
 
 static char const* build_compiler(void) {
-#if defined(_MSC_VER) && !defined(__clang__)
-  return "msvc " STR(_MSC_VER);
-#elif defined(__clang__)
+#if defined(__clang__)
   return "clang " STR(__clang_major__) "." STR(__clang_minor__) "." STR(__clang_patchlevel__);
 #elif defined(__GNUC__)
   return "gcc " STR(__GNUC__) "." STR(__GNUC_MINOR__);

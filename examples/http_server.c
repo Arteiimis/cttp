@@ -8,8 +8,7 @@
 
 static volatile sig_atomic_t g_stop;
 
-static void on_signal(int sig) {
-  (void)sig;
+static void on_signal(int) {
   g_stop = 1;
 }
 
@@ -37,8 +36,7 @@ static void fill_big(void) {
   for (size_t i = 0; i < sizeof g_big; i++) g_big[i] = (char)('a' + (int)(i % 26));
 }
 
-static cttp_result stream_read(void* ctx, char* dst, size_t cap, size_t* written) {
-  (void)ctx;
+static cttp_result stream_read(void*, char* dst, size_t cap, size_t* written) {
   size_t n = g_stream_left < cap ? g_stream_left : cap;
   for (size_t i = 0; i < n; i++) dst[i] = (char)('a' + (int)(i % 26));
   g_stream_left -= n;
@@ -63,8 +61,7 @@ static void send_text(cttp_stream* s, unsigned status, char const* text, size_t 
   (void)cttp_stream_reply(s, &r);
 }
 
-static void on_request(void* user, cttp_stream* s) {
-  (void)user;
+static void on_request(void*, cttp_stream* s) {
   cttp_req const* req = cttp_stream_req(s);
 
   bool get = req->method == CTTP_M_GET || req->method == CTTP_M_HEAD;
@@ -80,7 +77,7 @@ static void on_request(void* user, cttp_stream* s) {
     g_stream_left = 1U << 20;
     cttp_message r = {
       .head = {.status = 200, .content_type = CTTP_LIT("text/plain"), .len = CTTP_LEN_NONE},
-      .source = {.ctx = CTTP_NULL, .read = stream_read},
+      .source = {.ctx = nullptr, .read = stream_read},
     };
     (void)cttp_stream_reply(s, &r);
     return;
@@ -97,8 +94,7 @@ static void on_request(void* user, cttp_stream* s) {
   (void)reply(s, 404, CTTP_LIT("text/plain"), CTTP_LIT("not found\n"));
 }
 
-static void on_body(void* user, cttp_stream* s, cttp_str span, bool last) {
-  (void)user;
+static void on_body(void*, cttp_stream* s, cttp_str span, bool last) {
   struct upload_state* st = cttp_stream_user(s);
   if (st) st->bytes += span.len;
   if (!last) return;
@@ -113,26 +109,25 @@ static void on_body(void* user, cttp_stream* s, cttp_str span, bool last) {
   send_text(s, 200, msg, (size_t)n);
 }
 
-static void on_finish(void* user, cttp_stream* s) {
-  (void)user;
+static void on_finish(void*, cttp_stream* s) {
   free(cttp_stream_user(s));
-  cttp_stream_set_user(s, CTTP_NULL);
+  cttp_stream_set_user(s, nullptr);
 }
 
 static char* read_pem(char const* path) {
   FILE* f = fopen(path, "rb");
-  if (!f) return CTTP_NULL;
+  if (!f) return nullptr;
   (void)fseek(f, 0, SEEK_END);
   long size = ftell(f);
   (void)fseek(f, 0, SEEK_SET);
   if (size <= 0) {
     fclose(f);
-    return CTTP_NULL;
+    return nullptr;
   }
   char* data = malloc((size_t)size + 1);
   if (!data) {
     fclose(f);
-    return CTTP_NULL;
+    return nullptr;
   }
   size_t got = fread(data, 1, (size_t)size, f);
   fclose(f);
@@ -142,9 +137,9 @@ static char* read_pem(char const* path) {
 
 int main(int argc, char** argv) {
   unsigned short port = 8080;
-  if (argc > 1) port = (unsigned short)strtol(argv[1], CTTP_NULL, 10);
+  if (argc > 1) port = (unsigned short)strtol(argv[1], nullptr, 10);
 
-  cttp_tls* tls = CTTP_NULL;
+  cttp_tls* tls = nullptr;
   if (argc > 3) {
     cttp_tls_attach();
     char* cert = read_pem(argv[2]);
@@ -175,7 +170,7 @@ int main(int argc, char** argv) {
     .http2 = true,
     .tls = tls,
   };
-  cttp_server* srv = CTTP_NULL;
+  cttp_server* srv = nullptr;
   cttp_result opened = cttp_server_open(&srv, &cfg);
   if (opened != CTTP_OK) {
     fprintf(

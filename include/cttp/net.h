@@ -103,11 +103,11 @@ typedef struct cttp_transport {
  */
 [[nodiscard]] CTTP_API bool cttp_net_unwrap(cttp_socket* sock);
 
-enum CTTP_ENUM_SIZE {
+enum : size_t {
   CTTP_NET_SLICES = 32
 };
 
-typedef enum cttp_poll_events CTTP_ENUM_UINT {
+typedef enum cttp_poll_events : unsigned {
   CTTP_POLL_READ = 1 << 0, /**< Readable, or closed: the next recv reports which. */
   CTTP_POLL_WRITE = 1 << 1
 } cttp_poll_events;
@@ -121,7 +121,7 @@ typedef struct cttp_poll_fd {
 /**
  * @brief Most sockets a single cttp_net_poll call accepts.
  */
-enum CTTP_ENUM_SIZE {
+enum : size_t {
   CTTP_POLL_MAX = 512
 };
 
@@ -129,7 +129,7 @@ enum CTTP_ENUM_SIZE {
  * @brief Longest a poll sleeps while a body source is waiting: the source
  * resumes on its own thread, so no socket readiness would wake the loop.
  */
-enum CTTP_ENUM_INT {
+enum : int {
   CTTP_POLL_TICK_MS = 8
 };
 

@@ -13,16 +13,12 @@
 static int finished;
 static int failures;
 
-static void on_finish(void* user, cttp_call* c) {
-  (void)user;
-  (void)c;
+static void on_finish(void*, cttp_call*) {
   finished++;
 }
 
 static cttp_result
-resolve(void* ctx, cttp_str host, unsigned short port, cttp_ip* out, size_t cap, size_t* count) {
-  (void)ctx;
-  (void)host;
+resolve(void*, cttp_str, unsigned short port, cttp_ip* out, size_t cap, size_t* count) {
   if (cap == 0) return CTTP_ELIMIT;
   if (cttp_net_ip(CTTP_LIT("127.0.0.1"), port, &out[0]) != CTTP_OK) return CTTP_EINVAL;
   *count = 1;
@@ -52,11 +48,11 @@ int main(void) {
   cfg.abi_version = COMPAT_WORD;
 #endif
 
-  cttp_client* cli = CTTP_NULL;
+  cttp_client* cli = nullptr;
   cttp_result const opened = cttp_client_open(&cli, &cfg);
 #if COMPAT_WORD == 0
   check(opened == CTTP_EINVAL, "a caller with no version word was not refused");
-  check(cli == CTTP_NULL, "a refused caller received a client");
+  check(cli == nullptr, "a refused caller received a client");
   check(finished == 0, "a call finished without a client");
   (void)printf("compat: the pinned tag declares no version word, so the refusal is the promise\n");
   cttp_net_close(peer);
@@ -75,7 +71,7 @@ int main(void) {
   msg.head.target = CTTP_LIT("/");
   msg.head.authority = (cttp_str){authority, strlen(authority)};
 
-  cttp_call* call = CTTP_NULL;
+  cttp_call* call = nullptr;
   check(cttp_client_send(cli, &msg, &call) == CTTP_OK, "the call was not queued");
   for (int i = 0; i < 200 && finished == 0; i++) { (void)cttp_client_poll(cli, 5); }
   if (call) (void)cttp_call_cancel(call);

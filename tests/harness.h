@@ -51,16 +51,10 @@ bool harness_str_is(cttp_str s, char const* lit);
   )
 #define CHECK_RESULT(actual, expected) CHECK_U64((actual), (expected))
 
-#if defined(_MSC_VER) && !defined(__clang__)
-  #pragma section(".CRT$XCU", read)
-  #define HARNESS_CTOR(fn)                                              \
-    static void fn(void);                                               \
-    __declspec(allocate(".CRT$XCU")) static void (*ct_##fn)(void) = fn; \
-    static void fn(void)
-#elif defined(__clang__) || defined(__GNUC__)
+#if defined(__clang__) || defined(__GNUC__)
   #define HARNESS_CTOR(fn) __attribute__((constructor)) static void fn(void)
 #else
-  #error "no pre-main registration hook: build with clang, gcc or msvc"
+  #error "no pre-main registration hook: build with clang or gcc"
 #endif
 
 #define SUITE(name_) static struct cttp_suite g_suite = {.name = (name_)};

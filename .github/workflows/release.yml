@@ -264,12 +264,17 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 40
     env:
-      TOOLCHAIN: windows-x64-msvc
+      TOOLCHAIN: windows-x64-clang
     steps:
       - uses: actions/checkout@v7
       - name: toolchain
         shell: pwsh
         run: |
+          "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $v = (& clang --version | Select-Object -First 1)
+          if (-not ($v -match 'clang version (\d+)')) { throw "cannot read the clang version from: $v" }
+          if ([int]$matches[1] -lt 19) { throw "clang $($matches[1]) has no C23 constexpr; this archive needs 19 or newer" }
+
           function Find-OpenSsl {
             Get-ChildItem 'C:\Program Files', 'C:\Program Files (x86)' -Directory -Filter 'OpenSSL*' -ErrorAction SilentlyContinue |
               Where-Object {
@@ -293,7 +298,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $version = (Select-String -Path include/cttp/core.h -Pattern '^#define CTTP_VERSION_(MAJOR|MINOR|PATCH) (\d+)' |
             ForEach-Object { $_.Matches[0].Groups[2].Value }) -join '.'
-          xmake f -y --cttp_toolchain=msvc -m release
+          xmake f -y --cttp_toolchain=clang -m release
           if ($LASTEXITCODE -ne 0) { throw 'configure failed' }
           xmake -y
           if ($LASTEXITCODE -ne 0) { throw 'build failed' }
@@ -317,7 +322,7 @@ jobs:
           Get-Content "dist/$stage.zip.sha256"
       - uses: actions/upload-artifact@v7
         with:
-          name: artifact-windows-x64-msvc
+          name: artifact-windows-x64-clang
           path: dist
           retention-days: 30
 

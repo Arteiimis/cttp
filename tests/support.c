@@ -25,7 +25,7 @@ cttp_str sup_file_env(char const* name, char const* fallback) {
 cttp_str sup_file(char const* path) {
   if (!path) return CTTP_NIL;
   for (size_t i = 0; i < SUP_FILE_ENTRIES; i++) {
-    if (sup_files[i].path == CTTP_NULL) break;
+    if (sup_files[i].path == nullptr) break;
     if (strcmp(sup_files[i].path, path) == 0) return sup_files[i].text;
   }
   FILE* f = fopen(path, "rb");
@@ -47,7 +47,7 @@ cttp_str sup_file(char const* path) {
   data[got] = '\0';
   cttp_str text = {.data = data, .len = got};
   for (size_t i = 0; i < SUP_FILE_ENTRIES; i++) {
-    if (sup_files[i].path != CTTP_NULL) continue;
+    if (sup_files[i].path != nullptr) continue;
     sup_files[i].path = path;
     sup_files[i].text = text;
     break;
@@ -93,17 +93,17 @@ void sup_rng_seed(uint32_t seed) {
 uint32_t sup_rng(void) {
   if (!g_seeded) {
     g_seeded = true;
-#if defined(_MSC_VER)
-    char* copy = CTTP_NULL;
+#if defined(_WIN32)
+    char* copy = nullptr;
     size_t size = 0;
-    if (_dupenv_s(&copy, &size, "CTTP_TEST_SEED") == 0 && copy != CTTP_NULL) {
-      if (*copy != '\0') g_seed = (uint32_t)strtoul(copy, CTTP_NULL, 0);
+    if (_dupenv_s(&copy, &size, "CTTP_TEST_SEED") == 0 && copy != nullptr) {
+      if (*copy != '\0') g_seed = (uint32_t)strtoul(copy, nullptr, 0);
       free(copy);
     }
 #else
     // NOLINTNEXTLINE(concurrency-mt-unsafe): the seed is read once, before any thread exists
     char const* env = getenv("CTTP_TEST_SEED");
-    if (env != CTTP_NULL && *env != '\0') g_seed = (uint32_t)strtoul(env, CTTP_NULL, 0);
+    if (env != nullptr && *env != '\0') g_seed = (uint32_t)strtoul(env, nullptr, 0);
 #endif
   }
   uint32_t x = g_seed;
@@ -290,11 +290,11 @@ size_t sup_h2_block(
   if (!h2_encode_field(&w, CTTP_LIT(":method"), (cttp_str){method, strlen(method)})) return 0;
   if (!h2_encode_field(&w, CTTP_LIT(":scheme"), CTTP_LIT("http"))) return 0;
   if (!h2_encode_field(&w, CTTP_LIT(":path"), (cttp_str){path, strlen(path)})) return 0;
-  if (authority != CTTP_NULL) {
+  if (authority != nullptr) {
     cttp_str const field = {authority, strlen(authority)};
     if (!h2_encode_field(&w, CTTP_LIT(":authority"), field)) return 0;
   }
-  if (content_length != CTTP_NULL) {
+  if (content_length != nullptr) {
     cttp_str const field = {content_length, strlen(content_length)};
     if (!h2_encode_field(&w, CTTP_LIT("content-length"), field)) return 0;
   }

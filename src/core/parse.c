@@ -12,7 +12,7 @@ static uint64_t const SWAR_LOW20_ONES = 0x2020202020202020ULL;
 static uint64_t const SWAR_LOW21_ONES = 0x2121212121212121ULL;
 static uint64_t const SWAR_QMARK_ONES = 0x3F3F3F3F3F3F3F3FULL;
 
-#if CTTP_MSVC_C23 || (defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__))
+#if defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
 enum {
   CT_LITTLE_ENDIAN = 1
 };
@@ -22,42 +22,14 @@ enum {
 };
 #endif
 
-#if CTTP_MSVC_C23
-  #include <intrin.h>
-  #if defined(_M_X64) || defined(_M_IX86)
-inline static unsigned cttp_ctz64(uint64_t v) {
-  unsigned long i;
-  _BitScanForward64(&i, v);
-  return (unsigned)i;
-}
-  #else
-inline static unsigned cttp_ctz64(uint64_t v) {
-  unsigned n = 0;
-  while ((v & 1u) == 0) {
-    v >>= 1;
-    n++;
-  }
-  return n;
-}
-  #endif
-#else
 inline static unsigned cttp_ctz64(uint64_t v) {
   return (unsigned)__builtin_ctzll(v);
 }
-#endif
 
 #if CT_HAS_SSE2
-  #if CTTP_MSVC_C23
-inline static unsigned cttp_ctz32(uint32_t v) {
-  unsigned long i;
-  _BitScanForward(&i, v);
-  return (unsigned)i;
-}
-  #else
 inline static unsigned cttp_ctz32(uint32_t v) {
   return (unsigned)__builtin_ctz(v);
 }
-  #endif
 #endif
 
 struct framing {
@@ -134,7 +106,7 @@ static char const* scan_region(
       }
       if (rule != SCAN_VALUE || c != '\t') {
         *err = CTTP_EPROTO;
-        return CTTP_NULL;
+        return nullptr;
       }
       mask &= mask - 1;
     }
@@ -165,14 +137,14 @@ static char const* scan_region(
         }
         if (!is_field_content_char(d)) {
           *err = CTTP_EPROTO;
-          return CTTP_NULL;
+          return nullptr;
         }
       }
       i += 8;
       continue;
     }
     *err = CTTP_EPROTO;
-    return CTTP_NULL;
+    return nullptr;
   }
 
   for (; i < n; i++) {
@@ -183,11 +155,11 @@ static char const* scan_region(
     }
     if (!scan_byte_ok(rule, c)) {
       *err = CTTP_EPROTO;
-      return CTTP_NULL;
+      return nullptr;
     }
   }
   *err = CTTP_NEED_MORE;
-  return CTTP_NULL;
+  return nullptr;
 }
 static char const* find_byte(char const* p, size_t n, uint64_t want_ones) {
   size_t i = 0;
@@ -201,7 +173,7 @@ static char const* find_byte(char const* p, size_t n, uint64_t want_ones) {
   for (; i < n; i++) {
     if (p[i] == (char)(want_ones & 0xFF)) return p + i;
   }
-  return CTTP_NULL;
+  return nullptr;
 }
 
 static char const* find_cr(char const* p, char const* end, cttp_result* err) {
@@ -225,7 +197,7 @@ static char const* find_cr(char const* p, char const* end, cttp_result* err) {
     }
   }
   *err = CTTP_NEED_MORE;
-  return CTTP_NULL;
+  return nullptr;
 }
 
 static cttp_result parse_version(cttp_str version, unsigned* minor) {
@@ -617,7 +589,7 @@ static cttp_result pseudo_add(struct pseudo* st, cttp_str name, cttp_str value) 
     if (value.len == 0) return CTTP_EPROTO;
     return CTTP_OK;
   }
-  cttp_str* slot = CTTP_NULL;
+  cttp_str* slot = nullptr;
   if (cttp_eq(name, CTTP_LIT(":method"))) {
     slot = &st->method;
   } else if (cttp_eq(name, CTTP_LIT(":path"))) {

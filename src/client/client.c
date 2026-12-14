@@ -113,7 +113,7 @@ static cttp_str view(char const* data, size_t len) {
 
 static bool waits_for_verdict(cttp_client_config const* cfg, cttp_message const* msg) {
   if (!cfg->expect_continue) return false;
-  return msg->source.read != CTTP_NULL || msg->body.len > 0;
+  return msg->source.read != nullptr || msg->body.len > 0;
 }
 
 static bool expect_attach(cttp_client* cli, cttp_call* call) {
@@ -234,7 +234,7 @@ static void call_report(cttp_client* cli, cttp_call* call, cttp_result result) {
   call->done = true;
   call->result = result;
   if (cli->cfg.handler.on_finish) cli->cfg.handler.on_finish(cli->cfg.handler.user, call);
-  call->conn = CTTP_NULL;
+  call->conn = nullptr;
   free(call->body_copy);
   free(call->head_fields);
   free(call);
@@ -243,7 +243,7 @@ static void call_report(cttp_client* cli, cttp_call* call, cttp_result result) {
 static void call_finish(cttp_client* cli, cttp_call* call, cttp_result result) {
   if (!call || call->done) return;
   ct_conn* c = call->conn;
-  if (c) c->call = CTTP_NULL;
+  if (c) c->call = nullptr;
   call_report(cli, call, result);
   if (c) conn_done(cli, c, result == CTTP_OK && c->keep);
 }
@@ -252,7 +252,7 @@ static void conn_close(cttp_client* cli, ct_conn* c) {
   if (c->state == CT_CONN_FREE) return;
   c->gen = ++cli->generation;
   cttp_call* call = c->call;
-  c->call = CTTP_NULL;
+  c->call = nullptr;
   c->state = CT_CONN_FREE;
   if (c->sock.handle >= 0) cttp_net_close(c->sock);
   c->sock = (cttp_socket){.handle = -1};
@@ -272,7 +272,7 @@ static void conn_close(cttp_client* cli, ct_conn* c) {
 static void conn_fail(cttp_client* cli, ct_conn* c, cttp_result result) {
   cttp_call* call = c->call;
   if (call) {
-    c->call = CTTP_NULL;
+    c->call = nullptr;
     call_finish(cli, call, result);
     if (c->state == CT_CONN_FREE) return;
   }
@@ -280,7 +280,7 @@ static void conn_fail(cttp_client* cli, ct_conn* c, cttp_result result) {
 }
 
 static ct_conn* conn_alloc(cttp_client* cli) {
-  if (cli->nconns >= cli->max_conns) return CTTP_NULL;
+  if (cli->nconns >= cli->max_conns) return nullptr;
   for (size_t i = 0; i < cli->max_conns; i++) {
     ct_conn* c = &cli->conns[i];
     if (c->state != CT_CONN_FREE) continue;
@@ -306,7 +306,7 @@ static ct_conn* conn_alloc(cttp_client* cli) {
     cli->nconns++;
     return c;
   }
-  return CTTP_NULL;
+  return nullptr;
 }
 
 static ct_conn* idle_match(cttp_client* cli, cttp_call* call) {
@@ -318,7 +318,7 @@ static ct_conn* idle_match(cttp_client* cli, cttp_call* call) {
     if (!cttp_eq_ci(view(c->host, c->host_len), view(call->host, call->host_len))) continue;
     return c;
   }
-  return CTTP_NULL;
+  return nullptr;
 }
 
 static void bind_call(cttp_client* cli, ct_conn* c, cttp_call* call, bool reused) {
@@ -374,7 +374,7 @@ static void service(cttp_client* cli) {
 }
 
 static bool replayable(cttp_call const* call) {
-  return call->msg.source.read == CTTP_NULL;
+  return call->msg.source.read == nullptr;
 }
 
 static bool can_retry(ct_conn const* c, cttp_call const* call) {
@@ -388,8 +388,8 @@ static bool conn_error(cttp_client* cli, ct_conn* c, cttp_result r) {
   if (call && can_retry(c, call)) {
     call->retried = true;
     call->flushed = false;
-    call->conn = CTTP_NULL;
-    c->call = CTTP_NULL;
+    call->conn = nullptr;
+    c->call = nullptr;
     c->reused = false;
     if (!queue_push(cli, call)) call_finish(cli, call, CTTP_ELIMIT);
     conn_close(cli, c);
@@ -458,8 +458,7 @@ static bool conn_read(cttp_client* cli, ct_conn* c) {
   return conn_error(cli, c, r);
 }
 
-static bool request_body(cttp_client* cli, ct_conn* c) {
-  (void)cli;
+static bool request_body(cttp_client*, ct_conn* c) {
   cttp_call* call = c->call;
   cttp_str body = call->body_copy ? view(call->body_copy, call->msg.body.len) : call->msg.body;
   while (c->body_pos < body.len && c->out_len < c->out_cap) {
@@ -557,7 +556,7 @@ static bool conn_fill_request(cttp_client* cli, ct_conn* c) {
   if (!c->head_written) {
     cttp_head h = call->msg.head;
     h.status = 0;
-    h.len = call->msg.source.read != CTTP_NULL ? CTTP_LEN_NONE : (uint64_t)call->msg.body.len;
+    h.len = call->msg.source.read != nullptr ? CTTP_LEN_NONE : (uint64_t)call->msg.body.len;
     cttp_writer w;
     cttp_writer_init(&w, c->out, c->out_cap);
     if (!cttp_head_put(&w, &h)) {
@@ -570,7 +569,7 @@ static bool conn_fill_request(cttp_client* cli, ct_conn* c) {
   }
   if (c->awaiting_continue) return true;
   if (c->request_done) return true;
-  if (call->msg.source.read != CTTP_NULL) return request_source(cli, c);
+  if (call->msg.source.read != nullptr) return request_source(cli, c);
   return request_body(cli, c);
 }
 
@@ -753,7 +752,7 @@ static bool tunnel_request(cttp_client* cli, ct_conn* c) {
   cttp_call* call = c->call;
   char target[300];
   size_t n = 0;
-  bool bare = call->host_len > 0 && memchr(call->host, ':', call->host_len) == CTTP_NULL;
+  bool bare = call->host_len > 0 && memchr(call->host, ':', call->host_len) == nullptr;
   if (bare) {
     memcpy(target, call->host, call->host_len);
     n = call->host_len;
@@ -771,7 +770,7 @@ static bool tunnel_request(cttp_client* cli, ct_conn* c) {
     .method = CTTP_M_CONNECT,
     .target = view(target, n),
     .authority = view(target, n),
-    .fields = cli->proxy_auth_len > 0 ? &auth : CTTP_NULL,
+    .fields = cli->proxy_auth_len > 0 ? &auth : nullptr,
     .field_count = cli->proxy_auth_len > 0 ? 1 : 0,
   };
   cttp_writer w;
@@ -1042,7 +1041,7 @@ bool cttp_client_poll(cttp_client* cli, int timeout_ms) {
 
 cttp_result cttp_client_send(cttp_client* cli, cttp_message const* msg, cttp_call** out) {
   if (!cli || !msg || !out) return CTTP_EINVAL;
-  *out = CTTP_NULL;
+  *out = nullptr;
   if (msg->head.status != 0) return CTTP_EINVAL;
   if (!cli->cfg.resolve.lookup) return CTTP_EINVAL;
 
@@ -1119,13 +1118,13 @@ cttp_result cttp_call_result(cttp_call const* call) {
 }
 
 cttp_res const* cttp_call_res(cttp_call const* call) {
-  if (!call || !call->conn) return CTTP_NULL;
-  if (call->conn->res.status == 0) return CTTP_NULL;
+  if (!call || !call->conn) return nullptr;
+  if (call->conn->res.status == 0) return nullptr;
   return &call->conn->res;
 }
 
 void* cttp_call_user(cttp_call const* call) {
-  return call ? call->user : CTTP_NULL;
+  return call ? call->user : nullptr;
 }
 
 void cttp_call_set_user(cttp_call* call, void* user) {
@@ -1165,7 +1164,7 @@ static void client_defaults(cttp_client_config* cfg) {
 
 cttp_result cttp_client_open(cttp_client** out, cttp_client_config const* cfg) {
   if (!out || !cfg) return CTTP_EINVAL;
-  *out = CTTP_NULL;
+  *out = nullptr;
   if (cfg->abi_version == 0 || cfg->abi_version > CTTP_ABI_VERSION) return CTTP_EINVAL;
   if (!cfg->handler.on_finish || !cfg->resolve.lookup) return CTTP_EINVAL;
 

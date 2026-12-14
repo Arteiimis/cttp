@@ -10,23 +10,17 @@ typedef char const* (*input_fn)(size_t* len);
 static int g_fields;
 static int g_body;
 
-static int on_field(llhttp_t* parser, char const* at, size_t len) {
-  (void)parser;
-  (void)at;
+static int on_field(llhttp_t*, char const*, size_t len) {
   g_fields += (int)len;
   return 0;
 }
 
-static int on_value(llhttp_t* parser, char const* at, size_t len) {
-  (void)parser;
-  (void)at;
+static int on_value(llhttp_t*, char const*, size_t len) {
   g_fields += (int)len;
   return 0;
 }
 
-static int on_body(llhttp_t* parser, char const* at, size_t len) {
-  (void)parser;
-  (void)at;
+static int on_body(llhttp_t*, char const*, size_t len) {
   g_body += (int)len;
   return 0;
 }

@@ -53,7 +53,7 @@ static void app_open(void* user, cttp_conn* c) {
   struct app* app = user;
   if (!g_check_stream) return;
   CHECK(cttp_conn_proto(c) == CTTP_PROTO_H1);
-  CHECK(cttp_conn_user(c) == CTTP_NULL);
+  CHECK(cttp_conn_user(c) == nullptr);
   cttp_conn_set_user(c, app);
   CHECK(cttp_conn_user(c) == app);
 }
@@ -81,8 +81,7 @@ enum {
 
 static size_t g_stream_left;
 
-static cttp_result stream_read(void* ctx, char* dst, size_t cap, size_t* written) {
-  (void)ctx;
+static cttp_result stream_read(void*, char* dst, size_t cap, size_t* written) {
   size_t n = g_stream_left < cap ? g_stream_left : cap;
   memset(dst, 's', n);
   g_stream_left -= n;
@@ -92,8 +91,7 @@ static cttp_result stream_read(void* ctx, char* dst, size_t cap, size_t* written
 
 static unsigned g_wait_stage;
 
-static cttp_result wait_read(void* ctx, char* dst, size_t cap, size_t* written) {
-  (void)ctx;
+static cttp_result wait_read(void*, char* dst, size_t cap, size_t* written) {
   *written = 0;
   unsigned stage = g_wait_stage++;
   if (stage < 2) return CTTP_OK;
@@ -105,10 +103,7 @@ static cttp_result wait_read(void* ctx, char* dst, size_t cap, size_t* written) 
   return CTTP_OK;
 }
 
-static cttp_result fail_read(void* ctx, char* dst, size_t cap, size_t* written) {
-  (void)ctx;
-  (void)dst;
-  (void)cap;
+static cttp_result fail_read(void*, char*, size_t, size_t* written) {
   *written = 0;
   return CTTP_EPROTO;
 }
@@ -119,13 +114,13 @@ static void app_request(void* user, cttp_stream* s) {
   g_last_stream_id = cttp_stream_id(s);
   app->body_bytes = 0;
   app->alias_target = req->target.data;
-  app->alias_body = CTTP_NULL;
+  app->alias_body = nullptr;
   app->alias_len = 0;
 
   if (g_check_stream) {
     CHECK(cttp_stream_id(s) == 0);
     CHECK(cttp_stream_proto(s) == CTTP_PROTO_H1);
-    CHECK(cttp_stream_user(s) == CTTP_NULL);
+    CHECK(cttp_stream_user(s) == nullptr);
     cttp_stream_set_user(s, app);
     CHECK(cttp_stream_user(s) == app);
     size_t space = cttp_stream_space(s);
@@ -192,7 +187,7 @@ static void app_request(void* user, cttp_stream* s) {
     cttp_message r = {
       .head =
         {.status = 200, .content_type = CTTP_LIT("application/octet-stream"), .len = CTTP_LEN_NONE},
-      .source = {.ctx = CTTP_NULL, .read = stream_read},
+      .source = {.ctx = nullptr, .read = stream_read},
     };
     (void)cttp_stream_reply(s, &r);
     return;
@@ -202,7 +197,7 @@ static void app_request(void* user, cttp_stream* s) {
     cttp_message r = {
       .head =
         {.status = 200, .content_type = CTTP_LIT("application/octet-stream"), .len = CTTP_LEN_NONE},
-      .source = {.ctx = CTTP_NULL, .read = wait_read},
+      .source = {.ctx = nullptr, .read = wait_read},
     };
     (void)cttp_stream_reply(s, &r);
     return;
@@ -210,7 +205,7 @@ static void app_request(void* user, cttp_stream* s) {
   if (cttp_eq(req->path, CTTP_LIT("/fail"))) {
     cttp_message r = {
       .head = {.status = 200, .len = CTTP_LEN_NONE},
-      .source = {.ctx = CTTP_NULL, .read = fail_read},
+      .source = {.ctx = nullptr, .read = fail_read},
     };
     (void)cttp_stream_reply(s, &r);
     return;
@@ -279,8 +274,8 @@ static cttp_server* start_server(cttp_server_config cfg) {
     .on_finish = app_finish,
     .on_close = app_close,
   };
-  cttp_server* srv = CTTP_NULL;
-  if (cttp_server_open(&srv, &cfg) != CTTP_OK) return CTTP_NULL;
+  cttp_server* srv = nullptr;
+  if (cttp_server_open(&srv, &cfg) != CTTP_OK) return nullptr;
   return srv;
 }
 
@@ -304,7 +299,7 @@ static void send_may_close(cttp_server* srv, sup_client* cl, char const* data, s
 }
 TEST(get, "server,net") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != CTTP_NULL);
+  CHECK(srv != nullptr);
   if (!srv) return;
 
   sup_client cl;
@@ -333,7 +328,7 @@ TEST(get, "server,net") {
 TEST(finish_and_extra, "server,net") {
   memset(&g_app, 0, sizeof g_app);
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != CTTP_NULL);
+  CHECK(srv != nullptr);
   if (!srv) return;
 
   sup_client cl;
@@ -359,7 +354,7 @@ TEST(finish_and_extra, "server,net") {
 
 TEST(pipelined, "server,net") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != CTTP_NULL);
+  CHECK(srv != nullptr);
   if (!srv) return;
 
   sup_client cl;
@@ -380,7 +375,7 @@ TEST(pipelined, "server,net") {
 
 TEST(post_body, "server,net") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != CTTP_NULL);
+  CHECK(srv != nullptr);
   if (!srv) return;
 
   sup_client cl;
@@ -398,7 +393,7 @@ TEST(post_body, "server,net") {
 
 TEST(chunked_body, "server,net") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != CTTP_NULL);
+  CHECK(srv != nullptr);
   if (!srv) return;
 
   sup_client cl;
@@ -420,7 +415,7 @@ TEST(chunked_body, "server,net") {
 
 TEST(chunked_keep_alive, "server,net") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != CTTP_NULL);
+  CHECK(srv != nullptr);
   if (!srv) return;
 
   sup_client cl;
@@ -448,7 +443,7 @@ TEST(chunked_keep_alive, "server,net") {
 
 TEST(continue, "server,net") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != CTTP_NULL);
+  CHECK(srv != nullptr);
   if (!srv) return;
 
   sup_client cl;
@@ -472,7 +467,7 @@ TEST(continue, "server,net") {
 
 TEST(head_request, "server,net") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != CTTP_NULL);
+  CHECK(srv != nullptr);
   if (!srv) return;
 
   sup_client cl;
@@ -498,7 +493,7 @@ TEST(stream_source, "server,net,slow") {
   cfg.read_ms = 5000;
   cfg.idle_ms = 5000;
   cttp_server* srv = start_server(cfg);
-  CHECK(srv != CTTP_NULL);
+  CHECK(srv != nullptr);
   if (!srv) return;
 
   sup_client cl;
@@ -569,7 +564,7 @@ TEST(source_waiting, "server,net") {
   cttp_server_config cfg = test_cfg();
   cfg.read_ms = 5000;
   cttp_server* srv = start_server(cfg);
-  CHECK(srv != CTTP_NULL);
+  CHECK(srv != nullptr);
   if (!srv) return;
 
   sup_client cl;
@@ -591,7 +586,7 @@ TEST(source_failure, "server,net") {
   cttp_server_config cfg = test_cfg();
   cfg.read_ms = 5000;
   cttp_server* srv = start_server(cfg);
-  CHECK(srv != CTTP_NULL);
+  CHECK(srv != nullptr);
   if (!srv) return;
 
   sup_client cl;
@@ -606,7 +601,7 @@ TEST(source_failure, "server,net") {
 
 TEST(reply_length_mismatch, "server,net") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != CTTP_NULL);
+  CHECK(srv != nullptr);
   if (!srv) return;
 
   sup_client cl;
@@ -624,7 +619,7 @@ TEST(reply_length_mismatch, "server,net") {
 
 TEST(not_found, "server,net") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != CTTP_NULL);
+  CHECK(srv != nullptr);
   if (!srv) return;
 
   sup_client cl;
@@ -640,7 +635,7 @@ TEST(not_found, "server,net") {
 
 TEST(body_aliases_buffer, "server,net") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != CTTP_NULL);
+  CHECK(srv != nullptr);
   if (!srv) return;
 
   char const* prefix = "POST /alias HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\n\r\n";
@@ -652,7 +647,7 @@ TEST(body_aliases_buffer, "server,net") {
   CHECK(client_next(srv, &cl, &r));
   CHECK(r.status == 200);
   CHECK(g_app.alias_len == 5);
-  CHECK(g_app.alias_body != CTTP_NULL);
+  CHECK(g_app.alias_body != nullptr);
   CHECK(g_app.alias_body == g_app.alias_target + (strlen(prefix) - strlen("POST ")));
 
   sup_close(&cl);
@@ -661,7 +656,7 @@ TEST(body_aliases_buffer, "server,net") {
 
 TEST(no_response_is_500, "server,net") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != CTTP_NULL);
+  CHECK(srv != nullptr);
   if (!srv) return;
 
   sup_client cl;
@@ -677,7 +672,7 @@ TEST(no_response_is_500, "server,net") {
 
 TEST(missing_host, "server,net") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != CTTP_NULL);
+  CHECK(srv != nullptr);
   if (!srv) return;
 
   sup_client cl;
@@ -694,7 +689,7 @@ TEST(missing_host, "server,net") {
 
 TEST(http10, "server,net") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != CTTP_NULL);
+  CHECK(srv != nullptr);
   if (!srv) return;
 
   sup_client cl;
@@ -712,7 +707,7 @@ TEST(http10, "server,net") {
 
 TEST(bad_version, "server,net") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != CTTP_NULL);
+  CHECK(srv != nullptr);
   if (!srv) return;
 
   sup_client cl;
@@ -728,7 +723,7 @@ TEST(bad_version, "server,net") {
 
 TEST(oversized_head, "server,net") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != CTTP_NULL);
+  CHECK(srv != nullptr);
   if (!srv) return;
 
   char big[20000];
@@ -755,7 +750,7 @@ TEST(oversized_head, "server,net") {
 
 TEST(body_limit, "server,net") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != CTTP_NULL);
+  CHECK(srv != nullptr);
   if (!srv) return;
 
   char big[4096];
@@ -783,7 +778,7 @@ TEST(body_limit, "server,net") {
 
 TEST(unsupported_coding, "server,net") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != CTTP_NULL);
+  CHECK(srv != nullptr);
   if (!srv) return;
 
   sup_client cl;
@@ -806,7 +801,7 @@ TEST(slow_reader, "server,net,slow") {
   cfg.read_ms = 5000;
   cfg.idle_ms = 5000;
   cttp_server* srv = start_server(cfg);
-  CHECK(srv != CTTP_NULL);
+  CHECK(srv != nullptr);
   if (!srv) return;
 
   sup_client cl;
@@ -889,7 +884,7 @@ TEST(slow_reader, "server,net,slow") {
 
 TEST(idle_timeout, "server,net,slow") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != CTTP_NULL);
+  CHECK(srv != nullptr);
   if (!srv) return;
 
   sup_client cl;
@@ -906,7 +901,7 @@ TEST(busy, "server,net") {
   cttp_server_config cfg = test_cfg();
   cfg.max_conns = 1;
   cttp_server* srv = start_server(cfg);
-  CHECK(srv != CTTP_NULL);
+  CHECK(srv != nullptr);
   if (!srv) return;
 
   sup_client a;
@@ -984,7 +979,7 @@ static bool h2_open(cttp_server* srv, sup_client* cl) {
   char preface[32];
   strcpy(preface, "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n");
   if (!sup_send(srv, cl, preface, 24)) return false;
-  return h2_write_frame(srv, cl, CTTP_H2_SETTINGS, 0, 0, CTTP_NULL, 0);
+  return h2_write_frame(srv, cl, CTTP_H2_SETTINGS, 0, 0, nullptr, 0);
 }
 
 static uint32_t be32(char const* p) {
@@ -1006,8 +1001,8 @@ static bool h2_expect_ctl(
     if (!h2_frame(srv, cl, &f)) return false;
     if (f.type == CTTP_H2_SETTINGS) {
       bool const acknowledged = (f.flags & CTTP_H2_FLAG_ACK) != 0;
-      bool const ack_sent = acknowledged
-        || h2_write_frame(srv, cl, CTTP_H2_SETTINGS, CTTP_H2_FLAG_ACK, 0, CTTP_NULL, 0);
+      bool const ack_sent =
+        acknowledged || h2_write_frame(srv, cl, CTTP_H2_SETTINGS, CTTP_H2_FLAG_ACK, 0, nullptr, 0);
       if (!ack_sent) return false;
       continue;
     }
@@ -1028,8 +1023,8 @@ static bool h2_reply(cttp_server* srv, sup_client* cl, uint32_t want_stream, str
     if (!h2_frame(srv, cl, &f)) return false;
     if (f.type == CTTP_H2_SETTINGS) {
       bool const acknowledged = (f.flags & CTTP_H2_FLAG_ACK) != 0;
-      bool const ack_sent = acknowledged
-        || h2_write_frame(srv, cl, CTTP_H2_SETTINGS, CTTP_H2_FLAG_ACK, 0, CTTP_NULL, 0);
+      bool const ack_sent =
+        acknowledged || h2_write_frame(srv, cl, CTTP_H2_SETTINGS, CTTP_H2_FLAG_ACK, 0, nullptr, 0);
       if (!ack_sent) return false;
       continue;
     }
@@ -1081,7 +1076,7 @@ TEST(http2, "server,net,slow") {
   cfg.max_streams = 2;
   cfg.max_header = 512;
   cttp_server* srv = start_server(cfg);
-  CHECK(srv != CTTP_NULL);
+  CHECK(srv != nullptr);
   if (!srv) return;
 
   sup_client cl;
@@ -1090,7 +1085,7 @@ TEST(http2, "server,net,slow") {
   CHECK(cttp_server_conns(srv) == 1);
 
   char block[256];
-  size_t block_len = h2_request_block(block, sizeof block, "GET", "/text", CTTP_NULL);
+  size_t block_len = h2_request_block(block, sizeof block, "GET", "/text", nullptr);
   CHECK(h2_write_frame(
     srv,
     &cl,
@@ -1100,7 +1095,7 @@ TEST(http2, "server,net,slow") {
     block,
     block_len
   ));
-  block_len = h2_request_block(block, sizeof block, "GET", "/big", CTTP_NULL);
+  block_len = h2_request_block(block, sizeof block, "GET", "/big", nullptr);
   CHECK(h2_write_frame(
     srv,
     &cl,
@@ -1128,7 +1123,7 @@ TEST(http2, "server,net,slow") {
   CHECK(r.status == 200);
   CHECK(r.body_len == 5 && memcmp(r.body, "hello", 5) == 0);
 
-  block_len = h2_request_block(block, sizeof block, "GET", "/nope", CTTP_NULL);
+  block_len = h2_request_block(block, sizeof block, "GET", "/nope", nullptr);
   CHECK(h2_write_frame(
     srv,
     &cl,
@@ -1141,7 +1136,7 @@ TEST(http2, "server,net,slow") {
   CHECK(h2_reply(srv, &cl, 7, &r));
   CHECK(r.status == 404);
 
-  block_len = h2_request_block(block, sizeof block, "GET", "/text-copy", CTTP_NULL);
+  block_len = h2_request_block(block, sizeof block, "GET", "/text-copy", nullptr);
   CHECK(h2_write_frame(
     srv,
     &cl,
@@ -1156,7 +1151,7 @@ TEST(http2, "server,net,slow") {
   CHECK(r.end);
   CHECK(r.body_len == 9 && memcmp(r.body, "copied 42", 9) == 0);
 
-  block_len = h2_request_block(block, sizeof block, "GET", "/extra", CTTP_NULL);
+  block_len = h2_request_block(block, sizeof block, "GET", "/extra", nullptr);
   CHECK(h2_write_frame(
     srv,
     &cl,
@@ -1184,7 +1179,7 @@ TEST(http2, "server,net,slow") {
   CHECK(r.status == 200 && r.body_len == 7);
 
   static char big_block[1024];
-  block_len = h2_request_block(big_block, sizeof big_block, "GET", "/text", CTTP_NULL);
+  block_len = h2_request_block(big_block, sizeof big_block, "GET", "/text", nullptr);
   static char pad[600];
   cttp_writer big;
   cttp_writer_init(&big, big_block + block_len, sizeof big_block - block_len);
@@ -1204,7 +1199,7 @@ TEST(stream_state, "server,net") {
   memset(&g_app, 0, sizeof g_app);
   g_check_stream = true;
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != CTTP_NULL);
+  CHECK(srv != nullptr);
   if (!srv) {
     g_check_stream = false;
     return;
@@ -1232,7 +1227,7 @@ TEST(framing_errors, "server,net") {
   sup_reply r;
 
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != CTTP_NULL);
+  CHECK(srv != nullptr);
   if (!srv) return;
   sup_client cl;
   CHECK(sup_connect(srv, &cl));
@@ -1245,7 +1240,7 @@ TEST(framing_errors, "server,net") {
   cttp_server_close(srv);
 
   srv = start_server(test_cfg());
-  CHECK(srv != CTTP_NULL);
+  CHECK(srv != nullptr);
   if (!srv) return;
   CHECK(sup_connect(srv, &cl));
   CHECK(SEND(
@@ -1259,7 +1254,7 @@ TEST(framing_errors, "server,net") {
   cttp_server_close(srv);
 
   srv = start_server(test_cfg());
-  CHECK(srv != CTTP_NULL);
+  CHECK(srv != nullptr);
   if (!srv) return;
   CHECK(sup_connect(srv, &cl));
   CHECK(SEND(srv, &cl, "POST /echo HTTP/1.1\r\nHost: h\r\nContent-Length: 100000\r\n\r\n"));
@@ -1269,7 +1264,7 @@ TEST(framing_errors, "server,net") {
   cttp_server_close(srv);
 
   srv = start_server(test_cfg());
-  CHECK(srv != CTTP_NULL);
+  CHECK(srv != nullptr);
   if (!srv) return;
   CHECK(sup_connect(srv, &cl));
   CHECK(SEND(srv, &cl, "POST /echo HTTP/1.1\r\nHost: h\r\nContent-Length: 2049\r\n\r\n"));
@@ -1279,7 +1274,7 @@ TEST(framing_errors, "server,net") {
   cttp_server_close(srv);
 
   srv = start_server(test_cfg());
-  CHECK(srv != CTTP_NULL);
+  CHECK(srv != nullptr);
   if (!srv) return;
   CHECK(sup_connect(srv, &cl));
   CHECK(SEND(srv, &cl, "POST /nothing HTTP/1.1\r\nHost: h\r\nContent-Length: 2\r\n\r\nhi"));
@@ -1293,7 +1288,7 @@ TEST(copy_rollback, "server,net") {
   cttp_server_config cfg = test_cfg();
   cfg.out_cap = 512;
   cttp_server* srv = start_server(cfg);
-  CHECK(srv != CTTP_NULL);
+  CHECK(srv != nullptr);
   if (!srv) return;
 
   sup_client cl;
@@ -1311,7 +1306,7 @@ TEST(copy_rollback, "server,net") {
 
 TEST(pipeline_batch, "server,net") {
   cttp_server* srv = start_server(test_cfg());
-  CHECK(srv != CTTP_NULL);
+  CHECK(srv != nullptr);
   if (!srv) return;
 
   char const one[] = "GET /text HTTP/1.1\r\nHost: h\r\n\r\n";
@@ -1344,7 +1339,7 @@ TEST(h2c_h1, "server,net") {
   cttp_server_config cfg = test_cfg();
   cfg.http2 = true;
   cttp_server* srv = start_server(cfg);
-  CHECK(srv != CTTP_NULL);
+  CHECK(srv != nullptr);
   if (!srv) return;
 
   sup_client cl;
@@ -1360,7 +1355,7 @@ TEST(h2c_h1, "server,net") {
   CHECK(h2_open(srv, &h2));
   CHECK(cttp_server_poll(srv, 20));
   char block[256];
-  size_t block_len = h2_request_block(block, sizeof block, "GET", "/text", CTTP_NULL);
+  size_t block_len = h2_request_block(block, sizeof block, "GET", "/text", nullptr);
   CHECK(h2_write_frame(
     srv,
     &h2,
@@ -1383,17 +1378,17 @@ TEST(h2c_h1, "server,net") {
 TEST(abi_version, "server,net") {
   cttp_server_config cfg = test_cfg();
   cttp_server* srv = start_server(cfg);
-  CHECK(srv != CTTP_NULL);
+  CHECK(srv != nullptr);
   if (srv) cttp_server_close(srv);
 
-  cttp_server* refused = CTTP_NULL;
+  cttp_server* refused = nullptr;
   cfg.abi_version = 0;
   CHECK_RESULT(cttp_server_open(&refused, &cfg), CTTP_EINVAL);
-  CHECK(refused == CTTP_NULL);
+  CHECK(refused == nullptr);
 
   cfg.abi_version = CTTP_ABI_VERSION + 1;
   CHECK_RESULT(cttp_server_open(&refused, &cfg), CTTP_EINVAL);
-  CHECK(refused == CTTP_NULL);
+  CHECK(refused == nullptr);
 }
 
 static void suite_setup(void) {

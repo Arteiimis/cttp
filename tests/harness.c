@@ -115,7 +115,7 @@ int harness_report(void) {
 
 bool harness_str_is(cttp_str s, char const* lit) {
   size_t n = strlen(lit);
-  return s.len == n && (n == 0 || (s.data != CTTP_NULL && memcmp(s.data, lit, n) == 0));
+  return s.len == n && (n == 0 || (s.data != nullptr && memcmp(s.data, lit, n) == 0));
 }
 
 void harness_register(struct cttp_test* t) {
@@ -132,7 +132,7 @@ static bool tag_mask(char const* list, unsigned* out) {
   char const* at = list;
   for (;;) {
     char const* comma = strchr(at, ',');
-    size_t len = comma != CTTP_NULL ? (size_t)(comma - at) : strlen(at);
+    size_t len = comma != nullptr ? (size_t)(comma - at) : strlen(at);
     size_t tag = 0;
     while (tag < TAG_COUNT && !tag_is(tag, at, len)) tag++;
     if (tag == TAG_COUNT) {
@@ -142,7 +142,7 @@ static bool tag_mask(char const* list, unsigned* out) {
       return false;
     }
     mask |= (unsigned)1 << tag;
-    if (comma == CTTP_NULL) break;
+    if (comma == nullptr) break;
     at = comma + 1;
   }
   *out = mask;
@@ -180,7 +180,7 @@ static void list_tags(void) {
 }
 
 static int prepare(void) {
-  for (struct cttp_test* t = g_head; t != CTTP_NULL; t = t->next) {
+  for (struct cttp_test* t = g_head; t != nullptr; t = t->next) {
     if (g_count == HARNESS_TESTS) {
       fprintf(stderr, "tests: more than %d tests registered\n", HARNESS_TESTS);
       return 2;
@@ -246,7 +246,7 @@ static bool flag_value(char const* arg, char const* flag, char const** value) {
     return true;
   }
   if (arg[len] == '\0') {
-    *value = CTTP_NULL;
+    *value = nullptr;
     return true;
   }
   return false;
@@ -254,18 +254,18 @@ static bool flag_value(char const* arg, char const* flag, char const** value) {
 
 static bool take_value(int* i, int argc, char* argv[], char const* value, char const** out) {
   char const* v = value;
-  if (v == CTTP_NULL) {
+  if (v == nullptr) {
     if (*i + 1 >= argc) return false;
     *i += 1;
     v = argv[*i];
   }
-  if (v == CTTP_NULL || *v == '\0') return false;
+  if (v == nullptr || *v == '\0') return false;
   *out = v;
   return true;
 }
 
 static bool number(char const* text, long* out) {
-  char* end = CTTP_NULL;
+  char* end = nullptr;
   errno = 0;
   long value = strtol(text, &end, 10);
   if (errno == ERANGE) return false;
@@ -275,7 +275,7 @@ static bool number(char const* text, long* out) {
 }
 
 static bool take_repeat(int* i, int argc, char* argv[], char const* value, long* out) {
-  char const* text = CTTP_NULL;
+  char const* text = nullptr;
   if (!take_value(i, argc, argv, value, &text)) return false;
   if (!number(text, out)) return false;
   return *out >= 1 && *out <= 1000;
@@ -284,8 +284,8 @@ static bool take_repeat(int* i, int argc, char* argv[], char const* value, long*
 static int parse(int argc, char* argv[], struct selection* sel) {
   sel->repeat = 1;
   for (int i = 1; i < argc; i++) {
-    char const* value = CTTP_NULL;
-    char const* taken = CTTP_NULL;
+    char const* value = nullptr;
+    char const* taken = nullptr;
     if (flag_value(argv[i], "--tag", &value)) {
       if (!take_value(&i, argc, argv, value, &taken)) {
         usage(stderr);
@@ -360,7 +360,7 @@ static int parse(int argc, char* argv[], struct selection* sel) {
 static bool selects(struct selection const* sel, size_t at, char const* full) {
   if (sel->want_given && (g_masks[at] & sel->want) == 0) return false;
   if (sel->not_given && (g_masks[at] & sel->not_want) != 0) return false;
-  if (sel->name != CTTP_NULL && strstr(full, sel->name) == CTTP_NULL) return false;
+  if (sel->name != nullptr && strstr(full, sel->name) == nullptr) return false;
   return true;
 }
 
@@ -382,7 +382,7 @@ int harness_run(int argc, char* argv[]) {
   char full[HARNESS_NAME];
   int selected = 0;
   for (int pass = 0; pass < sel.repeat; pass++) {
-    struct cttp_suite const* open = CTTP_NULL;
+    struct cttp_suite const* open = nullptr;
     for (size_t i = 0; i < g_count; i++) {
       struct cttp_test const* t = g_order[i];
       int n = snprintf(full, sizeof full, "%s/%s", t->suite->name, t->name);
@@ -403,14 +403,14 @@ int harness_run(int argc, char* argv[]) {
         continue;
       }
       if (open != t->suite) {
-        if (open != CTTP_NULL && open->teardown != CTTP_NULL) open->teardown();
+        if (open != nullptr && open->teardown != nullptr) open->teardown();
         open = t->suite;
-        if (open->setup != CTTP_NULL) open->setup();
+        if (open->setup != nullptr) open->setup();
       }
       harness_case(full);
       t->fn();
     }
-    if (open != CTTP_NULL && open->teardown != CTTP_NULL) open->teardown();
+    if (open != nullptr && open->teardown != nullptr) open->teardown();
   }
 
   if (selected == 0) {

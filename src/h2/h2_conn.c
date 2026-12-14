@@ -162,7 +162,7 @@ static bool queue_ctl(cttp_h2_conn* c, cttp_h2_ctl const* ctl) {
   cttp_writer w = out_writer(c);
   size_t start = c->out_len;
   if (!cttp_h2_put_ctl(&w, ctl)) return false;
-  return out_commit(c, start, cttp_writer_len(&w), CTTP_NULL, CTTP_NIL, false);
+  return out_commit(c, start, cttp_writer_len(&w), nullptr, CTTP_NIL, false);
 }
 
 static bool queue_settings_ack(cttp_h2_conn* c) {
@@ -201,7 +201,7 @@ static cttp_h2_stream* stream_find(cttp_h2_conn* c, uint32_t id) {
     cttp_h2_stream* s = &c->streams[i];
     if (s->id == id && s->state != CTTP_H2_ST_IDLE) return s;
   }
-  return CTTP_NULL;
+  return nullptr;
 }
 
 static cttp_header* stream_fields(cttp_h2_conn* c, cttp_h2_stream* s) {
@@ -228,7 +228,7 @@ static cttp_h2_stream* stream_open(cttp_h2_conn* c, uint32_t id) {
     s->req.field_cap = c->field_cap;
     return s;
   }
-  return CTTP_NULL;
+  return nullptr;
 }
 
 static void stream_finish(cttp_h2_conn* c, cttp_h2_stream* s) {
@@ -257,7 +257,7 @@ static void stream_close(cttp_h2_conn* c, cttp_h2_stream* s) {
   stream_finish(c, s);
   for (size_t i = 0; i < c->out_count; i++) {
     if (c->outq[i].stream == s) {
-      c->outq[i].stream = CTTP_NULL;
+      c->outq[i].stream = nullptr;
       c->outq[i].end = false;
     }
   }
@@ -486,7 +486,7 @@ h2_reply_shape(cttp_h2_conn* c, cttp_h2_stream* s, cttp_message const* r, struct
   if (c->out_count == OUT_SLOTS) return false;
 
   sh->bodyless = !cttp_status_body(r->head.status) || s->req.method == CTTP_M_HEAD;
-  sh->streaming = r->source.read != CTTP_NULL && !sh->bodyless;
+  sh->streaming = r->source.read != nullptr && !sh->bodyless;
 
   sh->declared = r->head.len;
   if (sh->streaming) {
@@ -691,7 +691,7 @@ static cttp_result handle_headers(cttp_h2_conn* c, cttp_h2_frame const* f) {
     return CTTP_OK;
   }
 
-  char const* payload = CTTP_NULL;
+  char const* payload = nullptr;
   size_t len = 0;
   cttp_result r = trim_padded(f, &payload, &len);
   if (r != CTTP_OK) return r;
@@ -773,7 +773,7 @@ static cttp_result handle_data(cttp_h2_conn* c, cttp_h2_frame const* f) {
   }
   if (!flow_in(c, s, f->length)) return CTTP_EPROTO;
 
-  char const* payload = CTTP_NULL;
+  char const* payload = nullptr;
   size_t len = 0;
   cttp_result r = trim_padded(f, &payload, &len);
   if (r != CTTP_OK) return r;
@@ -1064,7 +1064,7 @@ unsigned cttp_h2_stream_state(cttp_h2_stream const* s) {
 }
 
 cttp_req const* cttp_h2_stream_req(cttp_h2_stream const* s) {
-  return s ? &s->req : CTTP_NULL;
+  return s ? &s->req : nullptr;
 }
 
 size_t cttp_h2_stream_slot(cttp_h2_stream const* s) {

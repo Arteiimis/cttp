@@ -32,7 +32,7 @@ static int parse_family(int family, char const* text, unsigned char* bytes) {
 
 cttp_result cttp_net_ip(cttp_str text, unsigned short port, cttp_ip* out) {
   if (!out || text.len == 0 || text.len >= 64) return CTTP_EINVAL;
-  if (memchr(text.data, '\0', text.len) != CTTP_NULL) return CTTP_EINVAL;
+  if (memchr(text.data, '\0', text.len) != nullptr) return CTTP_EINVAL;
 
   char buf[64];
   memcpy(buf, text.data, text.len);
@@ -68,7 +68,7 @@ cttp_result cttp_net_wrap(cttp_socket* sock, void* ctx, cttp_str peer) {
   if (!t) return CTTP_EUNSUPPORTED;
   if (!is_connected(*sock)) return CTTP_EINVAL;
 
-  void* conn = CTTP_NULL;
+  void* conn = nullptr;
   cttp_result r = t->open(ctx, *sock, peer, &conn);
   if (r != CTTP_OK) return r;
   sock->transport = conn;
@@ -79,7 +79,7 @@ bool cttp_net_unwrap(cttp_socket* sock) {
   if (!sock || !sock->transport) return false;
   cttp_transport const* t = transport;
   if (t) t->close(sock->transport);
-  sock->transport = CTTP_NULL;
+  sock->transport = nullptr;
   return true;
 }
 

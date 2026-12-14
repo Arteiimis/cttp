@@ -65,8 +65,7 @@ static bool g_source_ok;
 static unsigned g_src_waits;
 static bool g_src_blocked;
 
-static cttp_result src_read(void* ctx, char* dst, size_t cap, size_t* written) {
-  (void)ctx;
+static cttp_result src_read(void*, char* dst, size_t cap, size_t* written) {
   *written = 0;
   if (g_src_blocked || g_src_waits > 0) {
     if (g_src_waits > 0) g_src_waits--;
@@ -82,8 +81,7 @@ static cttp_result src_read(void* ctx, char* dst, size_t cap, size_t* written) {
 static bool g_mismatch_reply;
 static bool g_mismatch_ok;
 
-static void on_request(void* user, cttp_h2_stream* s) {
-  (void)user;
+static void on_request(void*, cttp_h2_stream* s) {
   g_requests++;
   cttp_req const* req = cttp_h2_stream_req(s);
   if (req) g_req = *req;
@@ -113,7 +111,7 @@ static void on_request(void* user, cttp_h2_stream* s) {
     cttp_message r = {
       .head =
         {.status = 200, .content_type = CTTP_LIT("application/octet-stream"), .len = CTTP_LEN_NONE},
-      .source = {.ctx = CTTP_NULL, .read = src_read},
+      .source = {.ctx = nullptr, .read = src_read},
     };
     g_source_ok = cttp_h2_reply(g_conn, s, &r);
   }
@@ -130,8 +128,7 @@ static void on_request(void* user, cttp_h2_stream* s) {
   if (g_respond_in_request) (void)respond(s, 200, g_reply, 0);
 }
 
-static void on_body(void* user, cttp_h2_stream* s, cttp_str span, bool last) {
-  (void)user;
+static void on_body(void*, cttp_h2_stream* s, cttp_str span, bool last) {
   if (span.len > 0) {
     g_bodies++;
     if (g_body_len == 0) g_body_ptr = span.data;
@@ -150,7 +147,7 @@ static void on_body(void* user, cttp_h2_stream* s, cttp_str span, bool last) {
   g_ends++;
   if (g_check_head && cttp_h2_stream_id(s) == 1) {
     cttp_req const* kept = cttp_h2_stream_req(s);
-    CHECK(kept != CTTP_NULL);
+    CHECK(kept != nullptr);
     CHECK_U64(kept->path.len, g_path_len);
     CHECK(g_path_len > 0 && memcmp(kept->path.data, g_path, g_path_len) == 0);
     CHECK_U64(kept->target.len, g_target_len);
@@ -160,16 +157,12 @@ static void on_body(void* user, cttp_h2_stream* s, cttp_str span, bool last) {
   (void)respond(s, 200, g_reply, 0);
 }
 
-static void on_finish(void* user, cttp_h2_stream* s) {
-  (void)user;
-  (void)s;
+static void on_finish(void*, cttp_h2_stream*) {
   g_finishes++;
   if (g_lease_reply) memset(g_lease, 'X', sizeof g_lease);
 }
 
-static void on_close(void* user, cttp_h2_conn* c) {
-  (void)user;
-  (void)c;
+static void on_close(void*, cttp_h2_conn*) {
   g_closes++;
 }
 
@@ -314,15 +307,7 @@ static bool handshake(void) {
   if (sizeof buf < PREFACE_LEN + CTTP_H2_FRAME_HEAD) return false;
   memcpy(buf, PREFACE, PREFACE_LEN);
   size_t len = PREFACE_LEN
-    + sup_h2_frame(
-      buf + PREFACE_LEN,
-      sizeof buf - PREFACE_LEN,
-      CTTP_H2_SETTINGS,
-      0,
-      0,
-      CTTP_NULL,
-      0
-    );
+    + sup_h2_frame(buf + PREFACE_LEN, sizeof buf - PREFACE_LEN, CTTP_H2_SETTINGS, 0, 0, nullptr, 0);
   if (len == 0 || feed(buf, len) != CTTP_OK) return false;
   drain();
   return !cttp_h2_want_write(g_conn);
@@ -330,7 +315,7 @@ static bool handshake(void) {
 
 static size_t simple_request(char* out, size_t cap, char const* path, bool end_stream) {
   char block[256];
-  size_t block_len = sup_h2_block(block, sizeof block, "GET", path, "h", CTTP_NULL);
+  size_t block_len = sup_h2_block(block, sizeof block, "GET", path, "h", nullptr);
   unsigned char flags = CTTP_H2_FLAG_END_HEADERS;
   if (end_stream) flags = (unsigned char)(flags | CTTP_H2_FLAG_END_STREAM);
   return sup_h2_frame(out, cap, CTTP_H2_HEADERS, flags, 1, block, block_len);
@@ -358,7 +343,7 @@ TEST(init, "h2") {
       .out_cap = OUT_CAP
     })
   );
-  CHECK(cttp_h2_mem_size(CTTP_NULL) == 0);
+  CHECK(cttp_h2_mem_size(nullptr) == 0);
 
   size_t total = drain();
   cttp_h2_frame f;
@@ -415,7 +400,7 @@ TEST(respond_copy, "h2") {
   CHECK(start());
   CHECK(handshake());
   CHECK(cttp_h2_space(g_conn) >= CTTP_H2_FRAME_HEAD);
-  CHECK(cttp_h2_space(CTTP_NULL) == 0);
+  CHECK(cttp_h2_space(nullptr) == 0);
 
   g_copy_in_request = true;
   g_copy_len = 6;
@@ -426,8 +411,7 @@ TEST(respond_copy, "h2") {
   CHECK(g_requests == 1);
   CHECK(g_copy_ok);
 
-  size_t total = drain();
-  (void)total;
+  (void)drain();
   bool headers = false;
   bool data = false;
   cttp_h2_frame f;
@@ -562,15 +546,8 @@ TEST(body, "h2") {
   size_t len =
     sup_h2_frame(buf, sizeof buf, CTTP_H2_HEADERS, CTTP_H2_FLAG_END_HEADERS, 1, block, block_len);
   len += sup_h2_frame(buf + len, sizeof buf - len, CTTP_H2_DATA, 0, 1, "hello", 5);
-  len += sup_h2_frame(
-    buf + len,
-    sizeof buf - len,
-    CTTP_H2_DATA,
-    CTTP_H2_FLAG_END_STREAM,
-    1,
-    CTTP_NULL,
-    0
-  );
+  len +=
+    sup_h2_frame(buf + len, sizeof buf - len, CTTP_H2_DATA, CTTP_H2_FLAG_END_STREAM, 1, nullptr, 0);
   CHECK_RESULT(feed(buf, len), CTTP_OK);
 
   CHECK(g_requests == 1);
@@ -626,7 +603,7 @@ TEST(continuation, "h2") {
   CHECK(handshake());
   char buf[512];
   char block[256];
-  size_t block_len = sup_h2_block(block, sizeof block, "GET", "/split", "h", CTTP_NULL);
+  size_t block_len = sup_h2_block(block, sizeof block, "GET", "/split", "h", nullptr);
   size_t half = block_len / 2;
   size_t len =
     sup_h2_frame(buf, sizeof buf, CTTP_H2_HEADERS, CTTP_H2_FLAG_END_STREAM, 1, block, half);
@@ -786,7 +763,7 @@ TEST(rst, "h2") {
   CHECK(handshake());
   char buf[256];
   char block[256];
-  size_t block_len = sup_h2_block(block, sizeof block, "POST", "/x", "h", CTTP_NULL);
+  size_t block_len = sup_h2_block(block, sizeof block, "POST", "/x", "h", nullptr);
   size_t len =
     sup_h2_frame(buf, sizeof buf, CTTP_H2_HEADERS, CTTP_H2_FLAG_END_HEADERS, 1, block, block_len);
   CHECK_RESULT(feed(buf, len), CTTP_OK);
@@ -814,7 +791,7 @@ TEST(window_update, "h2") {
     CTTP_H2_DATA,
     CTTP_H2_FLAG_END_STREAM,
     1,
-    CTTP_NULL,
+    nullptr,
     0
   );
   CHECK_RESULT(feed(g_frames, len), CTTP_OK);
@@ -831,7 +808,7 @@ TEST(window_update, "h2") {
 
 TEST(padded_headers, "h2") {
   char block[256];
-  size_t block_len = sup_h2_block(block, sizeof block, "GET", "/pad", "h", CTTP_NULL);
+  size_t block_len = sup_h2_block(block, sizeof block, "GET", "/pad", "h", nullptr);
   char payload[512];
   char buf[1024];
 
@@ -1064,7 +1041,7 @@ TEST(body_limit, "h2") {
 
   CHECK(start_with(cfg));
   CHECK(handshake());
-  len = post_head(g_frames, sizeof g_frames, "/big", CTTP_NULL);
+  len = post_head(g_frames, sizeof g_frames, "/big", nullptr);
   len += sup_h2_frame(g_frames + len, sizeof g_frames - len, CTTP_H2_DATA, 0, 1, g_chunk, 4096);
   CHECK_RESULT(feed(g_frames, len), CTTP_OK);
   CHECK_U64(g_body_len, 4096);
@@ -1085,7 +1062,7 @@ TEST(stream_cap, "h2") {
 
   char buf[1024];
   char block[256];
-  size_t block_len = sup_h2_block(block, sizeof block, "POST", "/hold", "h", CTTP_NULL);
+  size_t block_len = sup_h2_block(block, sizeof block, "POST", "/hold", "h", nullptr);
   size_t len =
     sup_h2_frame(buf, sizeof buf, CTTP_H2_HEADERS, CTTP_H2_FLAG_END_HEADERS, 1, block, block_len);
   len += sup_h2_frame(
@@ -1119,7 +1096,7 @@ TEST(stream_cap, "h2") {
 TEST(stream_lifecycle, "h2") {
   char buf[1024];
   char block[256];
-  size_t block_len = sup_h2_block(block, sizeof block, "POST", "/life", "h", CTTP_NULL);
+  size_t block_len = sup_h2_block(block, sizeof block, "POST", "/life", "h", nullptr);
 
   CHECK(start());
   CHECK(handshake());
@@ -1223,10 +1200,10 @@ TEST(stream_accessors, "h2") {
   CHECK(start());
   CHECK(handshake());
 
-  CHECK(cttp_h2_stream_id(CTTP_NULL) == 0);
-  CHECK(cttp_h2_stream_state(CTTP_NULL) == CTTP_H2_ST_IDLE);
-  CHECK(cttp_h2_stream_req(CTTP_NULL) == CTTP_NULL);
-  CHECK(cttp_h2_stream_slot(CTTP_NULL) == 0);
+  CHECK(cttp_h2_stream_id(nullptr) == 0);
+  CHECK(cttp_h2_stream_state(nullptr) == CTTP_H2_ST_IDLE);
+  CHECK(cttp_h2_stream_req(nullptr) == nullptr);
+  CHECK(cttp_h2_stream_slot(nullptr) == 0);
 
   g_check_access = true;
   char buf[1024];
@@ -1235,15 +1212,8 @@ TEST(stream_accessors, "h2") {
   size_t len =
     sup_h2_frame(buf, sizeof buf, CTTP_H2_HEADERS, CTTP_H2_FLAG_END_HEADERS, 1, block, block_len);
   len += sup_h2_frame(buf + len, sizeof buf - len, CTTP_H2_DATA, 0, 1, "abc", 3);
-  len += sup_h2_frame(
-    buf + len,
-    sizeof buf - len,
-    CTTP_H2_DATA,
-    CTTP_H2_FLAG_END_STREAM,
-    1,
-    CTTP_NULL,
-    0
-  );
+  len +=
+    sup_h2_frame(buf + len, sizeof buf - len, CTTP_H2_DATA, CTTP_H2_FLAG_END_STREAM, 1, nullptr, 0);
   CHECK_RESULT(feed(buf, len), CTTP_OK);
   CHECK(g_requests == 1);
   CHECK(g_ends == 1);
@@ -1266,7 +1236,7 @@ TEST(continuation_ignores_end_stream, "h2") {
   CHECK(handshake());
   char buf[512];
   char block[256];
-  size_t block_len = sup_h2_block(block, sizeof block, "GET", "/flags", "h", CTTP_NULL);
+  size_t block_len = sup_h2_block(block, sizeof block, "GET", "/flags", "h", nullptr);
   size_t half = block_len / 2;
   size_t len = sup_h2_frame(buf, sizeof buf, CTTP_H2_HEADERS, 0, 1, block, half);
   len += sup_h2_frame(
@@ -1348,14 +1318,14 @@ TEST(head_survives_next_block, "h2") {
     CTTP_H2_CONTINUATION,
     CTTP_H2_FLAG_END_HEADERS,
     1,
-    CTTP_NULL,
+    nullptr,
     0
   );
   CHECK_RESULT(feed(buf, len), CTTP_OK);
   CHECK_U64(g_requests, 1);
   CHECK_STR(g_req.path, "/first-path");
 
-  block_len = sup_h2_block(block, sizeof block, "POST", "/second-path", "h", CTTP_NULL);
+  block_len = sup_h2_block(block, sizeof block, "POST", "/second-path", "h", nullptr);
   len = sup_h2_frame(buf, sizeof buf, CTTP_H2_HEADERS, 0, 3, block, block_len);
   len += sup_h2_frame(
     buf + len,
@@ -1363,7 +1333,7 @@ TEST(head_survives_next_block, "h2") {
     CTTP_H2_CONTINUATION,
     CTTP_H2_FLAG_END_HEADERS,
     3,
-    CTTP_NULL,
+    nullptr,
     0
   );
   CHECK_RESULT(feed(buf, len), CTTP_OK);

@@ -23,7 +23,7 @@
 
 typedef struct cttp_tls cttp_tls;
 
-typedef enum cttp_tls_role CTTP_ENUM_UCHAR {
+typedef enum cttp_tls_role : unsigned char {
   CTTP_TLS_SERVER = 0, /**< 0 keeps a zero-initialized config on the server path. */
   CTTP_TLS_CLIENT = 1
 } cttp_tls_role;

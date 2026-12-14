@@ -1,12 +1,11 @@
 name: ci
 
-# Four compilers on three operating systems, plus the checks that are not a
+# Clang and gcc on three operating systems, plus the checks that are not a
 # build: the format gate, the source audit, the clang-tidy gate and the
 # sanitizer run. Every row builds the library, runs the suite and proves the
-# core archive names no platform symbol, because a compiler that only *builds*
-# this tree has already shipped a broken parser once (MSVC: __BYTE_ORDER__ is
-# missing, so the SWAR scan reversed its byte order and every parsed view landed
-# outside the caller's buffer).
+# core archive names no platform symbol: a compiler that only *builds* this tree
+# once shipped a broken parser, when a byte-order assumption went untested and
+# every parsed view landed outside the caller's buffer.
 #
 # Toolchain installation is most of the wall clock, so: xmake comes from its own
 # release installer and is cached (16 MB, ~3 s to restore), brew on macOS, and
@@ -349,15 +348,15 @@ jobs:
           xmake run tests --quiet --tag=net --expect=77
 
   windows:
-    name: windows ${{ matrix.tc }}
+    name: windows clang ${{ matrix.mode }}
     runs-on: windows-2025
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { tc: clang, mode: debug,   flags: '-Werror' }
-          - { tc: msvc,  mode: release, flags: '/WX' }
+          - { mode: debug,   flags: '-Werror' }
+          - { mode: release, flags: '-Werror' }
     steps:
       - uses: actions/checkout@v7
       - name: toolchain
@@ -401,7 +400,7 @@ jobs:
         shell: pwsh
         run: |
           clang --version | Select-Object -First 1
-          xmake f -c -y --cttp_toolchain=${{ matrix.tc }} -m ${{ matrix.mode }} --cflags="${{ matrix.flags }}"
+          xmake f -c -y --cttp_toolchain=clang -m ${{ matrix.mode }} --cflags="${{ matrix.flags }}"
           xmake -y
           xmake run tests --quiet --not-tag=net --expect=77
           xmake run tests --quiet --tag=net --expect=77

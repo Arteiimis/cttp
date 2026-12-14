@@ -44,7 +44,7 @@ Storage lives in the message: fill `req.fields` and `req.field_cap` before parsi
 
 A request is the same call with `status` at 0: `authority` writes `Host`, `len` writes `Content-Length` (or `Transfer-Encoding: chunked`), a method that cannot carry a body writes neither, and a non-empty `content_type` writes that field. Nothing outside `cttp_head_put` shapes a head, so no caller assembles framing fields of its own.
 
-A table of constants wants `CTTP_LIT_INIT` / `CTTP_NIL_INIT` instead of the two above: a compound literal is not a constant expression, so `CTTP_LIT` in a file-scope initializer is a gcc `-Wpedantic` warning and an MSVC error. `CTTP_NULL` is `nullptr` on every compiler but MSVC's C mode, which has none.
+A table of constants wants `CTTP_LIT_INIT` / `CTTP_NIL_INIT` instead of the two above: a compound literal is not a constant expression, so `CTTP_LIT` in a file-scope initializer is a gcc `-Wpedantic` warning.
 
 ## platform
 
@@ -168,7 +168,7 @@ A copied body has to fit the space `cttp_stream_space` reports: when it does not
 /* streamed: the handler keeps its state in cttp_stream_user(s) */
 static cttp_result read_body(void* ctx, char* dst, size_t cap, size_t* written) { /* CTTP_EDONE ends it */ }
 
-static void on_request_streaming(void* user, cttp_stream* s) {
+static void on_request_streaming(void*, cttp_stream* s) {
   cttp_message r = {
     .head = {.status = 200, .content_type = CTTP_LIT("application/octet-stream"),
              .len = CTTP_LEN_NONE},          /* chunked on h1, no length on h2 */

@@ -28,7 +28,7 @@ TEST(parse, "h2") {
 }
 ```
 
-`TEST(name, tags)` defines the function, a descriptor holding the name, the tags, the file, the line and the suite, and a hook that appends the descriptor to the registry. The hook runs before `main`: a constructor where the compiler has them, an entry in `.CRT$XCU` where it is MSVC. Both are what C++ static initialisation compiles to, so neither is exotic; `tests/harness.h` picks one and `#error`s on a compiler with neither.
+`TEST(name, tags)` defines the function, a descriptor holding the name, the tags, the file, the line and the suite, and a hook that appends the descriptor to the registry. The hook runs before `main` through an `__attribute__((constructor))` function; `tests/harness.h` `#error`s on a compiler without one.
 
 Registration order is link order, which is the compiler's choice, so `prepare()` sorts the registry by file and line before anything runs. A run therefore always executes, and prints, in source order.
 

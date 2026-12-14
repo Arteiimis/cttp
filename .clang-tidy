@@ -97,8 +97,8 @@ CheckOptions:
 #   layouts and APIs the protocol work does not negotiate; they are a review
 #   question, not a compiler question.
 # clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling: asks
-#   for memcpy_s and friends, C11 Annex K, which neither glibc nor MSVC
-#   implements. libuv disables the same check for the same reason.
+#   for memcpy_s and friends, C11 Annex K, which glibc does not
+#   implement. libuv disables the same check for the same reason.
 # bugprone-argument-comment: reads /*param=*/ comments, which internal code
 #   may not carry.
 # bugprone-easily-swappable-parameters: a C API is positional by design;
@@ -115,7 +115,7 @@ CheckOptions:
 # misc-include-cleaner: wants every symbol's own header included directly.
 #   This tree's headers are layers (cttp.h is the umbrella, src/core/chars.h
 #   and src/h2/h2_internal.h are internal), and it also reports every symbol
-#   MSVC and OpenSSL hand out through a single header. Turning it on is a
+#   the C runtime and OpenSSL hand out through a single header. Turning it on is a
 #   header-architecture decision first; run it by hand as
 #   `clang-tidy --checks=-*,misc-include-cleaner` when that decision is on
 #   the table.

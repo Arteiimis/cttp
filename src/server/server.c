@@ -251,7 +251,7 @@ static bool reply_shape(struct cttp_conn const* c, cttp_message const* r, struct
 
   sh->keep = (c->req.flags & CTTP_F_KEEP_ALIVE) != 0 && conn_body_complete(c);
   sh->bodyless = !cttp_status_body(r->head.status) || c->req.method == CTTP_M_HEAD;
-  sh->streaming = r->source.read != CTTP_NULL && !sh->bodyless;
+  sh->streaming = r->source.read != nullptr && !sh->bodyless;
 
   sh->declared = r->head.len;
   if (sh->streaming) {
@@ -308,9 +308,9 @@ static bool conn_reply_put(struct cttp_conn* c, cttp_message const* r) {
 }
 
 cttp_req const* cttp_stream_req(cttp_stream const* s) {
-  if (!s) return CTTP_NULL;
+  if (!s) return nullptr;
   if (s->h2) return cttp_h2_stream_req(s->h2);
-  return s->conn ? &s->conn->req : CTTP_NULL;
+  return s->conn ? &s->conn->req : nullptr;
 }
 
 uint64_t cttp_stream_id(cttp_stream const* s) {
@@ -326,7 +326,7 @@ void cttp_stream_set_user(cttp_stream* s, void* user) {
 }
 
 void* cttp_stream_user(cttp_stream const* s) {
-  return s ? s->user : CTTP_NULL;
+  return s ? s->user : nullptr;
 }
 
 void cttp_conn_set_user(cttp_conn* c, void* user) {
@@ -334,7 +334,7 @@ void cttp_conn_set_user(cttp_conn* c, void* user) {
 }
 
 void* cttp_conn_user(cttp_conn const* c) {
-  return c ? c->user : CTTP_NULL;
+  return c ? c->user : nullptr;
 }
 
 cttp_proto cttp_conn_proto(cttp_conn const* c) {
@@ -561,17 +561,14 @@ static enum conn_step conn_read_body(cttp_server* srv, struct cttp_conn* c) {
   }
 }
 
-static void h2_on_open(void* user, cttp_h2_conn* h2) {
-  (void)user;
-  (void)h2;
-}
+static void h2_on_open(void*, cttp_h2_conn*) { }
 
 static void h2_on_request(void* user, cttp_h2_stream* hs) {
   struct cttp_conn* c = user;
   cttp_stream* s = &c->streams[cttp_h2_stream_slot(hs)];
   s->h2 = hs;
   s->id = cttp_h2_stream_id(hs);
-  s->user = CTTP_NULL;
+  s->user = nullptr;
   s->responded = false;
   s->finished = false;
   if (c->srv->cfg.handler.on_request) c->srv->cfg.handler.on_request(c->srv->cfg.handler.user, s);
@@ -595,18 +592,15 @@ static void h2_on_finish(void* user, cttp_h2_stream* hs) {
   if (c->srv->cfg.handler.on_finish) c->srv->cfg.handler.on_finish(c->srv->cfg.handler.user, s);
 }
 
-static void h2_on_close(void* user, cttp_h2_conn* h2) {
-  (void)user;
-  (void)h2;
-}
+static void h2_on_close(void*, cttp_h2_conn*) { }
 
 static void h2_free(struct cttp_conn* c) {
   free(c->h2);
   free(c->h2_mem);
   free(c->streams);
-  c->h2 = CTTP_NULL;
-  c->h2_mem = CTTP_NULL;
-  c->streams = CTTP_NULL;
+  c->h2 = nullptr;
+  c->h2_mem = nullptr;
+  c->streams = nullptr;
 }
 
 static bool h2_setup(struct cttp_conn* c) {
@@ -850,7 +844,7 @@ static struct cttp_conn* conn_alloc(cttp_server* srv, cttp_socket sock) {
     if (!buf || !out) {
       free(buf);
       free(out);
-      return CTTP_NULL;
+      return nullptr;
     }
     *c = (struct cttp_conn){
       .srv = srv,
@@ -882,7 +876,7 @@ static struct cttp_conn* conn_alloc(cttp_server* srv, cttp_socket sock) {
     if (srv->cfg.handler.on_open) srv->cfg.handler.on_open(srv->cfg.handler.user, c);
     return c;
   }
-  return CTTP_NULL;
+  return nullptr;
 }
 
 static void accept_ready(cttp_server* srv) {
@@ -904,7 +898,7 @@ static void accept_ready(cttp_server* srv) {
 
 cttp_result cttp_server_open(cttp_server** out, cttp_server_config const* cfg) {
   if (!out) return CTTP_EINVAL;
-  *out = CTTP_NULL;
+  *out = nullptr;
   if (!cfg || cfg->abi_version == 0 || cfg->abi_version > CTTP_ABI_VERSION) return CTTP_EINVAL;
 
   cttp_server* srv = calloc(1, sizeof *srv);

@@ -49,16 +49,13 @@ double bench_timer_ns(void);
 #define BENCH_JOIN_(a, b) a##b
 #define BENCH_JOIN(a, b) BENCH_JOIN_(a, b)
 
-#if defined(_MSC_VER) && !defined(__clang__)
-  #pragma section(".CRT$XCU", read)
-  #define BENCH_LINK_(token, fn) __declspec(allocate(".CRT$XCU")) static void (*token)(void) = (fn);
-#elif defined(__clang__) || defined(__GNUC__)
+#if defined(__clang__) || defined(__GNUC__)
   #define BENCH_LINK_(token, fn)                                 \
     __attribute__((constructor, used)) static void token(void) { \
       (fn)();                                                    \
     }
 #else
-  #error "no pre-main registration hook: build with clang, gcc or msvc"
+  #error "no pre-main registration hook: build with clang or gcc"
 #endif
 
 #define BENCH_IMPL(name) static char const* g_bench_impl = (name);

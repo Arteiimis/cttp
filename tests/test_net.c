@@ -12,8 +12,7 @@ struct fake_conn {
 
 static unsigned g_fake_closes;
 
-static cttp_result fake_open(void* ctx, cttp_socket sock, cttp_str peer, void** out) {
-  (void)ctx;
+static cttp_result fake_open(void*, cttp_socket sock, cttp_str peer, void** out) {
   if (sock.handle < 0) return CTTP_EINVAL;
   struct fake_conn* c = calloc(1, sizeof *c);
   if (!c) return CTTP_ENOSPC;
@@ -33,18 +32,12 @@ static cttp_str fake_proto(void* conn) {
   return conn ? CTTP_LIT("fake/1") : CTTP_NIL;
 }
 
-static cttp_result fake_recv(void* conn, char* buf, size_t cap, size_t* got) {
-  (void)conn;
-  (void)buf;
-  (void)cap;
+static cttp_result fake_recv(void*, char*, size_t, size_t* got) {
   *got = 0;
   return CTTP_NEED_MORE;
 }
 
-static cttp_result fake_send(void* conn, cttp_str const* parts, size_t count, size_t* sent) {
-  (void)conn;
-  (void)parts;
-  (void)count;
+static cttp_result fake_send(void*, cttp_str const*, size_t, size_t* sent) {
   *sent = 0;
   return CTTP_NEED_MORE;
 }
@@ -125,7 +118,7 @@ TEST(api, "net") {
   CHECK_RESULT(cttp_net_ip(CTTP_LIT("example.com"), 80, &none), CTTP_EINVAL);
   CHECK_RESULT(cttp_net_ip(CTTP_LIT(""), 80, &none), CTTP_EINVAL);
   CHECK_RESULT(cttp_net_ip(CTTP_LIT("127.0.0.1\x00x"), 80, &none), CTTP_EINVAL);
-  CHECK_RESULT(cttp_net_ip(CTTP_LIT("127.0.0.1"), 80, CTTP_NULL), CTTP_EINVAL);
+  CHECK_RESULT(cttp_net_ip(CTTP_LIT("127.0.0.1"), 80, nullptr), CTTP_EINVAL);
   CHECK_RESULT(cttp_net_ip(CTTP_LIT("300.1.1.1"), 80, &none), CTTP_EINVAL);
   CHECK(none.family == 0);
 
@@ -215,7 +208,7 @@ TEST(api, "net") {
   CHECK(dial != CTTP_NEED_MORE);
 
   CHECK(cttp_net_connected((cttp_socket){.handle = -1}) == CTTP_EINVAL);
-  CHECK(cttp_net_connect(CTTP_NULL, loopback(port)) == CTTP_EINVAL);
+  CHECK(cttp_net_connect(nullptr, loopback(port)) == CTTP_EINVAL);
   cttp_ip no_family = loopback(port);
   no_family.family = 0;
   CHECK_RESULT(cttp_net_connect(&client, no_family), CTTP_EINVAL);
@@ -239,8 +232,8 @@ TEST(transport, "net") {
   if (a.handle < 0 || b.handle < 0) return;
 
   cttp_transport const* saved = cttp_net_transport();
-  CHECK_RESULT(cttp_net_set_transport(CTTP_NULL), CTTP_OK);
-  CHECK_RESULT(cttp_net_wrap(&a, CTTP_NULL, CTTP_NIL), CTTP_EUNSUPPORTED);
+  CHECK_RESULT(cttp_net_set_transport(nullptr), CTTP_OK);
+  CHECK_RESULT(cttp_net_wrap(&a, nullptr, CTTP_NIL), CTTP_EUNSUPPORTED);
   bool want = true;
   CHECK_RESULT(cttp_net_handshake(a, &want), CTTP_OK);
   CHECK(cttp_net_proto(a).len == 0);
@@ -248,31 +241,31 @@ TEST(transport, "net") {
 
   cttp_transport const zeroed = {0};
   CHECK_RESULT(cttp_net_set_transport(&zeroed), CTTP_EINVAL);
-  CHECK(cttp_net_transport() == CTTP_NULL);
+  CHECK(cttp_net_transport() == nullptr);
   CHECK_RESULT(cttp_net_set_transport(&FAKE), CTTP_OK);
   cttp_transport const future = {.abi_version = CTTP_ABI_VERSION + 1};
   CHECK_RESULT(cttp_net_set_transport(&future), CTTP_EINVAL);
   CHECK(cttp_net_transport() == &FAKE);
   g_fake_closes = 0;
-  CHECK_RESULT(cttp_net_wrap(&a, CTTP_NULL, CTTP_LIT("peer.example")), CTTP_OK);
-  CHECK(a.transport != CTTP_NULL);
-  CHECK_RESULT(cttp_net_wrap(&a, CTTP_NULL, CTTP_NIL), CTTP_EINVAL);
+  CHECK_RESULT(cttp_net_wrap(&a, nullptr, CTTP_LIT("peer.example")), CTTP_OK);
+  CHECK(a.transport != nullptr);
+  CHECK_RESULT(cttp_net_wrap(&a, nullptr, CTTP_NIL), CTTP_EINVAL);
   want = true;
   CHECK_RESULT(cttp_net_handshake(a, &want), CTTP_OK);
   CHECK(!want);
   CHECK_STR(cttp_net_proto(a), "fake/1");
-  CHECK_RESULT(cttp_net_handshake(a, CTTP_NULL), CTTP_EINVAL);
+  CHECK_RESULT(cttp_net_handshake(a, nullptr), CTTP_EINVAL);
 
   cttp_socket fresh = {.handle = -1};
-  CHECK_RESULT(cttp_net_wrap(&fresh, CTTP_NULL, CTTP_NIL), CTTP_EINVAL);
+  CHECK_RESULT(cttp_net_wrap(&fresh, nullptr, CTTP_NIL), CTTP_EINVAL);
 
   CHECK(cttp_net_unwrap(&a));
   CHECK(g_fake_closes == 1);
-  CHECK(a.transport == CTTP_NULL);
+  CHECK(a.transport == nullptr);
   CHECK(!cttp_net_unwrap(&a));
   CHECK(g_fake_closes == 1);
 
-  CHECK_RESULT(cttp_net_wrap(&a, CTTP_NULL, CTTP_LIT("peer.example")), CTTP_OK);
+  CHECK_RESULT(cttp_net_wrap(&a, nullptr, CTTP_LIT("peer.example")), CTTP_OK);
   cttp_net_close(a);
   CHECK(g_fake_closes == 2);
 

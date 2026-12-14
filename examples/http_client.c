@@ -40,8 +40,7 @@ static cttp_str read_file(char const* path) {
 }
 
 static cttp_result
-resolve(void* ctx, cttp_str host, unsigned short port, cttp_ip* out, size_t cap, size_t* count) {
-  (void)ctx;
+resolve(void*, cttp_str host, unsigned short port, cttp_ip* out, size_t cap, size_t* count) {
   char name[256];
   char service[8];
   if (host.len == 0 || host.len >= sizeof name) return CTTP_EINVAL;
@@ -53,11 +52,11 @@ resolve(void* ctx, cttp_str host, unsigned short port, cttp_ip* out, size_t cap,
   memset(&hints, 0, sizeof hints);
   hints.ai_family = AF_UNSPEC;
   hints.ai_socktype = SOCK_STREAM;
-  struct addrinfo* found = CTTP_NULL;
+  struct addrinfo* found = nullptr;
   if (getaddrinfo(name, service, &hints, &found) != 0) return CTTP_EINVAL;
 
   size_t n = 0;
-  for (struct addrinfo* it = found; it != CTTP_NULL && n < cap; it = it->ai_next) {
+  for (struct addrinfo* it = found; it != nullptr && n < cap; it = it->ai_next) {
     if (it->ai_family == AF_INET) {
       struct sockaddr_in const* a = (struct sockaddr_in const*)it->ai_addr;
       out[n].port = port;
@@ -86,8 +85,7 @@ struct fetch {
   bool done;
 };
 
-static void on_response(void* user, cttp_call* c) {
-  (void)user;
+static void on_response(void*, cttp_call* c) {
   struct fetch* f = cttp_call_user(c);
   cttp_res const* res = cttp_call_res(c);
   if (!f || !res) return;
@@ -98,15 +96,12 @@ static void on_response(void* user, cttp_call* c) {
   memcpy(f->location, value.data, f->location_len);
 }
 
-static void on_body(void* user, cttp_call* c, cttp_str span, bool last) {
-  (void)user;
-  (void)last;
+static void on_body(void*, cttp_call* c, cttp_str span, bool) {
   struct fetch* f = cttp_call_user(c);
   if (f) f->body_len += span.len;
 }
 
-static void on_finish(void* user, cttp_call* c) {
-  (void)user;
+static void on_finish(void*, cttp_call* c) {
   struct fetch* f = cttp_call_user(c);
   if (!f) return;
   f->result = cttp_call_result(c);
@@ -129,7 +124,7 @@ static cttp_result upload_read(void* ctx, char* dst, size_t cap, size_t* written
 }
 
 static bool run_call(cttp_client* cli, cttp_message const* msg, struct fetch* f) {
-  cttp_call* call = CTTP_NULL;
+  cttp_call* call = nullptr;
   if (cttp_client_send(cli, msg, &call) != CTTP_OK) return false;
   cttp_call_set_user(call, f);
   for (int i = 0; i < 4000 && !f->done; i++) {
@@ -208,7 +203,7 @@ static bool read_options(struct options* o, int argc, char** argv) {
 }
 
 static bool open_tls(bool secure, bool insecure, char const* ca_path, cttp_tls** out) {
-  *out = CTTP_NULL;
+  *out = nullptr;
   if (!secure) return true;
   cttp_tls_attach();
   cttp_tls_config tcfg = {
@@ -230,7 +225,7 @@ static bool open_client(cttp_tls* tls, cttp_ip proxy, cttp_client** out) {
   cttp_client_config cfg = {
     .abi_version = CTTP_ABI_VERSION,
     .handler = {.on_response = on_response, .on_body = on_body, .on_finish = on_finish},
-    .resolve = {.ctx = CTTP_NULL, .lookup = resolve},
+    .resolve = {.ctx = nullptr, .lookup = resolve},
     .tls = tls,
     .proxy = proxy,
     .max_conns = 2,
@@ -342,10 +337,10 @@ int main(int argc, char** argv) {
   cttp_ip proxy = {};
   if (!parse_proxy(o.proxy_text, &proxy)) return 2;
 
-  cttp_tls* tls = CTTP_NULL;
+  cttp_tls* tls = nullptr;
   if (!open_tls(secure, o.insecure, o.ca_path, &tls)) return 1;
 
-  cttp_client* cli = CTTP_NULL;
+  cttp_client* cli = nullptr;
   if (!open_client(tls, proxy, &cli)) {
     cttp_tls_close(tls);
     return 1;

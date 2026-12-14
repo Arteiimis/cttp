@@ -13,8 +13,7 @@ BENCH_IMPL("cttp")
 static char const BODY[] = "{\"ok\":true,\"items\":[],\"total\":0}";
 static char BIG_BODY[64 * 1024];
 
-static void on_request(void* user, cttp_stream* s) {
-  (void)user;
+static void on_request(void*, cttp_stream* s) {
   cttp_message r = {
     .head = {.status = 200, .content_type = CTTP_LIT("application/json")},
     .body = {.data = BODY, .len = sizeof BODY - 1},
@@ -22,8 +21,7 @@ static void on_request(void* user, cttp_stream* s) {
   (void)cttp_stream_reply(s, &r);
 }
 
-static void on_request_big(void* user, cttp_stream* s) {
-  (void)user;
+static void on_request_big(void*, cttp_stream* s) {
   cttp_message r = {
     .head = {.status = 200, .content_type = CTTP_LIT("application/octet-stream")},
     .body = {.data = BIG_BODY, .len = sizeof BIG_BODY},
@@ -40,8 +38,8 @@ static cttp_server* open_server(unsigned short port, size_t max_conns, bool big)
     .read_ms = 30000,
   };
   cfg.handler = (cttp_handler){.on_request = big ? on_request_big : on_request};
-  cttp_server* srv = CTTP_NULL;
-  if (cttp_server_open(&srv, &cfg) != CTTP_OK) { return CTTP_NULL; }
+  cttp_server* srv = nullptr;
+  if (cttp_server_open(&srv, &cfg) != CTTP_OK) { return nullptr; }
   return srv;
 }
 

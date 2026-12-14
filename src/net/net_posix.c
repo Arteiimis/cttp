@@ -44,16 +44,18 @@ static cttp_result from_errno(void) {
   }
 }
 
-static cttp_result guard_sigpipe(int fd) {
   #if defined(SO_NOSIGPIPE)
+static cttp_result guard_sigpipe(int fd) {
   int one = 1;
   if (setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, (socklen_t)sizeof one) != 0)
     return CTTP_EPROTO;
-  #else
-  (void)fd;
-  #endif
   return CTTP_OK;
 }
+  #else
+static cttp_result guard_sigpipe(int) {
+  return CTTP_OK;
+}
+  #endif
 
 static cttp_result set_nonblocking(int fd) {
   int flags = fcntl(fd, F_GETFL, 0);
@@ -65,7 +67,7 @@ static cttp_result set_nonblocking(int fd) {
 static cttp_result
 listen_addr(char const* host, unsigned short port, struct sockaddr_storage* ss, socklen_t* len) {
   *ss = (struct sockaddr_storage){};
-  bool v6 = host != CTTP_NULL && strchr(host, ':') != CTTP_NULL;
+  bool v6 = host != nullptr && strchr(host, ':') != nullptr;
   if (v6) {
     struct sockaddr_in6* a = (struct sockaddr_in6*)ss;
     a->sin6_family = AF_INET6;
@@ -78,7 +80,7 @@ listen_addr(char const* host, unsigned short port, struct sockaddr_storage* ss, 
   a->sin_family = AF_INET;
   a->sin_port = htons(port);
   a->sin_addr.s_addr = htonl(INADDR_ANY);
-  bool named = host != CTTP_NULL && host[0] != '\0';
+  bool named = host != nullptr && host[0] != '\0';
   if (named && inet_pton(AF_INET, host, &a->sin_addr) != 1) return CTTP_EINVAL;
   *len = (socklen_t)sizeof *a;
   return CTTP_OK;
@@ -112,7 +114,7 @@ bool cttp_net_init(void) {
 void cttp_net_fini(void) { }
 
 int64_t cttp_net_now(void) {
-  return (int64_t)time(CTTP_NULL);
+  return (int64_t)time(nullptr);
 }
 
 int64_t cttp_net_ms(void) {
@@ -194,7 +196,7 @@ cttp_result cttp_net_accept(cttp_socket listener, cttp_socket* out) {
   if (!out) return CTTP_EINVAL;
   out->handle = -1;
 
-  int fd = accept((int)listener.handle, CTTP_NULL, CTTP_NULL);
+  int fd = accept((int)listener.handle, nullptr, nullptr);
   if (fd < 0) return from_errno();
   if (guard_sigpipe(fd) != CTTP_OK || set_nonblocking(fd) != CTTP_OK) {
     (void)close(fd);

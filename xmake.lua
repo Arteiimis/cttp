@@ -5,7 +5,7 @@ set_languages("c23")
 
 option("cttp_toolchain")
   set_default("clang")
-  set_values("clang", "gcc", "msvc")
+  set_values("clang", "gcc")
 option_end()
 
 option("cttp_shared")
@@ -40,10 +40,6 @@ rule("cttp.version")
 
 rule("cttp.warnings")
   on_config(function (target)
-    if target:has_tool("cc", "cl") then
-      target:add("cflags", "/W4", {force = true})
-      return
-    end
     for _, flag in ipairs({
       "-Wall", "-Wextra", "-Wpedantic", "-Wshadow", "-Wstrict-prototypes",
       "-Wmissing-prototypes", "-Wvla", "-Wcast-qual", "-Wundef", "-Wconversion"
