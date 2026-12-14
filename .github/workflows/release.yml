@@ -436,7 +436,7 @@ jobs:
           mkdir -p dist
           cp -r "staging/release-${{ github.ref_name }}/dist/." dist/
           cp "staging/release-${{ github.ref_name }}/release-notes.md" .
-          for dir in staging/artifact-*/dist; do
+          for dir in staging/artifact-*; do
             cp "$dir"/* dist/
           done
           ls -l dist
